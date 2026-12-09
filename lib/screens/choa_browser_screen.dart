@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -5,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../config/app_config.dart';
 import '../widgets/browser_bottom_bar.dart';
+import '../widgets/pull_to_refresh_container.dart';
 import '../widgets/web_error_view.dart';
 
 /// Main embedded browser screen that loads https://choa.info.
@@ -26,12 +29,49 @@ class ChoaBrowserScreen extends StatefulWidget {
 }
 
 class _ChoaBrowserScreenState extends State<ChoaBrowserScreen> {
+  static const String _scrollChannelName = 'ChoaScroll';
+  static const String _scrollTrackerJs = '''
+(function() {
+  if (window.__choaPullToRefreshInstalled) return;
+  window.__choaPullToRefreshInstalled = true;
+  var lastState = null;
+  function postAtTop(atTop) {
+    var val = atTop ? '1' : '0';
+    if (val !== lastState && window.$_scrollChannelName) {
+      lastState = val;
+      window.$_scrollChannelName.postMessage(val);
+    }
+  }
+  function isTargetAtTop(target) {
+    if ((window.scrollY || window.pageYOffset || 0) > 1) return false;
+    var el = target && target.nodeType === 1 ? target : null;
+    while (el && el !== document.documentElement && el !== document.body) {
+      if (el.scrollTop > 1) return false;
+      el = el.parentElement;
+    }
+    var se = document.scrollingElement;
+    if (se && se.scrollTop > 1) return false;
+    return true;
+  }
+  document.addEventListener('touchstart', function(e) {
+    postAtTop(isTargetAtTop(e.target));
+  }, { passive: true, capture: true });
+  document.addEventListener('scroll', function(e) {
+    postAtTop(isTargetAtTop(e.target));
+  }, { passive: true, capture: true });
+  postAtTop(isTargetAtTop(null));
+})();
+''';
+
   WebViewController? _controller;
+  Completer<void>? _refreshCompleter;
 
   int _progress = 0;
   bool _isLoading = true;
   bool _canGoBack = false;
   bool _canGoForward = false;
+  double _scrollY = 0.0;
+  bool _domAtTop = true;
   String _currentUrl = AppConfig.homeUrl;
   String _pageTitle = AppConfig.appTitle;
   String? _errorMessage;
@@ -52,6 +92,15 @@ class _ChoaBrowserScreenState extends State<ChoaBrowserScreen> {
   void _initWebViewController() {
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel(
+        _scrollChannelName,
+        onMessageReceived: (JavaScriptMessage message) {
+          _domAtTop = message.message == '1';
+        },
+      )
+      ..setOnScrollPositionChange((ScrollPositionChange change) {
+        _scrollY = change.y;
+      })
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (int progress) {
@@ -62,6 +111,8 @@ class _ChoaBrowserScreenState extends State<ChoaBrowserScreen> {
             });
           },
           onPageStarted: (String url) {
+            _scrollY = 0.0;
+            _domAtTop = true;
             if (!mounted) return;
             setState(() {
               _currentUrl = url;
@@ -70,10 +121,13 @@ class _ChoaBrowserScreenState extends State<ChoaBrowserScreen> {
             });
           },
           onPageFinished: (String url) async {
+            await _installScrollTracker();
             await _syncNavigationState(fallbackUrl: url);
+            _completePendingRefresh();
           },
           onWebResourceError: (WebResourceError error) {
             if (!(error.isForMainFrame ?? true)) return;
+            _completePendingRefresh();
             if (!mounted) return;
             setState(() {
               _isLoading = false;
@@ -94,10 +148,37 @@ class _ChoaBrowserScreenState extends State<ChoaBrowserScreen> {
             return NavigationDecision.prevent;
           },
         ),
-      )
-      ..loadRequest(Uri.parse(widget.initialUrl));
+      );
+
+    controller
+        .setOverScrollMode(WebViewOverScrollMode.never)
+        .catchError((Object _) {});
+    controller.loadRequest(Uri.parse(widget.initialUrl));
 
     _controller = controller;
+  }
+
+  Future<void> _installScrollTracker() async {
+    final controller = _controller;
+    if (controller == null) return;
+    try {
+      await controller.runJavaScript(_scrollTrackerJs);
+    } catch (_) {
+      _domAtTop = true;
+    }
+  }
+
+  void _completePendingRefresh() {
+    final completer = _refreshCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+    _refreshCompleter = null;
+  }
+
+  bool _canPullToRefresh() {
+    if (_errorMessage != null) return true;
+    return _scrollY <= 1.0 && _domAtTop;
   }
 
   Future<void> _syncNavigationState({String? fallbackUrl}) async {
@@ -169,11 +250,22 @@ class _ChoaBrowserScreenState extends State<ChoaBrowserScreen> {
   }
 
   Future<void> _handleReload() async {
+    final controller = _controller;
     setState(() {
       _errorMessage = null;
       _isLoading = true;
     });
-    await _controller?.reload();
+    if (controller == null) return;
+
+    _completePendingRefresh();
+    final completer = Completer<void>();
+    _refreshCompleter = completer;
+
+    await controller.reload();
+    await completer.future.timeout(
+      const Duration(seconds: 8),
+      onTimeout: _completePendingRefresh,
+    );
   }
 
   Future<void> _handleOpenExternal() async {
@@ -217,6 +309,12 @@ class _ChoaBrowserScreenState extends State<ChoaBrowserScreen> {
   }
 
   bool get _isSecure => _currentUrl.toLowerCase().startsWith('https://');
+
+  @override
+  void dispose() {
+    _completePendingRefresh();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -286,21 +384,25 @@ class _ChoaBrowserScreenState extends State<ChoaBrowserScreen> {
                 : const SizedBox(height: 2),
           ),
         ),
-        body: Stack(
-          children: [
-            if (widget.webViewBuilder != null)
-              widget.webViewBuilder!(context)
-            else if (_controller != null)
-              WebViewWidget(controller: _controller!),
-            if (_errorMessage != null)
-              Positioned.fill(
-                child: WebErrorView(
-                  errorMessage: _errorMessage!,
-                  onRetry: _handleReload,
-                  onGoHome: _handleHome,
+        body: PullToRefreshContainer(
+          canPullToRefresh: _canPullToRefresh,
+          onRefresh: _handleReload,
+          child: Stack(
+            children: [
+              if (widget.webViewBuilder != null)
+                widget.webViewBuilder!(context)
+              else if (_controller != null)
+                WebViewWidget(controller: _controller!),
+              if (_errorMessage != null)
+                Positioned.fill(
+                  child: WebErrorView(
+                    errorMessage: _errorMessage!,
+                    onRetry: _handleReload,
+                    onGoHome: _handleHome,
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
         bottomNavigationBar: BrowserBottomBar(
           canGoBack: _canGoBack,

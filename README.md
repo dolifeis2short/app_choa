@@ -5,6 +5,7 @@
 ## 주요 기능
 
 - **내장 WebView 브라우저**: 앱 실행 시 `https://choa.info` 를 자동으로 로드하며 JavaScript를 지원합니다.
+- **당겨서 새로고침 (Pull-to-Refresh)**: 페이지 최상단에서 아래로 당기면 `RefreshProgressIndicator`와 함께 현재 페이지를 새로고침합니다.
 - **브라우저 네비게이션 바**: 뒤로, 앞으로, 홈(`choa.info`), 새로고침, 외부 브라우저 열기 버튼을 제공합니다.
 - **실시간 로딩 표시**: 상단 진행률 바(`LinearProgressIndicator`)와 현재 페이지 제목/도메인(HTTPS 보안 아이콘 포함)을 표시합니다.
 - **Android 뒤로 가기 지원**: 웹페이지 히스토리가 있으면 이전 페이지로 이동하고, 첫 페이지에서는 2초 내 두 번 눌러 앱을 종료합니다.
@@ -24,7 +25,10 @@ app_choa/
 │   │   └── choa_browser_screen.dart      # WebView 브라우저 메인 화면
 │   └── widgets/
 │       ├── browser_bottom_bar.dart       # 하단 브라우저 네비게이션 툴바
+│       ├── pull_to_refresh_container.dart # WebView 당겨서 새로고침 래퍼
 │       └── web_error_view.dart           # 로드 오류 대체 화면
+├── deploy/
+│   └── app-choa-release.apk              # 빌드된 Android 릴리즈 APK
 ├── test/
 │   └── widget_test.dart                  # 위젯 및 설정 테스트
 ├── android/                              # Android 네이티브 설정 (INTERNET 권한 포함)
