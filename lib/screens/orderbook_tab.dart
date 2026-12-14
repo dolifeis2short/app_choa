@@ -44,6 +44,7 @@ class _OrderbookTabState extends State<OrderbookTab>
   final _searchController = TextEditingController();
   Timer? _debounceTimer;
   Timer? _reconnectTimer;
+  Timer? _refreshTimer;
   int _searchSeq = 0;
 
   List<StockSearchItem> _searchResults = const [];
@@ -58,7 +59,11 @@ class _OrderbookTabState extends State<OrderbookTab>
   bool _loading = false;
   bool _wsConnected = false;
   bool _reconnecting = false;
+  bool _pollingInFlight = false;
   int _reconnectAttempt = 0;
+  int _levelsPerSide = 5; // 위 5호가 + 아래 5호가 = 10호가 (10호가 모드: 위 10 + 아래 10)
+  DateTime? _lastEventReceivedAt;
+  DateTime? _lastRefreshedAt;
   String? _errorMessage;
   bool _appResumed = true;
 
@@ -69,6 +74,7 @@ class _OrderbookTabState extends State<OrderbookTab>
     _loadFavorites();
     if (widget.isActive) {
       _connectStream();
+      _startOneSecondRefreshTimer();
     }
   }
 
@@ -78,14 +84,18 @@ class _OrderbookTabState extends State<OrderbookTab>
     if (oldWidget.symbol != widget.symbol) {
       _snapshot = null;
       _errorMessage = null;
+      _lastEventReceivedAt = null;
+      _lastRefreshedAt = null;
       if (widget.isActive) {
         _connectStream();
+        _startOneSecondRefreshTimer();
       } else {
         _disconnectStream();
       }
     } else if (!oldWidget.isActive && widget.isActive) {
       _loadFavorites();
       _connectStream();
+      _startOneSecondRefreshTimer();
     } else if (oldWidget.isActive && !widget.isActive) {
       _disconnectStream();
     }
@@ -96,12 +106,57 @@ class _OrderbookTabState extends State<OrderbookTab>
     _appResumed = state == AppLifecycleState.resumed;
     if (_appResumed && widget.isActive) {
       _connectStream();
+      _startOneSecondRefreshTimer();
     } else if (!_appResumed) {
       _disconnectStream();
     }
   }
 
+  void _startOneSecondRefreshTimer() {
+    _refreshTimer?.cancel();
+    if (!widget.isActive || !_appResumed) return;
+    _refreshTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _onOneSecondTick();
+    });
+  }
+
+  Future<void> _onOneSecondTick() async {
+    if (!mounted || !widget.isActive || !_appResumed) return;
+    final now = DateTime.now();
+    final last = _lastEventReceivedAt;
+    // Backend SSE pushes every 1s even with zero trades; if SSE has been quiet
+    // for >1.6s (e.g. during reconnect), fall back to REST snapshot so the user
+    // still gets a guaranteed 1-second refresh.
+    if (last != null && now.difference(last).inMilliseconds < 1600) {
+      return;
+    }
+    if (_pollingInFlight) return;
+    _pollingInFlight = true;
+    final symbol = widget.symbol;
+    try {
+      final fresh = await widget.api.getOrderbook(symbol);
+      if (!mounted || widget.symbol != symbol) return;
+      final received = DateTime.now();
+      setState(() {
+        _snapshot = fresh;
+        _loading = false;
+        _errorMessage = null;
+        _lastEventReceivedAt = received;
+        _lastRefreshedAt = received;
+      });
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      // Keep existing snapshot visible; SSE reconnect handles transient errors.
+    } catch (_) {
+      // ignore transient network glitches on background 1s fallback poll
+    } finally {
+      _pollingInFlight = false;
+    }
+  }
+
   void _disconnectStream() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _streamSub?.cancel();
@@ -131,6 +186,7 @@ class _OrderbookTabState extends State<OrderbookTab>
     _streamSub = widget.api.streamOrderbook(symbol).listen(
       (event) {
         if (!mounted || widget.symbol != symbol) return;
+        final now = DateTime.now();
         switch (event.type) {
           case OrderbookEventType.snapshot:
             setState(() {
@@ -139,6 +195,8 @@ class _OrderbookTabState extends State<OrderbookTab>
               _reconnecting = false;
               _reconnectAttempt = 0;
               _errorMessage = null;
+              _lastEventReceivedAt = now;
+              _lastRefreshedAt = now;
             });
           case OrderbookEventType.orderbook:
             final upd = event.orderbookUpdate;
@@ -146,6 +204,8 @@ class _OrderbookTabState extends State<OrderbookTab>
             setState(() {
               _wsConnected = true;
               _loading = false;
+              _lastEventReceivedAt = now;
+              _lastRefreshedAt = now;
               _snapshot = (_snapshot ??
                       OrderbookSnapshotData(
                         symbol: symbol,
@@ -160,6 +220,7 @@ class _OrderbookTabState extends State<OrderbookTab>
                     timestamp: upd.timestamp,
                     asks: upd.asks,
                     bids: upd.bids,
+                    refreshedAt: upd.refreshedAt ?? now.toIso8601String(),
                   );
             });
           case OrderbookEventType.trade:
@@ -167,6 +228,8 @@ class _OrderbookTabState extends State<OrderbookTab>
             if (tick == null) return;
             setState(() {
               _wsConnected = true;
+              _lastEventReceivedAt = now;
+              _lastRefreshedAt = now;
               final base =
                   _snapshot ??
                   OrderbookSnapshotData(
@@ -182,6 +245,7 @@ class _OrderbookTabState extends State<OrderbookTab>
               _snapshot = base.copyWith(
                 lastPrice: tick.price,
                 trades: nextTrades,
+                refreshedAt: now.toIso8601String(),
               );
             });
           case OrderbookEventType.status:
@@ -235,10 +299,13 @@ class _OrderbookTabState extends State<OrderbookTab>
     try {
       final fresh = await widget.api.getOrderbook(widget.symbol);
       if (!mounted) return;
+      final now = DateTime.now();
       setState(() {
         _snapshot = fresh;
         _loading = false;
         _errorMessage = null;
+        _lastEventReceivedAt = now;
+        _lastRefreshedAt = now;
       });
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
@@ -344,6 +411,7 @@ class _OrderbookTabState extends State<OrderbookTab>
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    _refreshTimer?.cancel();
     _reconnectTimer?.cancel();
     _streamSub?.cancel();
     _searchController.dispose();
@@ -605,7 +673,12 @@ class _OrderbookTabState extends State<OrderbookTab>
             )
           else if (snap != null) ...[
             // Orderbook ladder card
-            _OrderbookLadderCard(snapshot: snap),
+            _OrderbookLadderCard(
+              snapshot: snap,
+              levelsPerSide: _levelsPerSide,
+              onLevelsPerSideChanged: (n) => setState(() => _levelsPerSide = n),
+              lastRefreshedAt: _lastRefreshedAt,
+            ),
             const SizedBox(height: 12),
             // Recent live trades card
             _RecentTradesCard(trades: snap.trades, currency: currency),
@@ -628,8 +701,8 @@ class _WsStatusPill extends StatelessWidget {
         ? ChoaColors.liveGreen
         : (reconnecting ? ChoaColors.starActive : ChoaColors.priceFlatLight);
     final label = connected
-        ? '실시간 WS'
-        : (reconnecting ? '재연결 중...' : '연결 준비');
+        ? '실시간 WS · 1초'
+        : (reconnecting ? '재연결 중...' : '1초 LIVE');
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -656,10 +729,167 @@ class _WsStatusPill extends StatelessWidget {
   }
 }
 
+class _DisplayOrderbookEntry {
+  const _DisplayOrderbookEntry({
+    required this.price,
+    required this.volume,
+    required this.isPlaceholder,
+    required this.isBest,
+  });
+
+  final double? price;
+  final double? volume;
+  final bool isPlaceholder;
+  final bool isBest;
+}
+
 class _OrderbookLadderCard extends StatelessWidget {
-  const _OrderbookLadderCard({required this.snapshot});
+  const _OrderbookLadderCard({
+    required this.snapshot,
+    required this.levelsPerSide,
+    required this.onLevelsPerSideChanged,
+    required this.lastRefreshedAt,
+  });
 
   final OrderbookSnapshotData snapshot;
+  final int levelsPerSide;
+  final ValueChanged<int> onLevelsPerSideChanged;
+  final DateTime? lastRefreshedAt;
+
+  static double _inferTickSize(double referencePrice, String currency) {
+    if (currency.toUpperCase() == 'KRW') {
+      if (referencePrice < 2000) return 1;
+      if (referencePrice < 5000) return 5;
+      if (referencePrice < 20000) return 10;
+      if (referencePrice < 50000) return 50;
+      if (referencePrice < 200000) return 100;
+      if (referencePrice < 500000) return 500;
+      return 1000;
+    }
+    return referencePrice >= 1.0 ? 0.01 : 0.0001;
+  }
+
+  static double _roundPrice(double price, String currency) {
+    if (currency.toUpperCase() == 'KRW') {
+      return price.roundToDouble();
+    }
+    final factor = price >= 1.0 ? 100.0 : 10000.0;
+    return (price * factor).roundToDouble() / factor;
+  }
+
+  static String _formatClock(DateTime dt) {
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    final ss = local.second.toString().padLeft(2, '0');
+    return '$hh:$mm:$ss';
+  }
+
+  List<_DisplayOrderbookEntry> _buildDisplayAsks(
+    List<OrderbookEntryData> realAsksAsc,
+    List<OrderbookEntryData> realBidsDesc,
+    String currency,
+  ) {
+    final selected = realAsksAsc.take(levelsPerSide).toList();
+    final refPrice = selected.isNotEmpty
+        ? selected.first.price
+        : (realBidsDesc.isNotEmpty
+              ? realBidsDesc.first.price
+              : (snapshot.lastPrice ?? 0.0));
+    final tick = refPrice > 0 ? _inferTickSize(refPrice, currency) : 0.0;
+
+    final rowsAsc = <_DisplayOrderbookEntry>[
+      for (var i = 0; i < selected.length; i++)
+        _DisplayOrderbookEntry(
+          price: selected[i].price,
+          volume: selected[i].volume,
+          isPlaceholder: false,
+          isBest: i == 0,
+        ),
+    ];
+
+    var cursor = selected.isNotEmpty
+        ? selected.last.price
+        : (refPrice > 0 ? refPrice : 0.0);
+    while (rowsAsc.length < levelsPerSide) {
+      if (tick > 0 && cursor > 0) {
+        cursor = _roundPrice(cursor + tick, currency);
+        rowsAsc.add(
+          _DisplayOrderbookEntry(
+            price: cursor,
+            volume: null,
+            isPlaceholder: true,
+            isBest: false,
+          ),
+        );
+      } else {
+        rowsAsc.add(
+          const _DisplayOrderbookEntry(
+            price: null,
+            volume: null,
+            isPlaceholder: true,
+            isBest: false,
+          ),
+        );
+      }
+    }
+
+    // Highest ask at top, best ask (매도 1호가) right above center spread.
+    return rowsAsc.reversed.toList();
+  }
+
+  List<_DisplayOrderbookEntry> _buildDisplayBids(
+    List<OrderbookEntryData> realBidsDesc,
+    List<OrderbookEntryData> realAsksAsc,
+    String currency,
+  ) {
+    final selected = realBidsDesc.take(levelsPerSide).toList();
+    final refPrice = selected.isNotEmpty
+        ? selected.first.price
+        : (realAsksAsc.isNotEmpty
+              ? realAsksAsc.first.price
+              : (snapshot.lastPrice ?? 0.0));
+    final tick = refPrice > 0 ? _inferTickSize(refPrice, currency) : 0.0;
+
+    final rowsDesc = <_DisplayOrderbookEntry>[
+      for (var i = 0; i < selected.length; i++)
+        _DisplayOrderbookEntry(
+          price: selected[i].price,
+          volume: selected[i].volume,
+          isPlaceholder: false,
+          isBest: i == 0,
+        ),
+    ];
+
+    var cursor = selected.isNotEmpty
+        ? selected.last.price
+        : (refPrice > 0 ? refPrice : 0.0);
+    while (rowsDesc.length < levelsPerSide) {
+      if (tick > 0 && cursor - tick > 0) {
+        cursor = _roundPrice(cursor - tick, currency);
+        rowsDesc.add(
+          _DisplayOrderbookEntry(
+            price: cursor,
+            volume: null,
+            isPlaceholder: true,
+            isBest: false,
+          ),
+        );
+      } else {
+        rowsDesc.add(
+          const _DisplayOrderbookEntry(
+            price: null,
+            volume: null,
+            isPlaceholder: true,
+            isBest: false,
+          ),
+        );
+      }
+    }
+
+    // Best bid (매수 1호가) right below center spread, lowest bid at bottom.
+    return rowsDesc;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -667,30 +897,49 @@ class _OrderbookLadderCard extends StatelessWidget {
     final cs = theme.colorScheme;
     final currency = snapshot.currency;
 
-    // Sort asks descending (highest at top, lowest / best ask right above spread).
-    final asks = [...snapshot.asks]
+    final realAsksAsc = [...snapshot.asks]
+      ..sort((a, b) => a.price.compareTo(b.price));
+    final realBidsDesc = [...snapshot.bids]
       ..sort((a, b) => b.price.compareTo(a.price));
-    // Sort bids descending (highest / best bid right below spread).
-    final bids = [...snapshot.bids]
-      ..sort((a, b) => b.price.compareTo(a.price));
+
+    final displayAsks = _buildDisplayAsks(realAsksAsc, realBidsDesc, currency);
+    final displayBids = _buildDisplayBids(realBidsDesc, realAsksAsc, currency);
+
+    final visibleRealAsks = realAsksAsc.take(levelsPerSide).toList();
+    final visibleRealBids = realBidsDesc.take(levelsPerSide).toList();
 
     final maxVol = [
-      ...asks.map((e) => e.volume),
-      ...bids.map((e) => e.volume),
+      ...visibleRealAsks.map((e) => e.volume),
+      ...visibleRealBids.map((e) => e.volume),
     ].fold<double>(1.0, math.max);
 
-    final totalAskVol = asks.fold<double>(0.0, (s, e) => s + e.volume);
-    final totalBidVol = bids.fold<double>(0.0, (s, e) => s + e.volume);
+    final totalAskVol = visibleRealAsks.fold<double>(
+      0.0,
+      (s, e) => s + e.volume,
+    );
+    final totalBidVol = visibleRealBids.fold<double>(
+      0.0,
+      (s, e) => s + e.volume,
+    );
     final totalVol = totalAskVol + totalBidVol;
 
-    final bestAsk = asks.isNotEmpty ? asks.last.price : null;
-    final bestBid = bids.isNotEmpty ? bids.first.price : null;
+    final bestAsk = realAsksAsc.isNotEmpty ? realAsksAsc.first.price : null;
+    final bestBid = realBidsDesc.isNotEmpty ? realBidsDesc.first.price : null;
     final spread = (bestAsk != null && bestBid != null)
         ? (bestAsk - bestBid)
         : null;
     final spreadPct = (spread != null && bestBid != null && bestBid > 0)
         ? (spread / bestBid) * 100
         : null;
+
+    final refreshClock = lastRefreshedAt != null
+        ? _formatClock(lastRefreshedAt!)
+        : (snapshot.refreshedAt != null
+              ? formatTimeOnly(snapshot.refreshedAt)
+              : formatTimeOnly(snapshot.timestamp));
+
+    final hasNoQuotesAtAll =
+        realAsksAsc.isEmpty && realBidsDesc.isEmpty && snapshot.lastPrice == null;
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -701,23 +950,64 @@ class _OrderbookLadderCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Text(
-                  '실시간 호가',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const Spacer(),
-                if (snapshot.timestamp != null)
-                  Text(
-                    '기준 ${formatTimeOnly(snapshot.timestamp)}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: cs.onSurfaceVariant,
+                Flexible(
+                  child: Text(
+                    '실시간 호가',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
+                ),
+                const SizedBox(width: 8),
+                _DepthToggleChip(
+                  label: '5호가',
+                  selected: levelsPerSide == 5,
+                  onTap: () => onLevelsPerSideChanged(5),
+                ),
+                const SizedBox(width: 4),
+                _DepthToggleChip(
+                  label: '10호가',
+                  selected: levelsPerSide == 10,
+                  onTap: () => onLevelsPerSideChanged(10),
+                ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 10,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.circle,
+                      size: 6,
+                      color: ChoaColors.liveGreen,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '갱신 $refreshClock (1초)',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  '수신 매도 ${realAsksAsc.length} · 매수 ${realBidsDesc.length}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
             // Column headers
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -757,7 +1047,7 @@ class _OrderbookLadderCard extends StatelessWidget {
               ),
             ),
             const Divider(height: 1),
-            if (asks.isEmpty && bids.isEmpty)
+            if (hasNoQuotesAtAll)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 32),
                 child: Text(
@@ -770,8 +1060,8 @@ class _OrderbookLadderCard extends StatelessWidget {
                 ),
               )
             else ...[
-              // Asks (매도 호가 - blue)
-              for (final entry in asks)
+              // Asks (매도 호가 - blue, 최소 5호가 / 10호가)
+              for (final entry in displayAsks)
                 _OrderbookRow(
                   isAsk: true,
                   entry: entry,
@@ -780,10 +1070,10 @@ class _OrderbookLadderCard extends StatelessWidget {
                 ),
               // Center spread bar
               Container(
-                margin: const EdgeInsets.symmetric(vertical: 6),
+                margin: const EdgeInsets.symmetric(vertical: 5),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
-                  vertical: 6,
+                  vertical: 5,
                 ),
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
@@ -792,21 +1082,25 @@ class _OrderbookLadderCard extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      spread != null
-                          ? '스프레드 ${formatMoney(spread, currency)}${spreadPct != null ? ' (${spreadPct.toStringAsFixed(2)}%)' : ''}'
-                          : '호가 스프레드',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    Flexible(
+                      child: Text(
+                        spread != null
+                            ? '스프레드 ${formatMoney(spread, currency)}${spreadPct != null ? ' (${spreadPct.toStringAsFixed(2)}%)' : ''}'
+                            : '호가 스프레드',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: cs.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
-              // Bids (매수 호가 - red)
-              for (final entry in bids)
+              // Bids (매수 호가 - red, 최소 5호가 / 10호가)
+              for (final entry in displayBids)
                 _OrderbookRow(
                   isAsk: false,
                   entry: entry,
@@ -815,7 +1109,7 @@ class _OrderbookLadderCard extends StatelessWidget {
                 ),
               // Total volume balance bar
               if (totalVol > 0) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Text(
@@ -877,6 +1171,49 @@ class _OrderbookLadderCard extends StatelessWidget {
   }
 }
 
+class _DepthToggleChip extends StatelessWidget {
+  const _DepthToggleChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(
+          color: selected
+              ? cs.primary.withValues(alpha: 0.14)
+              : cs.surfaceContainerHighest.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected
+                ? cs.primary.withValues(alpha: 0.55)
+                : Colors.transparent,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: selected ? cs.primary : cs.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _OrderbookRow extends StatelessWidget {
   const _OrderbookRow({
     required this.isAsk,
@@ -886,17 +1223,28 @@ class _OrderbookRow extends StatelessWidget {
   });
 
   final bool isAsk;
-  final OrderbookEntryData entry;
+  final _DisplayOrderbookEntry entry;
   final double maxVolume;
   final String currency;
 
   @override
   Widget build(BuildContext context) {
-    final color = isAsk ? ChoaColors.priceDown : ChoaColors.priceUp;
-    final ratio = (entry.volume / maxVolume).clamp(0.03, 1.0);
+    final cs = Theme.of(context).colorScheme;
+    final baseColor = isAsk ? ChoaColors.priceDown : ChoaColors.priceUp;
+    final mutedColor = baseColor.withValues(alpha: 0.38);
+    final isEmpty = entry.isPlaceholder || entry.volume == null;
+    final ratio = !isEmpty
+        ? (entry.volume! / maxVolume).clamp(0.04, 1.0)
+        : 0.0;
 
-    return SizedBox(
-      height: 34,
+    return Container(
+      height: 29,
+      decoration: entry.isBest
+          ? BoxDecoration(
+              color: baseColor.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(6),
+            )
+          : null,
       child: Row(
         children: [
           // Left side: Ask volume bar (right-aligned toward price center)
@@ -905,24 +1253,29 @@ class _OrderbookRow extends StatelessWidget {
                 ? Stack(
                     alignment: Alignment.centerRight,
                     children: [
-                      FractionallySizedBox(
-                        widthFactor: ratio,
-                        child: Container(
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(5),
+                      if (!isEmpty)
+                        FractionallySizedBox(
+                          widthFactor: ratio,
+                          child: Container(
+                            height: 23,
+                            decoration: BoxDecoration(
+                              color: baseColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
                           ),
                         ),
-                      ),
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: Text(
-                          formatVolume(entry.volume),
+                          isEmpty ? '-' : formatVolume(entry.volume),
                           style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: color,
+                            fontSize: 11.5,
+                            fontWeight: isEmpty
+                                ? FontWeight.w500
+                                : FontWeight.w600,
+                            color: isEmpty
+                                ? cs.onSurfaceVariant.withValues(alpha: 0.45)
+                                : baseColor,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
@@ -936,12 +1289,14 @@ class _OrderbookRow extends StatelessWidget {
           SizedBox(
             width: 104,
             child: Text(
-              formatMoney(entry.price, currency),
+              entry.price != null ? formatMoney(entry.price, currency) : '-',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: color,
+                fontSize: 12.5,
+                fontWeight: entry.isBest
+                    ? FontWeight.w800
+                    : (isEmpty ? FontWeight.w500 : FontWeight.w700),
+                color: isEmpty ? mutedColor : baseColor,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
@@ -953,24 +1308,29 @@ class _OrderbookRow extends StatelessWidget {
                 ? Stack(
                     alignment: Alignment.centerLeft,
                     children: [
-                      FractionallySizedBox(
-                        widthFactor: ratio,
-                        child: Container(
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(5),
+                      if (!isEmpty)
+                        FractionallySizedBox(
+                          widthFactor: ratio,
+                          child: Container(
+                            height: 23,
+                            decoration: BoxDecoration(
+                              color: baseColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
                           ),
                         ),
-                      ),
                       Padding(
                         padding: const EdgeInsets.only(left: 8),
                         child: Text(
-                          formatVolume(entry.volume),
+                          isEmpty ? '-' : formatVolume(entry.volume),
                           style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: color,
+                            fontSize: 11.5,
+                            fontWeight: isEmpty
+                                ? FontWeight.w500
+                                : FontWeight.w600,
+                            color: isEmpty
+                                ? cs.onSurfaceVariant.withValues(alpha: 0.45)
+                                : baseColor,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),

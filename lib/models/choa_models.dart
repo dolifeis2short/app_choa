@@ -734,6 +734,7 @@ class OrderbookSnapshotData {
     required this.bids,
     required this.trades,
     this.fetchedAt,
+    this.refreshedAt,
   });
 
   final String symbol;
@@ -748,6 +749,7 @@ class OrderbookSnapshotData {
   final List<OrderbookEntryData> bids;
   final List<TradeTickData> trades;
   final String? fetchedAt;
+  final String? refreshedAt;
 
   OrderbookSnapshotData copyWith({
     String? timestamp,
@@ -755,6 +757,7 @@ class OrderbookSnapshotData {
     List<OrderbookEntryData>? asks,
     List<OrderbookEntryData>? bids,
     List<TradeTickData>? trades,
+    String? refreshedAt,
   }) {
     return OrderbookSnapshotData(
       symbol: symbol,
@@ -769,6 +772,7 @@ class OrderbookSnapshotData {
       bids: bids ?? this.bids,
       trades: trades ?? this.trades,
       fetchedAt: fetchedAt,
+      refreshedAt: refreshedAt ?? this.refreshedAt,
     );
   }
 
@@ -799,6 +803,8 @@ class OrderbookSnapshotData {
           .map(TradeTickData.fromJson)
           .toList(),
       fetchedAt: json['fetchedAt']?.toString(),
+      refreshedAt:
+          json['refreshedAt']?.toString() ?? json['fetchedAt']?.toString(),
     );
   }
 }
@@ -809,12 +815,14 @@ class OrderbookUpdateData {
     required this.currency,
     required this.asks,
     required this.bids,
+    this.refreshedAt,
   });
 
   final String? timestamp;
   final String currency;
   final List<OrderbookEntryData> asks;
   final List<OrderbookEntryData> bids;
+  final String? refreshedAt;
 
   factory OrderbookUpdateData.fromJson(Map<String, dynamic> json) {
     final rawAsks = (json['asks'] as List<dynamic>?) ?? const [];
@@ -830,6 +838,7 @@ class OrderbookUpdateData {
           .whereType<Map<String, dynamic>>()
           .map(OrderbookEntryData.fromJson)
           .toList(),
+      refreshedAt: json['refreshedAt']?.toString(),
     );
   }
 }
