@@ -9,9 +9,9 @@
   - 최근 로그인 아이디 자동 채움, 비밀번호 보기/숨기기, DB 콜드스타트 안내, 401 만료 자동 복구를 지원합니다.
 - **내 잔고 (`PortfolioTab`)** (`GET /api/main/portfolio`)
   - 토스증권 미국 주식 + 달러 총 자산, 원화 환산액(환율 포함), 평가손익/수익률, USD·KRW 주문 가능 현금, 보유 미국 주식 목록을 제공합니다.
-  - 15초 LIVE 자동 갱신 및 당겨서 새로고침(Pull-to-Refresh), 종목 탭 시 상세 차트 즉시 이동을 지원합니다.
+  - 30초 LIVE 자동 갱신 및 당겨서 새로고침(Pull-to-Refresh), 종목 탭 시 상세 차트 즉시 이동을 지원합니다.
 - **관심 종목 (`WatchlistTab`)** (`GET/POST/DELETE /api/main/watchlist`, `POST /import-holdings`, `GET /api/main/stocks/search`, `/api/main/alerts/watchlist`)
-  - 미국 종목 실시간 검색(300ms 디바운스) 및 빠른 검색 칩, 즐겨찾기(★) 토글, 토스 보유종목 일괄 가져오기, 10초 LIVE 자동 갱신을 지원합니다.
+  - 미국 종목 실시간 검색(300ms 디바운스) 및 빠른 검색 칩, 즐겨찾기(★) 토글, 토스 보유종목 일괄 가져오기, 30초 LIVE 자동 갱신을 지원합니다.
   - 텔레그램 급등·급락 알림(`±5% · ±10%`) ON/OFF, 테스트 전송, 오늘 발송 이력 초기화를 지원합니다.
 - **미국 ETF (`EtfTab`)** (`GET /api/main/stocks/etfs`, `GET /api/main/stocks/etfs/{symbol}/detail`)
   - 지수·테마 ETF / 종목 ETF 1단 분류 및 4배 ~ -3배 · 그외 배율별 필터, 추천 키워드, 무한 더 보기 페이지네이션을 제공합니다.

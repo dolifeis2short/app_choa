@@ -178,7 +178,7 @@ class _PortfolioTabState extends State<PortfolioTab>
                       ),
                       const SizedBox(width: 3),
                       Text(
-                        '15초',
+                        '30초',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: _autoRefresh
                               ? cs.primary

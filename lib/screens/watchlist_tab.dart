@@ -614,7 +614,7 @@ class _WatchlistTabState extends State<WatchlistTab>
                       ),
                       const SizedBox(width: 3),
                       Text(
-                        '10초',
+                        '30초',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: _autoRefresh
                               ? cs.primary
