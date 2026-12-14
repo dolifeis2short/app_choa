@@ -370,10 +370,13 @@ void main() {
     expect(find.text('실시간 호가'), findsAtLeastNWidgets(1));
     expect(find.text('실시간 WS · 1초'), findsOneWidget);
     expect(find.text('수신 매도 3 · 매수 3'), findsOneWidget);
-    // Real quotes + tick-padded 5호가 (위 5 + 아래 5 = 10호가)
+    expect(find.text('가격 · 등락률'), findsOneWidget);
+    // Real quotes + tick-padded 5호가 (위 5 + 아래 5 = 10호가) + center change%
     expect(find.text('\$245.67'), findsOneWidget); // padded 5th ask (+0.02 from 245.65)
     expect(find.text('\$245.55'), findsAtLeastNWidgets(1));
+    expect(find.text('+1.34%'), findsAtLeastNWidgets(1)); // (245.55 - 242.30) / 242.30
     expect(find.text('\$245.50'), findsAtLeastNWidgets(1));
+    expect(find.text('+1.32%'), findsAtLeastNWidgets(1)); // (245.50 - 242.30) / 242.30
     expect(find.text('\$245.38'), findsOneWidget); // padded 5th bid (-0.02 from 245.40)
 
     // Switch to 10호가 mode (위 10 + 아래 10 = 20호가) and verify zero overflow on S24
@@ -384,7 +387,7 @@ void main() {
     // Switch back to 5호가 and scroll to verify live trades card
     await tester.tap(find.text('5호가'));
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+    await tester.drag(find.byType(ListView).last, const Offset(0, -600));
     await tester.pumpAndSettle();
     expect(find.text('실시간 체결 (2)'), findsOneWidget);
     expect(find.text('\$245.52'), findsAtLeastNWidgets(1));

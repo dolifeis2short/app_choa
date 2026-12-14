@@ -728,6 +728,7 @@ class OrderbookSnapshotData {
     required this.currency,
     this.timestamp,
     this.lastPrice,
+    this.previousClose,
     this.changeAmount,
     this.changePercent,
     required this.asks,
@@ -743,6 +744,7 @@ class OrderbookSnapshotData {
   final String currency;
   final String? timestamp;
   final double? lastPrice;
+  final double? previousClose;
   final double? changeAmount;
   final double? changePercent;
   final List<OrderbookEntryData> asks;
@@ -754,6 +756,9 @@ class OrderbookSnapshotData {
   OrderbookSnapshotData copyWith({
     String? timestamp,
     double? lastPrice,
+    double? previousClose,
+    double? changeAmount,
+    double? changePercent,
     List<OrderbookEntryData>? asks,
     List<OrderbookEntryData>? bids,
     List<TradeTickData>? trades,
@@ -766,8 +771,9 @@ class OrderbookSnapshotData {
       currency: currency,
       timestamp: timestamp ?? this.timestamp,
       lastPrice: lastPrice ?? this.lastPrice,
-      changeAmount: changeAmount,
-      changePercent: changePercent,
+      previousClose: previousClose ?? this.previousClose,
+      changeAmount: changeAmount ?? this.changeAmount,
+      changePercent: changePercent ?? this.changePercent,
       asks: asks ?? this.asks,
       bids: bids ?? this.bids,
       trades: trades ?? this.trades,
@@ -781,15 +787,31 @@ class OrderbookSnapshotData {
     final rawAsks = (json['asks'] as List<dynamic>?) ?? const [];
     final rawBids = (json['bids'] as List<dynamic>?) ?? const [];
     final rawTrades = (json['trades'] as List<dynamic>?) ?? const [];
+    final lastPrice = toDoubleOrNull(json['lastPrice']);
+    final changeAmount = toDoubleOrNull(json['changeAmount']);
+    final changePercent = toDoubleOrNull(json['changePercent']);
+    double? prevClose = toDoubleOrNull(json['previousClose']);
+    if (prevClose == null && lastPrice != null && changeAmount != null) {
+      final derived = lastPrice - changeAmount;
+      if (derived > 0) prevClose = derived;
+    } else if (prevClose == null &&
+        lastPrice != null &&
+        changePercent != null &&
+        changePercent > -99.9) {
+      final derived = lastPrice / (1.0 + changePercent / 100.0);
+      if (derived > 0) prevClose = derived;
+    }
+
     return OrderbookSnapshotData(
       symbol: sym,
       name: (json['name'] ?? sym).toString(),
       market: (json['market'] ?? '').toString(),
       currency: (json['currency'] ?? 'USD').toString(),
       timestamp: json['timestamp']?.toString(),
-      lastPrice: toDoubleOrNull(json['lastPrice']),
-      changeAmount: toDoubleOrNull(json['changeAmount']),
-      changePercent: toDoubleOrNull(json['changePercent']),
+      lastPrice: lastPrice,
+      previousClose: prevClose,
+      changeAmount: changeAmount,
+      changePercent: changePercent,
       asks: rawAsks
           .whereType<Map<String, dynamic>>()
           .map(OrderbookEntryData.fromJson)

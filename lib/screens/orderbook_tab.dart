@@ -242,8 +242,17 @@ class _OrderbookTabState extends State<OrderbookTab>
                     trades: const [],
                   );
               final nextTrades = [tick, ...base.trades].take(30).toList();
+              final prevClose = base.previousClose;
+              final nextChangeAmt = (prevClose != null && prevClose > 0)
+                  ? (tick.price - prevClose)
+                  : base.changeAmount;
+              final nextChangePct = (prevClose != null && prevClose > 0)
+                  ? ((tick.price - prevClose) / prevClose) * 100.0
+                  : base.changePercent;
               _snapshot = base.copyWith(
                 lastPrice: tick.price,
+                changeAmount: nextChangeAmt,
+                changePercent: nextChangePct,
                 trades: nextTrades,
                 refreshedAt: now.toIso8601String(),
               );
@@ -1023,9 +1032,9 @@ class _OrderbookLadderCard extends StatelessWidget {
                     ),
                   ),
                   SizedBox(
-                    width: 104,
+                    width: 108,
                     child: Text(
-                      '호가 ($currency)',
+                      '가격 · 등락률',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: cs.onSurfaceVariant,
@@ -1060,13 +1069,15 @@ class _OrderbookLadderCard extends StatelessWidget {
                 ),
               )
             else ...[
-              // Asks (매도 호가 - blue, 최소 5호가 / 10호가)
+              // Asks (매도 호가 - blue volume bar, center price + change%)
               for (final entry in displayAsks)
                 _OrderbookRow(
                   isAsk: true,
                   entry: entry,
                   maxVolume: maxVol,
                   currency: currency,
+                  previousClose: snapshot.previousClose,
+                  lastPrice: snapshot.lastPrice,
                 ),
               // Center spread bar
               Container(
@@ -1099,13 +1110,15 @@ class _OrderbookLadderCard extends StatelessWidget {
                   ],
                 ),
               ),
-              // Bids (매수 호가 - red, 최소 5호가 / 10호가)
+              // Bids (매수 호가 - red volume bar, center price + change%)
               for (final entry in displayBids)
                 _OrderbookRow(
                   isAsk: false,
                   entry: entry,
                   maxVolume: maxVol,
                   currency: currency,
+                  previousClose: snapshot.previousClose,
+                  lastPrice: snapshot.lastPrice,
                 ),
               // Total volume balance bar
               if (totalVol > 0) ...[
@@ -1220,28 +1233,55 @@ class _OrderbookRow extends StatelessWidget {
     required this.entry,
     required this.maxVolume,
     required this.currency,
+    required this.previousClose,
+    required this.lastPrice,
   });
 
   final bool isAsk;
   final _DisplayOrderbookEntry entry;
   final double maxVolume;
   final String currency;
+  final double? previousClose;
+  final double? lastPrice;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final baseColor = isAsk ? ChoaColors.priceDown : ChoaColors.priceUp;
-    final mutedColor = baseColor.withValues(alpha: 0.38);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final sideColor = isAsk ? ChoaColors.priceDown : ChoaColors.priceUp;
     final isEmpty = entry.isPlaceholder || entry.volume == null;
     final ratio = !isEmpty
         ? (entry.volume! / maxVolume).clamp(0.04, 1.0)
         : 0.0;
 
+    final price = entry.price;
+    final prevClose = previousClose;
+    final double? rowChangePct =
+        (price != null && prevClose != null && prevClose > 0)
+            ? ((price - prevClose) / prevClose) * 100.0
+            : null;
+
+    // Toss-style center price & change% color: red above prev close, blue below prev close.
+    final Color centerBaseColor = rowChangePct != null
+        ? ChoaColors.signColor(rowChangePct, theme.brightness)
+        : sideColor;
+    final Color centerColor = isEmpty
+        ? centerBaseColor.withValues(alpha: 0.45)
+        : centerBaseColor;
+
+    final double tickTolerance = price != null
+        ? _OrderbookLadderCard._inferTickSize(price, currency) * 0.51
+        : 0.005;
+    final bool isCurrentPriceRow =
+        price != null &&
+        lastPrice != null &&
+        (price - lastPrice!).abs() <= tickTolerance;
+
     return Container(
-      height: 29,
+      height: 38,
       decoration: entry.isBest
           ? BoxDecoration(
-              color: baseColor.withValues(alpha: 0.06),
+              color: sideColor.withValues(alpha: 0.05),
               borderRadius: BorderRadius.circular(6),
             )
           : null,
@@ -1257,9 +1297,9 @@ class _OrderbookRow extends StatelessWidget {
                         FractionallySizedBox(
                           widthFactor: ratio,
                           child: Container(
-                            height: 23,
+                            height: 28,
                             decoration: BoxDecoration(
-                              color: baseColor.withValues(alpha: 0.14),
+                              color: sideColor.withValues(alpha: 0.14),
                               borderRadius: BorderRadius.circular(4),
                             ),
                           ),
@@ -1275,7 +1315,7 @@ class _OrderbookRow extends StatelessWidget {
                                 : FontWeight.w600,
                             color: isEmpty
                                 ? cs.onSurfaceVariant.withValues(alpha: 0.45)
-                                : baseColor,
+                                : sideColor,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
@@ -1285,20 +1325,55 @@ class _OrderbookRow extends StatelessWidget {
                 : const SizedBox.shrink(),
           ),
 
-          // Center: Price
-          SizedBox(
-            width: 104,
-            child: Text(
-              entry.price != null ? formatMoney(entry.price, currency) : '-',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: entry.isBest
-                    ? FontWeight.w800
-                    : (isEmpty ? FontWeight.w500 : FontWeight.w700),
-                color: isEmpty ? mutedColor : baseColor,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+          // Center: Toss-style Price + Change %
+          Container(
+            width: 108,
+            margin: const EdgeInsets.symmetric(vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            decoration: isCurrentPriceRow
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: cs.onSurface.withValues(alpha: 0.45),
+                      width: 1.2,
+                    ),
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+                  )
+                : null,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  price != null ? formatMoney(price, currency) : '-',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.15,
+                    fontWeight: (entry.isBest || isCurrentPriceRow)
+                        ? FontWeight.w800
+                        : (isEmpty ? FontWeight.w500 : FontWeight.w700),
+                    color: centerColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  rowChangePct != null
+                      ? formatSignedPercent(rowChangePct)
+                      : '-',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1.15,
+                    fontWeight: FontWeight.w600,
+                    color: centerColor.withValues(alpha: isEmpty ? 0.55 : 0.85),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
 
@@ -1312,9 +1387,9 @@ class _OrderbookRow extends StatelessWidget {
                         FractionallySizedBox(
                           widthFactor: ratio,
                           child: Container(
-                            height: 23,
+                            height: 28,
                             decoration: BoxDecoration(
-                              color: baseColor.withValues(alpha: 0.14),
+                              color: sideColor.withValues(alpha: 0.14),
                               borderRadius: BorderRadius.circular(4),
                             ),
                           ),
@@ -1330,7 +1405,7 @@ class _OrderbookRow extends StatelessWidget {
                                 : FontWeight.w600,
                             color: isEmpty
                                 ? cs.onSurfaceVariant.withValues(alpha: 0.45)
-                                : baseColor,
+                                : sideColor,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
