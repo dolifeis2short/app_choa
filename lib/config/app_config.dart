@@ -1,13 +1,11 @@
-/// Application-wide constants for the Choa web app browser.
+/// Application-wide constants for the native choa.info Flutter app.
 class AppConfig {
   const AppConfig._();
 
   static const String appTitle = 'Choa';
-  static const String homeUrl = 'https://choa.info';
-  static const String defaultHost = 'choa.info';
-
-  static Uri get homeUri => Uri.parse(homeUrl);
-
-  /// Schemes handled inside the embedded WebView.
-  static const Set<String> inAppSchemes = {'http', 'https'};
+  static const String baseUrl = 'https://choa.info';
+  static const String sessionCookieName = 'CHOA_SESSION_TOKEN';
+  static const Duration requestTimeout = Duration(seconds: 20);
+  static const Duration portfolioPollInterval = Duration(seconds: 15);
+  static const Duration watchlistPollInterval = Duration(seconds: 10);
 }

@@ -1,0 +1,435 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../config/app_config.dart';
+import '../models/choa_models.dart';
+
+class ChoaApiException implements Exception {
+  const ChoaApiException({
+    required this.statusCode,
+    required this.message,
+    this.code,
+    this.retryAfterSeconds,
+  });
+
+  final int statusCode;
+  final String message;
+  final String? code;
+  final int? retryAfterSeconds;
+
+  bool get isUnauthorized => statusCode == 401;
+
+  @override
+  String toString() => message;
+}
+
+/// REST API client for https://choa.info with persistent cookie session management.
+class ChoaApiClient {
+  ChoaApiClient({
+    String baseUrl = AppConfig.baseUrl,
+    http.Client? httpClient,
+  })  : _baseUrl = baseUrl.endsWith('/')
+            ? baseUrl.substring(0, baseUrl.length - 1)
+            : baseUrl,
+        _http = httpClient ?? http.Client();
+
+  static const String _prefTokenKey = 'choa_session_token';
+  static const String _prefUsernameKey = 'choa_last_username';
+
+  final String _baseUrl;
+  final http.Client _http;
+
+  String? _sessionToken;
+  String? _lastUsername;
+  bool _initialized = false;
+
+  void Function()? onUnauthorized;
+
+  String? get lastUsername => _lastUsername;
+  bool get hasSessionToken => _sessionToken != null && _sessionToken!.isNotEmpty;
+
+  Future<void> init() async {
+    if (_initialized) return;
+    final prefs = await SharedPreferences.getInstance();
+    _sessionToken = prefs.getString(_prefTokenKey);
+    _lastUsername = prefs.getString(_prefUsernameKey);
+    _initialized = true;
+  }
+
+  Future<void> _saveToken(String? token) async {
+    _sessionToken = token;
+    final prefs = await SharedPreferences.getInstance();
+    if (token == null || token.isEmpty) {
+      await prefs.remove(_prefTokenKey);
+    } else {
+      await prefs.setString(_prefTokenKey, token);
+    }
+  }
+
+  Future<void> _saveUsername(String username) async {
+    _lastUsername = username;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefUsernameKey, username);
+  }
+
+  /// Extracts CHOA_SESSION_TOKEN from a response's Set-Cookie header.
+  static String? extractSessionTokenFromHeaders(Map<String, String> headers) {
+    final setCookie = headers['set-cookie'] ?? headers['Set-Cookie'];
+    if (setCookie == null || setCookie.isEmpty) return null;
+    final match = RegExp(
+      '${AppConfig.sessionCookieName}=([^;,]*)',
+    ).firstMatch(setCookie);
+    if (match == null) return null;
+    return match.group(1)?.trim();
+  }
+
+  Map<String, String> _buildHeaders({bool jsonBody = false}) {
+    final headers = <String, String>{
+      'Accept': 'application/json',
+    };
+    if (jsonBody) {
+      headers['Content-Type'] = 'application/json; charset=utf-8';
+    }
+    final token = _sessionToken;
+    if (token != null && token.isNotEmpty) {
+      headers['Cookie'] = '${AppConfig.sessionCookieName}=$token';
+    }
+    return headers;
+  }
+
+  Uri _uri(String path, [Map<String, String>? queryParameters]) {
+    final parsed = Uri.parse('$_baseUrl$path');
+    if (queryParameters == null || queryParameters.isEmpty) return parsed;
+    return parsed.replace(queryParameters: queryParameters);
+  }
+
+  Future<Map<String, dynamic>> _requestJson(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, Object?>? body,
+    bool skipAuthRedirect = false,
+  }) async {
+    await init();
+    final uri = _uri(path, query);
+    final headers = _buildHeaders(jsonBody: body != null);
+
+    late http.Response response;
+    try {
+      switch (method) {
+        case 'GET':
+          response = await _http
+              .get(uri, headers: headers)
+              .timeout(AppConfig.requestTimeout);
+          break;
+        case 'POST':
+          response = await _http
+              .post(
+                uri,
+                headers: headers,
+                body: body != null ? jsonEncode(body) : null,
+              )
+              .timeout(AppConfig.requestTimeout);
+          break;
+        case 'PUT':
+          response = await _http
+              .put(
+                uri,
+                headers: headers,
+                body: body != null ? jsonEncode(body) : null,
+              )
+              .timeout(AppConfig.requestTimeout);
+          break;
+        case 'DELETE':
+          response = await _http
+              .delete(uri, headers: headers)
+              .timeout(AppConfig.requestTimeout);
+          break;
+        default:
+          throw UnsupportedError('Unsupported HTTP method: $method');
+      }
+    } on TimeoutException {
+      throw const ChoaApiException(
+        statusCode: 0,
+        code: 'TIMEOUT',
+        message: '서버 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.',
+      );
+    } catch (_) {
+      throw const ChoaApiException(
+        statusCode: 0,
+        code: 'NETWORK_ERROR',
+        message: '서버와 통신하는 중 오류가 발생했습니다. 네트워크 연결을 확인해 주세요.',
+      );
+    }
+
+    // Update or clear stored session cookie if server sent Set-Cookie.
+    final cookieToken = extractSessionTokenFromHeaders(response.headers);
+    if (cookieToken != null) {
+      await _saveToken(cookieToken.isEmpty ? null : cookieToken);
+    }
+
+    Map<String, dynamic> decoded = const {};
+    if (response.bodyBytes.isNotEmpty) {
+      try {
+        final raw = jsonDecode(utf8.decode(response.bodyBytes));
+        if (raw is Map<String, dynamic>) {
+          decoded = raw;
+        }
+      } catch (_) {
+        // Ignore non-JSON error pages (e.g. nginx/proxy HTML).
+      }
+    }
+
+    if (response.statusCode == 401) {
+      await _saveToken(null);
+      if (!skipAuthRedirect) {
+        onUnauthorized?.call();
+      }
+      throw ChoaApiException(
+        statusCode: 401,
+        code: decoded['error']?.toString() ?? 'UNAUTHORIZED',
+        message:
+            decoded['message']?.toString() ?? '로그인이 필요하거나 세션이 만료되었습니다.',
+      );
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final fallbackMsg = response.statusCode == 429
+          ? '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.'
+          : '요청을 처리하지 못했습니다. (HTTP ${response.statusCode})';
+      throw ChoaApiException(
+        statusCode: response.statusCode,
+        code: decoded['error']?.toString(),
+        message: decoded['message']?.toString() ?? fallbackMsg,
+        retryAfterSeconds: (decoded['retryAfterSeconds'] as num?)?.toInt(),
+      );
+    }
+
+    return decoded;
+  }
+
+  // --- Auth & Profile ---
+
+  Future<UserSessionInfo?> checkSession() async {
+    await init();
+    if (!hasSessionToken) return null;
+    try {
+      final json = await _requestJson(
+        'GET',
+        '/api/me',
+        skipAuthRedirect: true,
+      );
+      final info = UserSessionInfo.fromJson(json);
+      return info.authenticated ? info : null;
+    } on ChoaApiException {
+      return null;
+    }
+  }
+
+  Future<UserSessionInfo> login({
+    required String username,
+    required String password,
+  }) async {
+    final trimmed = username.trim();
+    final json = await _requestJson(
+      'POST',
+      '/api/login',
+      body: {'username': trimmed, 'password': password},
+      skipAuthRedirect: true,
+    );
+    await _saveUsername(trimmed);
+    return UserSessionInfo.fromJson(json);
+  }
+
+  Future<UserProfile> getProfile() async {
+    final json = await _requestJson('GET', '/api/main/profile');
+    return UserProfile.fromJson(json);
+  }
+
+  Future<void> logout() async {
+    try {
+      await _requestJson('POST', '/api/logout', skipAuthRedirect: true);
+    } catch (_) {
+      // Clear local token even if offline.
+    } finally {
+      await _saveToken(null);
+    }
+  }
+
+  // --- Portfolio ---
+
+  Future<PortfolioData> getPortfolio({bool refresh = false}) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/main/portfolio',
+      query: refresh ? {'refresh': 'true'} : null,
+    );
+    return PortfolioData.fromJson(json);
+  }
+
+  // --- Watchlist & Stock Search ---
+
+  Future<WatchlistResponseData> getWatchlist() async {
+    final json = await _requestJson('GET', '/api/main/watchlist');
+    return WatchlistResponseData.fromJson(json);
+  }
+
+  Future<void> addToWatchlist({
+    required String symbol,
+    required String name,
+    String market = '',
+    String currency = 'USD',
+  }) async {
+    await _requestJson(
+      'POST',
+      '/api/main/watchlist',
+      body: {
+        'symbol': symbol,
+        'name': name,
+        'market': market,
+        'currency': currency,
+      },
+    );
+  }
+
+  Future<void> removeFromWatchlist(String symbol) async {
+    await _requestJson(
+      'DELETE',
+      '/api/main/watchlist/${Uri.encodeComponent(symbol)}',
+    );
+  }
+
+  Future<ImportHoldingsResult> importHoldingsToWatchlist() async {
+    final json = await _requestJson(
+      'POST',
+      '/api/main/watchlist/import-holdings',
+    );
+    return ImportHoldingsResult.fromJson(json);
+  }
+
+  Future<List<StockSearchItem>> searchStocks(
+    String query, {
+    String market = 'US',
+    int limit = 15,
+  }) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/main/stocks/search',
+      query: {
+        'q': query.trim(),
+        'market': market,
+        'limit': '$limit',
+      },
+    );
+    final raw = (json['items'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(StockSearchItem.fromJson)
+        .toList();
+  }
+
+  // --- US ETFs ---
+
+  Future<EtfSearchResponseData> searchEtfs({
+    required String group,
+    required String category,
+    String query = '',
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/main/stocks/etfs',
+      query: {
+        'group': group,
+        'category': category,
+        'q': query.trim(),
+        'offset': '$offset',
+        'limit': '$limit',
+      },
+    );
+    return EtfSearchResponseData.fromJson(json);
+  }
+
+  Future<EtfDetailData> getEtfDetail(String symbol) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/main/stocks/etfs/${Uri.encodeComponent(symbol)}/detail',
+    );
+    return EtfDetailData.fromJson(json);
+  }
+
+  // --- Stock Chart ---
+
+  Future<StockChartData> getStockChart({
+    required String symbol,
+    String interval = '1d',
+    int count = 120,
+  }) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/main/stocks/${Uri.encodeComponent(symbol)}/chart',
+      query: {
+        'interval': interval,
+        'count': '$count',
+      },
+    );
+    return StockChartData.fromJson(json);
+  }
+
+  // --- Telegram Alerts ---
+
+  Future<WatchlistAlertStatus> getWatchlistAlertStatus() async {
+    final json = await _requestJson('GET', '/api/main/alerts/watchlist');
+    return WatchlistAlertStatus.fromJson(json);
+  }
+
+  Future<WatchlistAlertStatus> updateWatchlistAlert(bool enabled) async {
+    final json = await _requestJson(
+      'PUT',
+      '/api/main/alerts/watchlist',
+      body: {'enabled': enabled},
+    );
+    return WatchlistAlertStatus.fromJson(json);
+  }
+
+  Future<WatchlistAlertStatus> sendWatchlistTestAlert() async {
+    final json = await _requestJson('POST', '/api/main/alerts/watchlist/test');
+    return WatchlistAlertStatus.fromJson(json);
+  }
+
+  Future<WatchlistAlertStatus> resetWatchlistTodayAlerts() async {
+    final json = await _requestJson('POST', '/api/main/alerts/watchlist/reset');
+    return WatchlistAlertStatus.fromJson(json);
+  }
+
+  Future<AppleAlertStatus> getAppleAlertStatus() async {
+    final json = await _requestJson('GET', '/api/main/alerts/apple');
+    return AppleAlertStatus.fromJson(json);
+  }
+
+  Future<AppleAlertStatus> updateAppleAlert({
+    bool? enabled,
+    int? intervalMinutes,
+    bool? marketHoursOnly,
+  }) async {
+    final body = <String, Object?>{};
+    if (enabled != null) body['enabled'] = enabled;
+    if (intervalMinutes != null) body['intervalMinutes'] = intervalMinutes;
+    if (marketHoursOnly != null) body['marketHoursOnly'] = marketHoursOnly;
+    final json = await _requestJson(
+      'PUT',
+      '/api/main/alerts/apple',
+      body: body,
+    );
+    return AppleAlertStatus.fromJson(json);
+  }
+
+  Future<AppleAlertStatus> sendAppleTestAlert() async {
+    final json = await _requestJson('POST', '/api/main/alerts/apple/test');
+    return AppleAlertStatus.fromJson(json);
+  }
+}
