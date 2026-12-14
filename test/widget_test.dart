@@ -355,6 +355,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(CandlestickChart), findsOneWidget);
+    expect(find.text('즐겨찾기 (1)'), findsAtLeastNWidgets(1));
+    expect(find.text('애플 (AAPL)'), findsAtLeastNWidgets(1));
+    expect(find.text('마이크로소프트 (MSFT)'), findsNothing);
     await tester.drag(find.byType(ListView).last, const Offset(0, -500));
     await tester.pumpAndSettle();
     expect(find.text('텔레그램 시세 알림 (AAPL)'), findsOneWidget);
@@ -368,6 +371,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('실시간 호가'), findsAtLeastNWidgets(1));
+    expect(find.text('즐겨찾기 (1)'), findsAtLeastNWidgets(1));
+    expect(find.text('마이크로소프트 (MSFT)'), findsNothing);
     expect(find.text('실시간 WS · 1초'), findsOneWidget);
     expect(find.text('수신 매도 3 · 매수 3'), findsOneWidget);
     expect(find.text('가격 · 등락률'), findsOneWidget);

@@ -10,18 +10,10 @@ import '../utils/formatters.dart';
 import '../widgets/candlestick_chart.dart';
 import '../widgets/common_widgets.dart';
 
-const List<({String symbol, String label})> _quickChartSymbols = [
-  (symbol: 'AAPL', label: '애플 (AAPL)'),
-  (symbol: 'NVDA', label: '엔비디아 (NVDA)'),
-  (symbol: 'TSLA', label: '테슬라 (TSLA)'),
-  (symbol: 'MSFT', label: '마이크로소프트 (MSFT)'),
-  (symbol: 'TQQQ', label: 'TQQQ'),
-];
-
 const List<int> _countOptions = [60, 120, 200];
 const List<int> _alertIntervalOptions = [1, 5, 15, 60];
 
-/// Native Stock Chart tab ("차트") with search, quick symbol chips, 1D/1M
+/// Native Stock Chart tab ("차트") with search, favorite symbol chips, 1D/1M
 /// candlestick + volume chart, OHLCV crosshair inspection, and AAPL alerts.
 class ChartTab extends StatefulWidget {
   const ChartTab({
@@ -50,7 +42,9 @@ class _ChartTabState extends State<ChartTab> {
   bool _searching = false;
   bool _hasSearched = false;
 
+  List<WatchlistQuoteItem> _favoriteItems = const [];
   Set<String> _favoriteSymbols = {};
+  bool _favoritesLoaded = false;
   bool _favBusy = false;
 
   String _interval = '1d';
@@ -99,7 +93,9 @@ class _ChartTabState extends State<ChartTab> {
       final res = await widget.api.getWatchlist();
       if (mounted) {
         setState(() {
-          _favoriteSymbols = res.items.map((e) => e.symbol).toSet();
+          _favoriteItems = res.items;
+          _favoriteSymbols = res.items.map((e) => e.symbol.toUpperCase()).toSet();
+          _favoritesLoaded = true;
         });
       }
     } catch (_) {
@@ -199,17 +195,38 @@ class _ChartTabState extends State<ChartTab> {
       if (isFav) {
         await widget.api.removeFromWatchlist(sym);
         if (mounted) {
-          setState(() => _favoriteSymbols = {..._favoriteSymbols}..remove(sym));
+          setState(() {
+            _favoriteSymbols = {..._favoriteSymbols}..remove(sym);
+            _favoriteItems = _favoriteItems
+                .where((e) => e.symbol.toUpperCase() != sym)
+                .toList();
+          });
         }
       } else {
+        final name = _chartData?.name ?? sym;
+        final market = _chartData?.market ?? '';
+        final currency = _chartData?.currency ?? 'USD';
         await widget.api.addToWatchlist(
           symbol: sym,
-          name: _chartData?.name ?? sym,
-          market: _chartData?.market ?? '',
-          currency: _chartData?.currency ?? 'USD',
+          name: name,
+          market: market,
+          currency: currency,
         );
         if (mounted) {
-          setState(() => _favoriteSymbols = {..._favoriteSymbols, sym});
+          setState(() {
+            _favoriteSymbols = {..._favoriteSymbols, sym};
+            if (!_favoriteItems.any((e) => e.symbol.toUpperCase() == sym)) {
+              _favoriteItems = [
+                ..._favoriteItems,
+                WatchlistQuoteItem(
+                  symbol: sym,
+                  name: name,
+                  market: market,
+                  currency: currency,
+                ),
+              ];
+            }
+          });
         }
       }
     } on ChoaApiException catch (ex) {
@@ -341,27 +358,57 @@ class _ChartTabState extends State<ChartTab> {
                   ),
                   if (_searchController.text.trim().isEmpty) ...[
                     const SizedBox(height: 10),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final chip in _quickChartSymbols)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(
-                                  chip.label,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                                selected:
-                                    widget.symbol.toUpperCase() == chip.symbol,
-                                visualDensity: VisualDensity.compact,
-                                onSelected: (_) => _pickSymbol(chip.symbol),
-                              ),
-                            ),
-                        ],
-                      ),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 14,
+                          color: ChoaColors.starActive,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '즐겨찾기 (${_favoriteItems.length})',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 6),
+                    if (_favoriteItems.isNotEmpty)
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final item in _favoriteItems)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  label: Text(
+                                    item.name.isNotEmpty &&
+                                            item.name != item.symbol
+                                        ? '${item.name} (${item.symbol})'
+                                        : item.symbol,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  selected:
+                                      widget.symbol.toUpperCase() ==
+                                      item.symbol.toUpperCase(),
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) => _pickSymbol(item.symbol),
+                                ),
+                              ),
+                          ],
+                        ),
+                      )
+                    else if (_favoritesLoaded)
+                      Text(
+                        '등록된 즐겨찾기가 없습니다. 종목을 검색하거나 ★ 버튼으로 추가해 보세요.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
                   ],
                   if (_searching)
                     const Padding(
