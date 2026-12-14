@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:app_choa/main.dart';
@@ -9,6 +10,21 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _MockSseHttpClient extends http.BaseClient {
+  _MockSseHttpClient(this._streamFactory);
+
+  final Stream<List<int>> Function(http.BaseRequest request) _streamFactory;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(
+      _streamFactory(request),
+      200,
+      headers: const {'content-type': 'text/event-stream; charset=utf-8'},
+    );
+  }
+}
 
 http.Client _createMockHttpClient() {
   return MockClient((http.Request req) async {
@@ -204,6 +220,47 @@ http.Client _createMockHttpClient() {
   });
 }
 
+String _mockOrderbookSsePayload() {
+  final snapshot = jsonEncode({
+    'symbol': 'AAPL',
+    'name': '애플',
+    'market': 'NASDAQ',
+    'currency': 'USD',
+    'lastPrice': 245.50,
+    'changeAmount': 3.20,
+    'changePercent': 1.32,
+    'timestamp': 1797240000000,
+    'asks': [
+      {'price': 245.55, 'volume': 320},
+      {'price': 245.60, 'volume': 540},
+      {'price': 245.65, 'volume': 180},
+    ],
+    'bids': [
+      {'price': 245.50, 'volume': 410},
+      {'price': 245.45, 'volume': 620},
+      {'price': 245.40, 'volume': 290},
+    ],
+    'trades': [
+      {
+        'price': 245.50,
+        'volume': 15,
+        'timestamp': 1797239995000,
+        'currency': 'USD',
+      },
+    ],
+  });
+  final status = jsonEncode({'connected': true, 'state': 'CONNECTED'});
+  final trade = jsonEncode({
+    'price': 245.52,
+    'volume': 42,
+    'timestamp': 1797240001000,
+    'currency': 'USD',
+  });
+  return 'event: snapshot\ndata: $snapshot\n\n'
+      'event: status\ndata: $status\n\n'
+      'event: trade\ndata: $trade\n\n';
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -217,14 +274,50 @@ void main() {
     expect(token, 'abc_XYZ_123');
   });
 
-  testWidgets('LoginScreen authenticates and transitions to 4-tab MainShell', (
+  test('streamOrderbook parses snapshot, status, and live trade SSE events', () async {
+    final api = ChoaApiClient(
+      httpClient: _createMockHttpClient(),
+      streamClientFactory: () => _MockSseHttpClient(
+        (_) => Stream<List<int>>.value(utf8.encode(_mockOrderbookSsePayload())),
+      ),
+    );
+
+    final events = await api.streamOrderbook('AAPL').toList();
+    expect(events.length, 3);
+    expect(events[0].type, OrderbookEventType.snapshot);
+    expect(events[0].snapshot?.symbol, 'AAPL');
+    expect(events[0].snapshot?.asks.length, 3);
+    expect(events[0].snapshot?.bids.length, 3);
+    expect(events[1].type, OrderbookEventType.status);
+    expect(events[1].connected, true);
+    expect(events[2].type, OrderbookEventType.trade);
+    expect(events[2].tradeTick?.price, 245.52);
+    expect(events[2].tradeTick?.volume, 42);
+  });
+
+  testWidgets('LoginScreen authenticates and transitions to 5-tab MainShell on S24', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
 
-    final api = ChoaApiClient(httpClient: _createMockHttpClient());
+    final openStreams = <StreamController<List<int>>>[];
+    addTearDown(() async {
+      for (final c in openStreams) {
+        if (!c.isClosed) await c.close();
+      }
+    });
+
+    final api = ChoaApiClient(
+      httpClient: _createMockHttpClient(),
+      streamClientFactory: () => _MockSseHttpClient((_) {
+        final ctrl = StreamController<List<int>>();
+        openStreams.add(ctrl);
+        ctrl.add(utf8.encode(_mockOrderbookSsePayload()));
+        return ctrl.stream;
+      }),
+    );
 
     await tester.pumpWidget(ChoaApp(api: api, skipInitialCheck: true));
     await tester.pumpAndSettle();
@@ -265,6 +358,23 @@ void main() {
     await tester.drag(find.byType(ListView).last, const Offset(0, -500));
     await tester.pumpAndSettle();
     expect(find.text('텔레그램 시세 알림 (AAPL)'), findsOneWidget);
+
+    // Switch to Orderbook (호가) tab right next to Chart
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('호가'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('실시간 호가'), findsAtLeastNWidgets(1));
+    expect(find.text('실시간 WS'), findsOneWidget);
+    expect(find.text('\$245.55'), findsAtLeastNWidgets(1));
+    expect(find.text('\$245.50'), findsAtLeastNWidgets(1));
+    await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.text('실시간 체결 (2)'), findsOneWidget);
+    expect(find.text('\$245.52'), findsAtLeastNWidgets(1));
   });
 
   testWidgets('CandlestickChart renders candles without errors', (

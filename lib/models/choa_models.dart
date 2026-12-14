@@ -682,3 +682,175 @@ class AppleAlertStatus {
     );
   }
 }
+
+class OrderbookEntryData {
+  const OrderbookEntryData({required this.price, required this.volume});
+
+  final double price;
+  final double volume;
+
+  factory OrderbookEntryData.fromJson(Map<String, dynamic> json) {
+    return OrderbookEntryData(
+      price: toDoubleOrNull(json['price']) ?? 0.0,
+      volume: toDoubleOrNull(json['volume']) ?? 0.0,
+    );
+  }
+}
+
+class TradeTickData {
+  const TradeTickData({
+    required this.price,
+    required this.volume,
+    required this.timestamp,
+    required this.currency,
+  });
+
+  final double price;
+  final double volume;
+  final String timestamp;
+  final String currency;
+
+  factory TradeTickData.fromJson(Map<String, dynamic> json) {
+    return TradeTickData(
+      price: toDoubleOrNull(json['price']) ?? 0.0,
+      volume: toDoubleOrNull(json['volume']) ?? 0.0,
+      timestamp: (json['timestamp'] ?? '').toString(),
+      currency: (json['currency'] ?? 'USD').toString(),
+    );
+  }
+}
+
+class OrderbookSnapshotData {
+  const OrderbookSnapshotData({
+    required this.symbol,
+    required this.name,
+    required this.market,
+    required this.currency,
+    this.timestamp,
+    this.lastPrice,
+    this.changeAmount,
+    this.changePercent,
+    required this.asks,
+    required this.bids,
+    required this.trades,
+    this.fetchedAt,
+  });
+
+  final String symbol;
+  final String name;
+  final String market;
+  final String currency;
+  final String? timestamp;
+  final double? lastPrice;
+  final double? changeAmount;
+  final double? changePercent;
+  final List<OrderbookEntryData> asks;
+  final List<OrderbookEntryData> bids;
+  final List<TradeTickData> trades;
+  final String? fetchedAt;
+
+  OrderbookSnapshotData copyWith({
+    String? timestamp,
+    double? lastPrice,
+    List<OrderbookEntryData>? asks,
+    List<OrderbookEntryData>? bids,
+    List<TradeTickData>? trades,
+  }) {
+    return OrderbookSnapshotData(
+      symbol: symbol,
+      name: name,
+      market: market,
+      currency: currency,
+      timestamp: timestamp ?? this.timestamp,
+      lastPrice: lastPrice ?? this.lastPrice,
+      changeAmount: changeAmount,
+      changePercent: changePercent,
+      asks: asks ?? this.asks,
+      bids: bids ?? this.bids,
+      trades: trades ?? this.trades,
+      fetchedAt: fetchedAt,
+    );
+  }
+
+  factory OrderbookSnapshotData.fromJson(Map<String, dynamic> json) {
+    final sym = (json['symbol'] ?? '').toString();
+    final rawAsks = (json['asks'] as List<dynamic>?) ?? const [];
+    final rawBids = (json['bids'] as List<dynamic>?) ?? const [];
+    final rawTrades = (json['trades'] as List<dynamic>?) ?? const [];
+    return OrderbookSnapshotData(
+      symbol: sym,
+      name: (json['name'] ?? sym).toString(),
+      market: (json['market'] ?? '').toString(),
+      currency: (json['currency'] ?? 'USD').toString(),
+      timestamp: json['timestamp']?.toString(),
+      lastPrice: toDoubleOrNull(json['lastPrice']),
+      changeAmount: toDoubleOrNull(json['changeAmount']),
+      changePercent: toDoubleOrNull(json['changePercent']),
+      asks: rawAsks
+          .whereType<Map<String, dynamic>>()
+          .map(OrderbookEntryData.fromJson)
+          .toList(),
+      bids: rawBids
+          .whereType<Map<String, dynamic>>()
+          .map(OrderbookEntryData.fromJson)
+          .toList(),
+      trades: rawTrades
+          .whereType<Map<String, dynamic>>()
+          .map(TradeTickData.fromJson)
+          .toList(),
+      fetchedAt: json['fetchedAt']?.toString(),
+    );
+  }
+}
+
+class OrderbookUpdateData {
+  const OrderbookUpdateData({
+    this.timestamp,
+    required this.currency,
+    required this.asks,
+    required this.bids,
+  });
+
+  final String? timestamp;
+  final String currency;
+  final List<OrderbookEntryData> asks;
+  final List<OrderbookEntryData> bids;
+
+  factory OrderbookUpdateData.fromJson(Map<String, dynamic> json) {
+    final rawAsks = (json['asks'] as List<dynamic>?) ?? const [];
+    final rawBids = (json['bids'] as List<dynamic>?) ?? const [];
+    return OrderbookUpdateData(
+      timestamp: json['timestamp']?.toString(),
+      currency: (json['currency'] ?? 'USD').toString(),
+      asks: rawAsks
+          .whereType<Map<String, dynamic>>()
+          .map(OrderbookEntryData.fromJson)
+          .toList(),
+      bids: rawBids
+          .whereType<Map<String, dynamic>>()
+          .map(OrderbookEntryData.fromJson)
+          .toList(),
+    );
+  }
+}
+
+enum OrderbookEventType { snapshot, orderbook, trade, status, error }
+
+class OrderbookStreamEvent {
+  const OrderbookStreamEvent({
+    required this.type,
+    this.snapshot,
+    this.orderbookUpdate,
+    this.tradeTick,
+    this.connected,
+    this.message,
+  });
+
+  final OrderbookEventType type;
+  final OrderbookSnapshotData? snapshot;
+  final OrderbookUpdateData? orderbookUpdate;
+  final TradeTickData? tradeTick;
+  final bool? connected;
+  final String? message;
+}
+

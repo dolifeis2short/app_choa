@@ -31,6 +31,7 @@ class ChoaApiClient {
   ChoaApiClient({
     String baseUrl = AppConfig.baseUrl,
     http.Client? httpClient,
+    this.streamClientFactory,
   })  : _baseUrl = baseUrl.endsWith('/')
             ? baseUrl.substring(0, baseUrl.length - 1)
             : baseUrl,
@@ -41,6 +42,7 @@ class ChoaApiClient {
 
   final String _baseUrl;
   final http.Client _http;
+  final http.Client Function()? streamClientFactory;
 
   String? _sessionToken;
   String? _lastUsername;
@@ -432,4 +434,168 @@ class ChoaApiClient {
     final json = await _requestJson('POST', '/api/main/alerts/apple/test');
     return AppleAlertStatus.fromJson(json);
   }
+
+  // --- Real-time Orderbook & Trades ---
+
+  Future<OrderbookSnapshotData> getOrderbook(String symbol) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/main/stocks/${Uri.encodeComponent(symbol.trim().toUpperCase())}/orderbook',
+    );
+    return OrderbookSnapshotData.fromJson(json);
+  }
+
+  /// Opens a real-time Server-Sent Events stream backed by Toss Open API
+  /// WebSocket (`orderbook:us` + `trade:us`).
+  Stream<OrderbookStreamEvent> streamOrderbook(String symbol) {
+    final controller = StreamController<OrderbookStreamEvent>();
+    http.Client? streamClient;
+    var cancelled = false;
+
+    controller.onCancel = () {
+      cancelled = true;
+      streamClient?.close();
+    };
+
+    () async {
+      await init();
+      if (cancelled) return;
+
+      streamClient = streamClientFactory?.call() ?? http.Client();
+      final uri = _uri(
+        '/api/main/stocks/${Uri.encodeComponent(symbol.trim().toUpperCase())}/orderbook/stream',
+      );
+      final req = http.Request('GET', uri);
+      req.headers.addAll(_buildHeaders());
+      req.headers['Accept'] = 'text/event-stream';
+      req.headers['Cache-Control'] = 'no-cache';
+
+      try {
+        final streamed = await streamClient!
+            .send(req)
+            .timeout(const Duration(seconds: 20));
+        if (cancelled) {
+          streamClient?.close();
+          return;
+        }
+
+        if (streamed.statusCode == 401) {
+          await _saveToken(null);
+          onUnauthorized?.call();
+          controller.addError(
+            const ChoaApiException(
+              statusCode: 401,
+              code: 'UNAUTHORIZED',
+              message: '세션이 만료되었습니다. 다시 로그인해 주세요.',
+            ),
+          );
+          await controller.close();
+          return;
+        }
+
+        if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+          controller.addError(
+            ChoaApiException(
+              statusCode: streamed.statusCode,
+              message: '실시간 호가 스트림 연결에 실패했습니다. (HTTP ${streamed.statusCode})',
+            ),
+          );
+          await controller.close();
+          return;
+        }
+
+        String currentEvent = 'message';
+        final dataBuffer = StringBuffer();
+
+        await for (final line in streamed.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())) {
+          if (cancelled) break;
+
+          if (line.isEmpty) {
+            if (dataBuffer.isNotEmpty) {
+              final rawData = dataBuffer.toString().trim();
+              final parsed = _parseOrderbookSseEvent(currentEvent, rawData);
+              if (parsed != null && !controller.isClosed) {
+                controller.add(parsed);
+              }
+            }
+            currentEvent = 'message';
+            dataBuffer.clear();
+            continue;
+          }
+
+          if (line.startsWith(':')) {
+            continue; // SSE comment / heartbeat
+          }
+          if (line.startsWith('event:')) {
+            currentEvent = line.substring(6).trim();
+          } else if (line.startsWith('data:')) {
+            if (dataBuffer.isNotEmpty) dataBuffer.write('\n');
+            dataBuffer.write(line.substring(5).trim());
+          }
+        }
+      } catch (ex) {
+        if (!cancelled && !controller.isClosed) {
+          controller.addError(
+            ChoaApiException(
+              statusCode: 0,
+              code: 'STREAM_ERROR',
+              message: '실시간 호가 연결이 끊어졌습니다.',
+            ),
+          );
+        }
+      } finally {
+        streamClient?.close();
+        if (!controller.isClosed) {
+          await controller.close();
+        }
+      }
+    }();
+
+    return controller.stream;
+  }
+
+  static OrderbookStreamEvent? _parseOrderbookSseEvent(
+    String eventName,
+    String rawData,
+  ) {
+    try {
+      final decoded = jsonDecode(rawData);
+      if (decoded is! Map<String, dynamic>) return null;
+      switch (eventName) {
+        case 'snapshot':
+          return OrderbookStreamEvent(
+            type: OrderbookEventType.snapshot,
+            snapshot: OrderbookSnapshotData.fromJson(decoded),
+          );
+        case 'orderbook':
+          return OrderbookStreamEvent(
+            type: OrderbookEventType.orderbook,
+            orderbookUpdate: OrderbookUpdateData.fromJson(decoded),
+          );
+        case 'trade':
+          return OrderbookStreamEvent(
+            type: OrderbookEventType.trade,
+            tradeTick: TradeTickData.fromJson(decoded),
+          );
+        case 'status':
+          return OrderbookStreamEvent(
+            type: OrderbookEventType.status,
+            connected: decoded['connected'] == true,
+            message: decoded['state']?.toString(),
+          );
+        case 'error':
+          return OrderbookStreamEvent(
+            type: OrderbookEventType.error,
+            message: decoded['message']?.toString() ?? '실시간 호가 오류',
+          );
+        default:
+          return null;
+      }
+    } catch (_) {
+      return null;
+    }
+  }
 }
+

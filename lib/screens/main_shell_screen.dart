@@ -6,10 +6,11 @@ import '../services/choa_api_client.dart';
 import '../widgets/common_widgets.dart';
 import 'chart_tab.dart';
 import 'etf_tab.dart';
+import 'orderbook_tab.dart';
 import 'portfolio_tab.dart';
 import 'watchlist_tab.dart';
 
-/// Main logged-in shell with Galaxy S24 thumb-friendly 4-tab bottom NavigationBar.
+/// Main logged-in shell with Galaxy S24 thumb-friendly 5-tab bottom NavigationBar.
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({
     super.key,
@@ -36,10 +37,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
     '관심 종목',
     '미국 ETF',
     '차트',
+    '실시간 호가',
   ];
 
   int _tabIndex = 0;
-  String _chartSymbol = 'AAPL';
+  String _activeSymbol = 'AAPL';
   UserProfile? _profile;
   DateTime? _lastBackPressedAt;
 
@@ -62,7 +64,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
     final normalized = symbol.trim().toUpperCase();
     if (normalized.isEmpty) return;
     setState(() {
-      _chartSymbol = normalized;
+      _activeSymbol = normalized;
       _tabIndex = 3;
     });
   }
@@ -186,9 +188,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
             ),
             ChartTab(
               api: widget.api,
-              symbol: _chartSymbol,
+              symbol: _activeSymbol,
               isActive: _tabIndex == 3,
-              onSymbolChanged: (sym) => setState(() => _chartSymbol = sym),
+              onSymbolChanged: (sym) => setState(() => _activeSymbol = sym),
+            ),
+            OrderbookTab(
+              api: widget.api,
+              symbol: _activeSymbol,
+              isActive: _tabIndex == 4,
+              onSymbolChanged: (sym) => setState(() => _activeSymbol = sym),
+              onOpenChart: _openChartForSymbol,
             ),
           ],
         ),
@@ -215,6 +224,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
               icon: Icon(Icons.candlestick_chart_outlined),
               selectedIcon: Icon(Icons.candlestick_chart_rounded),
               label: '차트',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.swap_vert_rounded),
+              selectedIcon: Icon(Icons.swap_vert_circle_rounded),
+              label: '호가',
             ),
           ],
         ),
