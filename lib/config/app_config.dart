@@ -2,7 +2,7 @@
 class AppConfig {
   const AppConfig._();
 
-  static const String appTitle = 'Choa';
+  static const String appTitle = 'Choa Stock';
   static const String baseUrl = 'https://stock.choa.info';
   static const String sessionCookieName = 'CHOA_SESSION_TOKEN';
   static const Duration requestTimeout = Duration(seconds: 20);

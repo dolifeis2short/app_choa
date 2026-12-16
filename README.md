@@ -1,4 +1,4 @@
-# app_choa (Native Galaxy S24 Edition)
+# stock_app_choa (Choa Stock · Native Galaxy S24 Edition)
 
 `https://stock.choa.info` 의 Spring Boot REST · SSE API와 직접 통신하는 **100% 네이티브 Flutter Android / iOS 앱**입니다. WebView 없이 로그인부터 내 잔고, 관심 종목, 미국 ETF, 캔들 차트, 실시간 호가, 텔레그램 알림까지 모든 화면과 버튼을 Galaxy S24 화면 비율과 한 손 조작에 맞춰 네이티브 UI로 구현했습니다.
 
