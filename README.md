@@ -1,6 +1,6 @@
 # app_choa (Native Galaxy S24 Edition)
 
-`https://choa.info` 의 Spring Boot REST · SSE API와 직접 통신하는 **100% 네이티브 Flutter Android / iOS 앱**입니다. WebView 없이 로그인부터 내 잔고, 관심 종목, 미국 ETF, 캔들 차트, 실시간 호가, 텔레그램 알림까지 모든 화면과 버튼을 Galaxy S24 화면 비율과 한 손 조작에 맞춰 네이티브 UI로 구현했습니다.
+`https://stock.choa.info` 의 Spring Boot REST · SSE API와 직접 통신하는 **100% 네이티브 Flutter Android / iOS 앱**입니다. WebView 없이 로그인부터 내 잔고, 관심 종목, 미국 ETF, 캔들 차트, 실시간 호가, 텔레그램 알림까지 모든 화면과 버튼을 Galaxy S24 화면 비율과 한 손 조작에 맞춰 네이티브 UI로 구현했습니다.
 
 ## 주요 기능
 
@@ -20,7 +20,7 @@
   - 120Hz 네이티브 `CustomPainter` 기반 캔들스틱 + 거래량 차트, 터치/드래그 크로스헤어 OHLCV 조회, 확대/축소/좌우 이동, 일봉(1D)/분봉(1M), 60/120/200봉 선택을 지원합니다.
   - `AAPL` 조회 시 텔레그램 시세 알림(ON/OFF, 1/5/15/60분 주기, 미국 장 시간 전용, 테스트 전송) 설정 카드를 제공합니다.
 - **실시간 호가 (`OrderbookTab`)** (`GET /api/main/stocks/{symbol}/orderbook`, `GET /api/main/stocks/{symbol}/orderbook/stream`)
-  - `choa.info` 백엔드가 토스증권 Open API WebSocket(`wss://openapi-ws.tossinvest.com/ws/v1`, `orderbook:us` · `trade:us`)을 단일 공유 연결로 중계하여 SSE 스트림으로 실시간 전달합니다.
+  - `stock.choa.info` 백엔드가 토스증권 Open API WebSocket(`wss://openapi-ws.tossinvest.com/ws/v1`, `orderbook:us` · `trade:us`)을 단일 공유 연결로 중계하여 SSE 스트림으로 실시간 전달합니다.
   - 매도/매수 호가 잔량 막대, 스프레드, 총 매도/매수 잔량 비율 바, 실시간 체결 내역, `차트` 탭과 종목 연동, 백그라운드/탭 비활성 시 자동 연결 해제를 지원합니다.
 - **계정 · 테마 설정 시트**: 라이트 / 다크 / 시스템 테마 전환 및 로그아웃을 지원합니다.
 
@@ -30,7 +30,7 @@
 app_choa/
 ├── lib/
 │   ├── main.dart                         # 앱 진입점, 세션 복원, 테마 관리
-│   ├── config/app_config.dart            # choa.info API URL 및 폴링 주기
+│   ├── config/app_config.dart            # stock.choa.info API URL 및 폴링 주기
 │   ├── theme/app_theme.dart              # S24 Material 3 라이트/다크 테마 & 한국 주식 색상
 │   ├── utils/formatters.dart             # USD/KRW, 수익률, 수량, 시간 포매터
 │   ├── models/choa_models.dart           # 백엔드 REST/SSE API DTO 모델

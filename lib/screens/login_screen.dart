@@ -155,7 +155,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        'choa.info',
+                        'stock.choa.info',
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: cs.onPrimaryContainer,
                           fontWeight: FontWeight.w700,

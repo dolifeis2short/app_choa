@@ -322,7 +322,7 @@ void main() {
     await tester.pumpWidget(ChoaApp(api: api, skipInitialCheck: true));
     await tester.pumpAndSettle();
 
-    expect(find.text('choa.info'), findsOneWidget);
+    expect(find.text('stock.choa.info'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');

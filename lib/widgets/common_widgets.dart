@@ -239,7 +239,7 @@ class ProfileBottomSheet extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '@${session.username} · choa.info',
+                        '@${session.username} · stock.choa.info',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
