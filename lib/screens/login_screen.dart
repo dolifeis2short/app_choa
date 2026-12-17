@@ -155,7 +155,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        'stock.choa.info',
+                        'choa.info',
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: cs.onPrimaryContainer,
                           fontWeight: FontWeight.w700,
@@ -173,7 +173,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '토스증권 미국 주식 잔고 · 관심 종목 · ETF · 차트',
+                    'choa.info 통합 계정 · Stock · Fin · Doc 공용 세션',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: cs.onSurfaceVariant,

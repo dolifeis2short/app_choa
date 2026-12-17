@@ -5,6 +5,7 @@ import 'config/app_config.dart';
 import 'models/choa_models.dart';
 import 'screens/login_screen.dart';
 import 'screens/main_shell_screen.dart';
+import 'screens/service_webview_tab.dart';
 import 'services/choa_api_client.dart';
 import 'theme/app_theme.dart';
 
@@ -13,18 +14,20 @@ void main() {
   runApp(ChoaApp(api: ChoaApiClient()));
 }
 
-/// Root widget for the native choa.info Android / iOS application.
+/// Root widget for the unified choa.info Android / iOS application.
 class ChoaApp extends StatefulWidget {
   const ChoaApp({
     super.key,
     required this.api,
     this.initialSession,
     this.skipInitialCheck = false,
+    this.serviceWebViewBuilder,
   });
 
   final ChoaApiClient api;
   final UserSessionInfo? initialSession;
   final bool skipInitialCheck;
+  final ServiceWebViewOverrideBuilder? serviceWebViewBuilder;
 
   @override
   State<ChoaApp> createState() => _ChoaAppState();
@@ -117,6 +120,8 @@ class _ChoaAppState extends State<ChoaApp> {
                   session: _session!,
                   themeMode: _themeMode,
                   onThemeModeChanged: _setThemeMode,
+                  onUnauthorized: _handleUnauthorized,
+                  serviceWebViewBuilder: widget.serviceWebViewBuilder,
                   onLoggedOut: () => setState(() {
                     _session = null;
                     _sessionExpiredNotice = false;

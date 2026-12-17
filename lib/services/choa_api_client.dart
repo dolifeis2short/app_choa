@@ -26,21 +26,29 @@ class ChoaApiException implements Exception {
   String toString() => message;
 }
 
-/// REST API client for https://choa.info with persistent cookie session management.
+/// REST API client for choa.info (portal auth) and stock.choa.info (stock APIs)
+/// with shared CHOA_SESSION_TOKEN cookie management.
 class ChoaApiClient {
   ChoaApiClient({
-    String baseUrl = AppConfig.baseUrl,
+    String? baseUrl,
+    String? portalBaseUrl,
+    String? stockBaseUrl,
     http.Client? httpClient,
     this.streamClientFactory,
-  })  : _baseUrl = baseUrl.endsWith('/')
-            ? baseUrl.substring(0, baseUrl.length - 1)
-            : baseUrl,
+  })  : _portalBaseUrl = _stripTrailingSlash(
+            portalBaseUrl ?? baseUrl ?? AppConfig.portalBaseUrl),
+        _stockBaseUrl = _stripTrailingSlash(
+            stockBaseUrl ?? baseUrl ?? AppConfig.stockBaseUrl),
         _http = httpClient ?? http.Client();
+
+  static String _stripTrailingSlash(String url) =>
+      url.endsWith('/') ? url.substring(0, url.length - 1) : url;
 
   static const String _prefTokenKey = 'choa_session_token';
   static const String _prefUsernameKey = 'choa_last_username';
 
-  final String _baseUrl;
+  final String _portalBaseUrl;
+  final String _stockBaseUrl;
   final http.Client _http;
   final http.Client Function()? streamClientFactory;
 
@@ -51,6 +59,7 @@ class ChoaApiClient {
   void Function()? onUnauthorized;
 
   String? get lastUsername => _lastUsername;
+  String? get sessionToken => _sessionToken;
   bool get hasSessionToken => _sessionToken != null && _sessionToken!.isNotEmpty;
 
   Future<void> init() async {
@@ -102,8 +111,13 @@ class ChoaApiClient {
     return headers;
   }
 
-  Uri _uri(String path, [Map<String, String>? queryParameters]) {
-    final parsed = Uri.parse('$_baseUrl$path');
+  Uri _uri(
+    String path, [
+    Map<String, String>? queryParameters,
+    bool usePortalHost = false,
+  ]) {
+    final hostBase = usePortalHost ? _portalBaseUrl : _stockBaseUrl;
+    final parsed = Uri.parse('$hostBase$path');
     if (queryParameters == null || queryParameters.isEmpty) return parsed;
     return parsed.replace(queryParameters: queryParameters);
   }
@@ -114,9 +128,10 @@ class ChoaApiClient {
     Map<String, String>? query,
     Map<String, Object?>? body,
     bool skipAuthRedirect = false,
+    bool usePortalHost = false,
   }) async {
     await init();
-    final uri = _uri(path, query);
+    final uri = _uri(path, query, usePortalHost);
     final headers = _buildHeaders(jsonBody: body != null);
 
     late http.Response response;
@@ -213,7 +228,7 @@ class ChoaApiClient {
     return decoded;
   }
 
-  // --- Auth & Profile ---
+  // --- Auth & Profile (choa.info portal) ---
 
   Future<UserSessionInfo?> checkSession() async {
     await init();
@@ -223,6 +238,7 @@ class ChoaApiClient {
         'GET',
         '/api/me',
         skipAuthRedirect: true,
+        usePortalHost: true,
       );
       final info = UserSessionInfo.fromJson(json);
       return info.authenticated ? info : null;
@@ -241,19 +257,29 @@ class ChoaApiClient {
       '/api/login',
       body: {'username': trimmed, 'password': password},
       skipAuthRedirect: true,
+      usePortalHost: true,
     );
     await _saveUsername(trimmed);
     return UserSessionInfo.fromJson(json);
   }
 
   Future<UserProfile> getProfile() async {
-    final json = await _requestJson('GET', '/api/main/profile');
+    final json = await _requestJson(
+      'GET',
+      '/api/main/profile',
+      usePortalHost: true,
+    );
     return UserProfile.fromJson(json);
   }
 
   Future<void> logout() async {
     try {
-      await _requestJson('POST', '/api/logout', skipAuthRedirect: true);
+      await _requestJson(
+        'POST',
+        '/api/logout',
+        skipAuthRedirect: true,
+        usePortalHost: true,
+      );
     } catch (_) {
       // Clear local token even if offline.
     } finally {

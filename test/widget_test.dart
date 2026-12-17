@@ -26,9 +26,10 @@ class _MockSseHttpClient extends http.BaseClient {
   }
 }
 
-http.Client _createMockHttpClient() {
+http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
   return MockClient((http.Request req) async {
     final path = req.url.path;
+    seenHosts?[path] = req.url.host;
 
     if (path == '/api/login' && req.method == 'POST') {
       return http.Response(
@@ -295,7 +296,8 @@ void main() {
     expect(events[2].tradeTick?.volume, 42);
   });
 
-  testWidgets('LoginScreen authenticates and transitions to 5-tab MainShell on S24', (
+  testWidgets(
+      'LoginScreen authenticates via choa.info and switches Home / Stock (5-tab) / Fin / Doc on S24', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2340);
@@ -309,8 +311,9 @@ void main() {
       }
     });
 
+    final seenHosts = <String, String>{};
     final api = ChoaApiClient(
-      httpClient: _createMockHttpClient(),
+      httpClient: _createMockHttpClient(seenHosts: seenHosts),
       streamClientFactory: () => _MockSseHttpClient((_) {
         final ctrl = StreamController<List<int>>();
         openStreams.add(ctrl);
@@ -319,10 +322,18 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(ChoaApp(api: api, skipInitialCheck: true));
+    await tester.pumpWidget(
+      ChoaApp(
+        api: api,
+        skipInitialCheck: true,
+        serviceWebViewBuilder: (context, uri, serviceName) => Center(
+          child: Text('MOCK_WEBVIEW:$serviceName:${uri.toString()}'),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
-    expect(find.text('stock.choa.info'), findsOneWidget);
+    expect(find.text('choa.info'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -330,19 +341,66 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '로그인'));
     await tester.pumpAndSettle();
 
+    // Verify central auth went to choa.info and portfolio summary went to stock.choa.info
+    expect(seenHosts['/api/login'], 'choa.info');
+    expect(seenHosts['/api/main/portfolio'], 'stock.choa.info');
+
+    // First screen after login is choa.info Home hub (without Stock bottom bar)
+    expect(find.text('초아님, 환영합니다'), findsOneWidget);
+    expect(find.text('서비스 바로가기'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+
+    // Switch top menu -> Fin (WebView VM)
+    await tester.tap(
+      find.descendant(of: find.byType(AppBar), matching: find.text('Fin')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('MOCK_WEBVIEW:Fin:https://fin.choa.info?embed=1&theme=light'),
+      findsOneWidget,
+    );
+    expect(find.byType(NavigationBar), findsNothing);
+
+    // Switch top menu -> Doc (WebView VM)
+    await tester.tap(
+      find.descendant(of: find.byType(AppBar), matching: find.text('Doc')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('MOCK_WEBVIEW:Doc:https://doc.choa.info?embed=1&theme=light'),
+      findsOneWidget,
+    );
+
+    // Switch top menu -> Stock (Native 5-tab UI)
+    await tester.tap(
+      find.descendant(of: find.byType(AppBar), matching: find.text('Stock')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+
     // Portfolio tab loaded
     expect(find.text('보유 미국 주식'), findsOneWidget);
     expect(find.text('엔비디아'), findsOneWidget);
     expect(find.text('\$15,000.50'), findsOneWidget);
 
     // Switch to Watchlist tab
-    await tester.tap(find.text('관심 종목'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('관심 종목'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('내 관심 종목 (1)'), findsOneWidget);
     expect(find.text('애플'), findsAtLeastNWidgets(1));
 
     // Switch to ETF tab
-    await tester.tap(find.text('미국 ETF'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('미국 ETF'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('ProShares UltraPro QQQ'), findsOneWidget);
 
@@ -370,7 +428,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('실시간 호가'), findsAtLeastNWidgets(1));
     expect(find.text('즐겨찾기 (1)'), findsAtLeastNWidgets(1));
     expect(find.text('마이크로소프트 (MSFT)'), findsNothing);
     expect(find.text('실시간 WS · 1초'), findsOneWidget);
@@ -396,6 +453,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('실시간 체결 (2)'), findsOneWidget);
     expect(find.text('\$245.52'), findsAtLeastNWidgets(1));
+
+    // Switch top menu back to 홈
+    await tester.tap(
+      find.descendant(of: find.byType(AppBar), matching: find.text('홈')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('초아님, 환영합니다'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
   });
 
   testWidgets('CandlestickChart renders candles without errors', (

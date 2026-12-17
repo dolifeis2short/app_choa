@@ -1,16 +1,28 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
+import '../config/app_config.dart';
 import '../models/choa_models.dart';
 import '../services/choa_api_client.dart';
 import '../widgets/common_widgets.dart';
 import 'chart_tab.dart';
 import 'etf_tab.dart';
+import 'home_tab.dart';
 import 'orderbook_tab.dart';
 import 'portfolio_tab.dart';
+import 'service_webview_tab.dart';
 import 'watchlist_tab.dart';
 
-/// Main logged-in shell with Galaxy S24 thumb-friendly 5-tab bottom NavigationBar.
+enum ChoaService {
+  home,
+  stock,
+  fin,
+  doc,
+}
+
+/// Unified choa.info main shell with top service switcher (Home / Stock / Fin / Doc)
+/// and Galaxy S24 thumb-friendly 5-tab Stock bottom NavigationBar.
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({
     super.key,
@@ -19,6 +31,8 @@ class MainShellScreen extends StatefulWidget {
     required this.themeMode,
     required this.onThemeModeChanged,
     required this.onLoggedOut,
+    this.onUnauthorized,
+    this.serviceWebViewBuilder,
   });
 
   final ChoaApiClient api;
@@ -26,24 +40,22 @@ class MainShellScreen extends StatefulWidget {
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final VoidCallback onLoggedOut;
+  final VoidCallback? onUnauthorized;
+  final ServiceWebViewOverrideBuilder? serviceWebViewBuilder;
 
   @override
   State<MainShellScreen> createState() => _MainShellScreenState();
 }
 
 class _MainShellScreenState extends State<MainShellScreen> {
-  static const List<String> _tabTitles = [
-    '내 잔고',
-    '관심 종목',
-    '미국 ETF',
-    '차트',
-    '실시간 호가',
-  ];
-
-  int _tabIndex = 0;
+  ChoaService _service = ChoaService.home;
+  int _stockTabIndex = 0;
   String _activeSymbol = 'AAPL';
   UserProfile? _profile;
   DateTime? _lastBackPressedAt;
+
+  final ServiceWebViewController _finController = ServiceWebViewController();
+  final ServiceWebViewController _docController = ServiceWebViewController();
 
   @override
   void initState() {
@@ -60,19 +72,63 @@ class _MainShellScreenState extends State<MainShellScreen> {
     }
   }
 
+  void _selectService(ChoaService service) {
+    if (_service == service) return;
+    setState(() => _service = service);
+  }
+
+  void _openStockTab(int tabIndex) {
+    setState(() {
+      _service = ChoaService.stock;
+      _stockTabIndex = tabIndex;
+    });
+  }
+
   void _openChartForSymbol(String symbol) {
     final normalized = symbol.trim().toUpperCase();
     if (normalized.isEmpty) return;
     setState(() {
+      _service = ChoaService.stock;
       _activeSymbol = normalized;
-      _tabIndex = 3;
+      _stockTabIndex = 3;
     });
+  }
+
+  void _switchByHost(String host) {
+    final lower = host.toLowerCase();
+    if (lower == 'stock.choa.info') {
+      _selectService(ChoaService.stock);
+    } else if (lower == 'fin.choa.info') {
+      _selectService(ChoaService.fin);
+    } else if (lower == 'doc.choa.info') {
+      _selectService(ChoaService.doc);
+    } else if (lower == 'choa.info' || lower == 'www.choa.info') {
+      _selectService(ChoaService.home);
+    }
+  }
+
+  Future<void> _clearWebViewCookies() async {
+    if (widget.serviceWebViewBuilder != null) return;
+    try {
+      await WebViewCookieManager().clearCookies();
+    } catch (_) {
+      // Ignore in non-WebView environments/tests.
+    }
   }
 
   Future<void> _handleLogout() async {
     await widget.api.logout();
+    await _clearWebViewCookies();
     if (mounted) {
       widget.onLoggedOut();
+    }
+  }
+
+  void _handleWebViewUnauthorized() {
+    if (widget.onUnauthorized != null) {
+      widget.onUnauthorized!();
+    } else {
+      widget.api.onUnauthorized?.call();
     }
   }
 
@@ -90,8 +146,24 @@ class _MainShellScreenState extends State<MainShellScreen> {
   }
 
   Future<void> _handleBackPress() async {
-    if (_tabIndex != 0) {
-      setState(() => _tabIndex = 0);
+    if (_service == ChoaService.fin) {
+      if (await _finController.goBackIfPossible()) return;
+      setState(() => _service = ChoaService.home);
+      return;
+    }
+
+    if (_service == ChoaService.doc) {
+      if (await _docController.goBackIfPossible()) return;
+      setState(() => _service = ChoaService.home);
+      return;
+    }
+
+    if (_service == ChoaService.stock) {
+      if (_stockTabIndex != 0) {
+        setState(() => _stockTabIndex = 0);
+        return;
+      }
+      setState(() => _service = ChoaService.home);
       return;
     }
 
@@ -113,10 +185,32 @@ class _MainShellScreenState extends State<MainShellScreen> {
     await SystemNavigator.pop();
   }
 
+  String _activeHostLabel() {
+    return switch (_service) {
+      ChoaService.home => 'choa.info',
+      ChoaService.stock => 'stock.choa.info',
+      ChoaService.fin => 'fin.choa.info',
+      ChoaService.doc => 'doc.choa.info',
+    };
+  }
+
+  Color _serviceAccentColor(ColorScheme cs) {
+    return switch (_service) {
+      ChoaService.home => cs.primary,
+      ChoaService.stock => const Color(0xFF2563EB),
+      ChoaService.fin => const Color(0xFF16A34A),
+      ChoaService.doc => const Color(0xFF7C3AED),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = _serviceAccentColor(cs);
+    final isWebService =
+        _service == ChoaService.fin || _service == ChoaService.doc;
 
     return PopScope(
       canPop: false,
@@ -126,35 +220,68 @@ class _MainShellScreenState extends State<MainShellScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: 50,
           titleSpacing: 16,
           title: Row(
             children: [
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
               Text(
-                _tabTitles[_tabIndex],
-                style: theme.textTheme.titleLarge?.copyWith(
+                AppConfig.appTitle,
+                style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),
               ),
               const SizedBox(width: 8),
               Flexible(
-                child: Text(
-                  'stock.choa.info',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: cs.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    _activeHostLabel(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
             ],
           ),
           actions: [
+            if (isWebService)
+              IconButton(
+                tooltip: '페이지 새로고침',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  if (_service == ChoaService.fin) {
+                    _finController.reload();
+                  } else if (_service == ChoaService.doc) {
+                    _docController.reload();
+                  }
+                },
+                icon: const Icon(Icons.refresh_rounded, size: 20),
+              ),
             IconButton(
               tooltip: '계정 및 설정',
               onPressed: _openProfileSheet,
               icon: CircleAvatar(
-                radius: 15,
+                radius: 14,
                 backgroundColor: cs.primaryContainer,
                 child: Text(
                   (widget.session.displayName.isNotEmpty
@@ -162,79 +289,268 @@ class _MainShellScreenState extends State<MainShellScreen> {
                           : 'C')
                       .toUpperCase(),
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                     color: cs.onPrimaryContainer,
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
           ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(46),
+            child: _TopServiceSwitcherBar(
+              selected: _service,
+              onSelected: _selectService,
+            ),
+          ),
         ),
         body: IndexedStack(
-          index: _tabIndex,
+          index: _service.index,
           children: [
-            PortfolioTab(
+            HomeTab(
               api: widget.api,
-              isActive: _tabIndex == 0,
-              onSelectSymbol: _openChartForSymbol,
+              session: widget.session,
+              isActive: _service == ChoaService.home,
+              onOpenStock: _openStockTab,
+              onOpenFin: () => _selectService(ChoaService.fin),
+              onOpenDoc: () => _selectService(ChoaService.doc),
             ),
-            WatchlistTab(
-              api: widget.api,
-              isActive: _tabIndex == 1,
-              onSelectSymbol: _openChartForSymbol,
+            IndexedStack(
+              index: _stockTabIndex,
+              children: [
+                PortfolioTab(
+                  api: widget.api,
+                  isActive:
+                      _service == ChoaService.stock && _stockTabIndex == 0,
+                  onSelectSymbol: _openChartForSymbol,
+                ),
+                WatchlistTab(
+                  api: widget.api,
+                  isActive:
+                      _service == ChoaService.stock && _stockTabIndex == 1,
+                  onSelectSymbol: _openChartForSymbol,
+                ),
+                EtfTab(
+                  api: widget.api,
+                  isActive:
+                      _service == ChoaService.stock && _stockTabIndex == 2,
+                  onSelectSymbol: _openChartForSymbol,
+                ),
+                ChartTab(
+                  api: widget.api,
+                  symbol: _activeSymbol,
+                  isActive:
+                      _service == ChoaService.stock && _stockTabIndex == 3,
+                  onSymbolChanged: (sym) =>
+                      setState(() => _activeSymbol = sym),
+                ),
+                OrderbookTab(
+                  api: widget.api,
+                  symbol: _activeSymbol,
+                  isActive:
+                      _service == ChoaService.stock && _stockTabIndex == 4,
+                  onSymbolChanged: (sym) =>
+                      setState(() => _activeSymbol = sym),
+                  onOpenChart: _openChartForSymbol,
+                ),
+              ],
             ),
-            EtfTab(
+            ServiceWebViewTab(
+              serviceName: 'Fin',
+              hostLabel: 'fin.choa.info',
+              baseUrl: AppConfig.finBaseUrl,
               api: widget.api,
-              isActive: _tabIndex == 2,
-              onSelectSymbol: _openChartForSymbol,
+              isActive: _service == ChoaService.fin,
+              isDark: isDark,
+              controller: _finController,
+              onUnauthorized: _handleWebViewUnauthorized,
+              onSwitchServiceHost: _switchByHost,
+              webviewOverrideBuilder: widget.serviceWebViewBuilder,
             ),
-            ChartTab(
+            ServiceWebViewTab(
+              serviceName: 'Doc',
+              hostLabel: 'doc.choa.info',
+              baseUrl: AppConfig.docBaseUrl,
               api: widget.api,
-              symbol: _activeSymbol,
-              isActive: _tabIndex == 3,
-              onSymbolChanged: (sym) => setState(() => _activeSymbol = sym),
-            ),
-            OrderbookTab(
-              api: widget.api,
-              symbol: _activeSymbol,
-              isActive: _tabIndex == 4,
-              onSymbolChanged: (sym) => setState(() => _activeSymbol = sym),
-              onOpenChart: _openChartForSymbol,
+              isActive: _service == ChoaService.doc,
+              isDark: isDark,
+              controller: _docController,
+              onUnauthorized: _handleWebViewUnauthorized,
+              onSwitchServiceHost: _switchByHost,
+              webviewOverrideBuilder: widget.serviceWebViewBuilder,
             ),
           ],
         ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _tabIndex,
-          onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.account_balance_wallet_outlined),
-              selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-              label: '내 잔고',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.star_outline_rounded),
-              selectedIcon: Icon(Icons.star_rounded),
-              label: '관심 종목',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.layers_outlined),
-              selectedIcon: Icon(Icons.layers_rounded),
-              label: '미국 ETF',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.candlestick_chart_outlined),
-              selectedIcon: Icon(Icons.candlestick_chart_rounded),
-              label: '차트',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.swap_vert_rounded),
-              selectedIcon: Icon(Icons.swap_vert_circle_rounded),
-              label: '호가',
+        bottomNavigationBar: _service == ChoaService.stock
+            ? NavigationBar(
+                selectedIndex: _stockTabIndex,
+                onDestinationSelected: (idx) =>
+                    setState(() => _stockTabIndex = idx),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.account_balance_wallet_outlined),
+                    selectedIcon: Icon(Icons.account_balance_wallet_rounded),
+                    label: '내 잔고',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.star_outline_rounded),
+                    selectedIcon: Icon(Icons.star_rounded),
+                    label: '관심 종목',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.layers_outlined),
+                    selectedIcon: Icon(Icons.layers_rounded),
+                    label: '미국 ETF',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.candlestick_chart_outlined),
+                    selectedIcon: Icon(Icons.candlestick_chart_rounded),
+                    label: '차트',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.swap_vert_rounded),
+                    selectedIcon: Icon(Icons.swap_vert_circle_rounded),
+                    label: '호가',
+                  ),
+                ],
+              )
+            : null,
+      ),
+    );
+  }
+}
+
+class _TopServiceSwitcherBar extends StatelessWidget {
+  const _TopServiceSwitcherBar({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final ChoaService selected;
+  final ValueChanged<ChoaService> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+
+    const items = [
+      (
+        service: ChoaService.home,
+        label: '홈',
+        icon: Icons.home_rounded,
+        accent: Color(0xFF0F766E),
+      ),
+      (
+        service: ChoaService.stock,
+        label: 'Stock',
+        icon: Icons.show_chart_rounded,
+        accent: Color(0xFF2563EB),
+      ),
+      (
+        service: ChoaService.fin,
+        label: 'Fin',
+        icon: Icons.account_balance_rounded,
+        accent: Color(0xFF16A34A),
+      ),
+      (
+        service: ChoaService.doc,
+        label: 'Doc',
+        icon: Icons.menu_book_rounded,
+        accent: Color(0xFF7C3AED),
+      ),
+    ];
+
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: cs.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(
+              child: _ServiceTabPill(
+                label: items[i].label,
+                icon: items[i].icon,
+                accent: items[i].accent,
+                selected: selected == items[i].service,
+                onTap: () => onSelected(items[i].service),
+              ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ServiceTabPill extends StatelessWidget {
+  const _ServiceTabPill({
+    required this.label,
+    required this.icon,
+    required this.accent,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color accent;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final bg = selected
+        ? accent.withValues(alpha: 0.14)
+        : cs.surfaceContainerHighest.withValues(alpha: 0.45);
+    final fg = selected ? accent : cs.onSurfaceVariant;
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(11),
+        onTap: onTap,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: selected
+                  ? accent.withValues(alpha: 0.45)
+                  : Colors.transparent,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

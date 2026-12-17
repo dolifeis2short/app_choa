@@ -239,7 +239,7 @@ class ProfileBottomSheet extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '@${session.username} · stock.choa.info',
+                        '@${session.username} · choa.info (공용 SSO)',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
