@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/choa_models.dart';
 import '../services/choa_api_client.dart';
@@ -22,6 +24,10 @@ class HomeTab extends StatefulWidget {
 }
 
 class _HomeTabState extends State<HomeTab> {
+  static const String _prefModelKey = 'choa_agent_model';
+  static const String _prefSearchKey = 'choa_agent_web_search';
+  static const String _prefPromptKey = 'choa_agent_system_prompt';
+
   final TextEditingController _inputController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
@@ -29,7 +35,10 @@ class _HomeTabState extends State<HomeTab> {
   List<AgentModelOption> _models = const [
     AgentModelOption(id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite'),
   ];
+  String _defaultModel = 'gemini-3.5-flash-lite';
   String _selectedModel = 'gemini-3.5-flash-lite';
+  bool _webSearchEnabled = true;
+  String _customSystemPrompt = '';
   bool _configured = true;
   bool _statusLoaded = false;
   bool _streaming = false;
@@ -38,6 +47,7 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void initState() {
     super.initState();
+    _loadSavedPrefs();
     if (widget.isActive) {
       _loadStatus();
     }
@@ -59,6 +69,44 @@ class _HomeTabState extends State<HomeTab> {
     super.dispose();
   }
 
+  Future<void> _loadSavedPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      final savedModel = prefs.getString(_prefModelKey);
+      final savedSearch = prefs.getBool(_prefSearchKey);
+      final savedPrompt = prefs.getString(_prefPromptKey);
+      setState(() {
+        if (savedModel != null && savedModel.isNotEmpty) {
+          _selectedModel = savedModel;
+        }
+        if (savedSearch != null) {
+          _webSearchEnabled = savedSearch;
+        }
+        if (savedPrompt != null) {
+          _customSystemPrompt = savedPrompt;
+        }
+      });
+    } catch (_) {
+      // ignore in tests
+    }
+  }
+
+  Future<void> _savePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefModelKey, _selectedModel);
+      await prefs.setBool(_prefSearchKey, _webSearchEnabled);
+      if (_customSystemPrompt.trim().isEmpty) {
+        await prefs.remove(_prefPromptKey);
+      } else {
+        await prefs.setString(_prefPromptKey, _customSystemPrompt.trim());
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+
   Future<void> _loadStatus() async {
     try {
       final status = await widget.api.getAgentStatus();
@@ -66,6 +114,7 @@ class _HomeTabState extends State<HomeTab> {
       setState(() {
         _statusLoaded = true;
         _configured = status.configured;
+        _defaultModel = status.defaultModel;
         if (status.models.isNotEmpty) {
           _models = status.models;
         }
@@ -79,6 +128,13 @@ class _HomeTabState extends State<HomeTab> {
         setState(() => _statusLoaded = true);
       }
     }
+  }
+
+  String _activeModelLabel() {
+    for (final m in _models) {
+      if (m.id == _selectedModel) return m.label;
+    }
+    return _models.isNotEmpty ? _models.first.label : _selectedModel;
   }
 
   void _scrollToBottom() {
@@ -115,6 +171,27 @@ class _HomeTabState extends State<HomeTab> {
     });
   }
 
+  Future<void> _openAgentSettings() async {
+    final result = await showModalBottomSheet<_AgentSettingsResult>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _AgentSettingsSheet(
+        models: _models,
+        defaultModel: _defaultModel,
+        initialModel: _selectedModel,
+        initialWebSearch: _webSearchEnabled,
+        initialSystemPrompt: _customSystemPrompt,
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _selectedModel = result.model;
+      _webSearchEnabled = result.webSearch;
+      _customSystemPrompt = result.systemPrompt;
+    });
+    await _savePrefs();
+  }
+
   void _sendMessage() {
     if (_streaming) {
       _stopStreaming();
@@ -141,7 +218,12 @@ class _HomeTabState extends State<HomeTab> {
 
     _streamSub?.cancel();
     _streamSub = widget.api
-        .streamAgentChat(messages: history, model: _selectedModel)
+        .streamAgentChat(
+          messages: history,
+          model: _selectedModel,
+          webSearch: _webSearchEnabled,
+          systemPrompt: _customSystemPrompt,
+        )
         .listen(
       (event) {
         if (!mounted || replyIndex >= _messages.length) return;
@@ -152,6 +234,15 @@ class _HomeTabState extends State<HomeTab> {
             setState(() {
               final cur = _messages[replyIndex];
               _messages[replyIndex] = cur.copyWith(text: cur.text + chunk);
+            });
+            _scrollToBottom();
+            break;
+          case AgentStreamEventType.sources:
+            final list = event.sources ?? const [];
+            if (list.isEmpty) return;
+            setState(() {
+              final cur = _messages[replyIndex];
+              _messages[replyIndex] = cur.copyWith(sources: list);
             });
             _scrollToBottom();
             break;
@@ -207,6 +298,16 @@ class _HomeTabState extends State<HomeTab> {
       );
   }
 
+  Future<void> _openSourceUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // ignore
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -215,56 +316,69 @@ class _HomeTabState extends State<HomeTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 8, 4),
+          padding: const EdgeInsets.fromLTRB(12, 8, 6, 4),
           child: Row(
             children: [
               Expanded(
-                child: Container(
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+                child: Material(
+                  color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
                     borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _models.any((m) => m.id == _selectedModel)
-                          ? _selectedModel
-                          : _models.first.id,
-                      isDense: true,
-                      isExpanded: true,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurface,
-                      ),
-                      items: _models
-                          .map(
-                            (m) => DropdownMenuItem<String>(
-                              value: m.id,
-                              child: Text(
-                                m.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                    onTap: _streaming ? null : _openAgentSettings,
+                    child: Container(
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 15,
+                            color: cs.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _activeModelLabel(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: cs.onSurface,
                               ),
                             ),
-                          )
-                          .toList(),
-                      onChanged: _streaming
-                          ? null
-                          : (val) {
-                              if (val != null) {
-                                setState(() => _selectedModel = val);
-                              }
-                            },
+                          ),
+                          if (_webSearchEnabled) ...[
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.public_rounded,
+                              size: 14,
+                              color: cs.primary,
+                            ),
+                          ],
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.tune_rounded,
+                            size: 15,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
+              ),
+              IconButton(
+                tooltip: 'AI 모델 설정',
+                visualDensity: VisualDensity.compact,
+                onPressed: _streaming ? null : _openAgentSettings,
+                icon: const Icon(Icons.settings_outlined, size: 19),
               ),
               TextButton.icon(
                 onPressed: _messages.isEmpty && !_streaming ? null : _startNewChat,
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
                 ),
                 icon: const Icon(Icons.add_rounded, size: 17),
                 label: const Text(
@@ -340,6 +454,7 @@ class _HomeTabState extends State<HomeTab> {
                     return _ChatBubble(
                       message: msg,
                       isTyping: isTyping,
+                      onOpenSource: _openSourceUrl,
                       onCopy: msg.isUser || msg.text.isEmpty || isTyping
                           ? null
                           : () => _copyMessage(msg.text),
@@ -407,15 +522,255 @@ class _HomeTabState extends State<HomeTab> {
   }
 }
 
+class _AgentSettingsResult {
+  const _AgentSettingsResult({
+    required this.model,
+    required this.webSearch,
+    required this.systemPrompt,
+  });
+
+  final String model;
+  final bool webSearch;
+  final String systemPrompt;
+}
+
+class _AgentSettingsSheet extends StatefulWidget {
+  const _AgentSettingsSheet({
+    required this.models,
+    required this.defaultModel,
+    required this.initialModel,
+    required this.initialWebSearch,
+    required this.initialSystemPrompt,
+  });
+
+  final List<AgentModelOption> models;
+  final String defaultModel;
+  final String initialModel;
+  final bool initialWebSearch;
+  final String initialSystemPrompt;
+
+  @override
+  State<_AgentSettingsSheet> createState() => _AgentSettingsSheetState();
+}
+
+class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
+  late String _model;
+  late bool _webSearch;
+  late TextEditingController _promptCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _model = widget.initialModel;
+    _webSearch = widget.initialWebSearch;
+    _promptCtrl = TextEditingController(text: widget.initialSystemPrompt);
+  }
+
+  @override
+  void dispose() {
+    _promptCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(18, 10, 18, 18 + bottomInset),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: cs.outlineVariant,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'AI 모델 및 에이전트 설정',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Gemini 모델 선택',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: cs.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final m in widget.models)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Material(
+                    color: m.id == _model
+                        ? cs.primaryContainer.withValues(alpha: 0.55)
+                        : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setState(() => _model = m.id),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: m.id == _model
+                                ? cs.primary.withValues(alpha: 0.55)
+                                : Colors.transparent,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              m.id == _model
+                                  ? Icons.radio_button_checked_rounded
+                                  : Icons.radio_button_off_rounded,
+                              size: 19,
+                              color: m.id == _model
+                                  ? cs.primary
+                                  : cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    m.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    m.id,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Material(
+                color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(12),
+                clipBehavior: Clip.antiAlias,
+                child: SwitchListTile(
+                  value: _webSearch,
+                  onChanged: (v) => setState(() => _webSearch = v),
+                  title: const Text(
+                    '실시간 웹 검색 (Google Search)',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    '날씨, 최신 뉴스, 환율, 시세 등 실시간 정보를 자동 검색합니다.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '시스템 프롬프트 (선택)',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: cs.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _promptCtrl,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  hintText: '비워두면 범용 AI 에이전트 기본 프롬프트가 적용됩니다.',
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _model = widget.defaultModel;
+                        _webSearch = true;
+                        _promptCtrl.clear();
+                      });
+                    },
+                    child: const Text('기본값 복원'),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: () {
+                      Navigator.of(context).pop(
+                        _AgentSettingsResult(
+                          model: _model,
+                          webSearch: _webSearch,
+                          systemPrompt: _promptCtrl.text.trim(),
+                        ),
+                      );
+                    },
+                    child: const Text('저장'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ChatBubble extends StatelessWidget {
   const _ChatBubble({
     required this.message,
     required this.isTyping,
+    required this.onOpenSource,
     this.onCopy,
   });
 
   final AgentChatMessage message;
   final bool isTyping;
+  final ValueChanged<String> onOpenSource;
   final VoidCallback? onCopy;
 
   @override
@@ -464,7 +819,7 @@ class _ChatBubble extends StatelessWidget {
             children: [
               if (message.text.isEmpty && isTyping)
                 Text(
-                  '생각하는 중...',
+                  '검색 및 답변 생성 중...',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: cs.onSurfaceVariant,
                     fontStyle: FontStyle.italic,
@@ -476,6 +831,55 @@ class _ChatBubble extends StatelessWidget {
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: textColor,
                     height: 1.5,
+                  ),
+                ),
+              if (!isUser && message.sources.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final src in message.sources)
+                        InkWell(
+                          onTap: () => onOpenSource(src.uri),
+                          borderRadius: BorderRadius.circular(999),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.primaryContainer.withValues(alpha: 0.5),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.public_rounded,
+                                  size: 12,
+                                  color: cs.primary,
+                                ),
+                                const SizedBox(width: 4),
+                                ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 160),
+                                  child: Text(
+                                    src.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: cs.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               if (onCopy != null)

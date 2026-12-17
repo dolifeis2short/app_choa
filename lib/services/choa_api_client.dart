@@ -638,6 +638,8 @@ class ChoaApiClient {
   Stream<AgentStreamEvent> streamAgentChat({
     required List<AgentChatMessage> messages,
     String? model,
+    bool webSearch = true,
+    String? systemPrompt,
   }) {
     final controller = StreamController<AgentStreamEvent>();
     http.Client? streamClient;
@@ -660,6 +662,9 @@ class ChoaApiClient {
       req.headers['Cache-Control'] = 'no-cache';
       req.body = jsonEncode({
         if (model != null && model.isNotEmpty) 'model': model,
+        'webSearch': webSearch,
+        if (systemPrompt != null && systemPrompt.trim().isNotEmpty)
+          'systemPrompt': systemPrompt.trim(),
         'messages': messages.map((m) => m.toJson()).toList(),
       });
 
@@ -771,6 +776,18 @@ class ChoaApiClient {
           return AgentStreamEvent(
             type: AgentStreamEventType.delta,
             text: text,
+          );
+        case 'sources':
+          final rawList = (decoded['sources'] as List<dynamic>?) ?? const [];
+          final parsed = rawList
+              .whereType<Map<String, dynamic>>()
+              .map(AgentSourceData.fromJson)
+              .where((s) => s.uri.isNotEmpty)
+              .toList();
+          if (parsed.isEmpty) return null;
+          return AgentStreamEvent(
+            type: AgentStreamEventType.sources,
+            sources: parsed,
           );
         case 'done':
           return AgentStreamEvent(

@@ -932,24 +932,47 @@ class AgentStatusData {
   }
 }
 
+class AgentSourceData {
+  const AgentSourceData({
+    required this.title,
+    required this.uri,
+  });
+
+  final String title;
+  final String uri;
+
+  factory AgentSourceData.fromJson(Map<String, dynamic> json) {
+    final uri = (json['uri'] ?? '').toString().trim();
+    final title = (json['title'] ?? uri).toString().trim();
+    return AgentSourceData(title: title.isEmpty ? uri : title, uri: uri);
+  }
+}
+
 class AgentChatMessage {
   const AgentChatMessage({
     required this.role,
     required this.text,
     this.isError = false,
+    this.sources = const [],
   });
 
   final String role; // 'user' | 'model'
   final String text;
   final bool isError;
+  final List<AgentSourceData> sources;
 
   bool get isUser => role == 'user';
 
-  AgentChatMessage copyWith({String? text, bool? isError}) {
+  AgentChatMessage copyWith({
+    String? text,
+    bool? isError,
+    List<AgentSourceData>? sources,
+  }) {
     return AgentChatMessage(
       role: role,
       text: text ?? this.text,
       isError: isError ?? this.isError,
+      sources: sources ?? this.sources,
     );
   }
 
@@ -959,18 +982,20 @@ class AgentChatMessage {
       };
 }
 
-enum AgentStreamEventType { delta, done, error }
+enum AgentStreamEventType { delta, sources, done, error }
 
 class AgentStreamEvent {
   const AgentStreamEvent({
     required this.type,
     this.text,
+    this.sources,
     this.model,
     this.message,
   });
 
   final AgentStreamEventType type;
   final String? text;
+  final List<AgentSourceData>? sources;
   final String? model;
   final String? message;
 }

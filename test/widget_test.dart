@@ -333,9 +333,10 @@ void main() {
         if (req.url.path == '/api/agent/chat') {
           seenHosts[req.url.path] = req.url.host;
           const sse =
-              'event: delta\ndata: {"text":"안녕하세요! "}\n\n'
-              'event: delta\ndata: {"text":"Gemini입니다."}\n\n'
-              'event: done\ndata: {"model":"gemini-3.5-flash-lite"}\n\n';
+              'event: delta\ndata: {"text":"오늘 서울은 맑고 3도입니다. "}\n\n'
+              'event: delta\ndata: {"text":"따뜻하게 입으세요!"}\n\n'
+              'event: sources\ndata: {"sources":[{"title":"기상청 날씨","uri":"https://weather.example.kr"}]}\n\n'
+              'event: done\ndata: {"model":"gemini-4-hydrogen"}\n\n';
           return Stream<List<int>>.value(utf8.encode(sse));
         }
         final ctrl = StreamController<List<int>>();
@@ -373,13 +374,25 @@ void main() {
     expect(find.text('서비스 바로가기'), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
 
-    // Send a chat prompt and verify streamed Gemini reply
-    await tester.enterText(find.byType(TextField).last, '안녕');
+    // Open AI Model & Agent Settings sheet, select Gemini 4 Hydrogen, and save
+    await tester.tap(find.byTooltip('AI 모델 설정'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 모델 및 에이전트 설정'), findsOneWidget);
+    expect(find.text('실시간 웹 검색 (Google Search)'), findsOneWidget);
+    await tester.tap(find.text('Gemini 4 Hydrogen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '저장'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gemini 4 Hydrogen'), findsOneWidget);
+
+    // Send a weather prompt and verify streamed reply + search source chip
+    await tester.enterText(find.byType(TextField).last, '오늘 서울 날씨 알려줘');
     await tester.tap(find.byTooltip('전송'));
     await tester.pumpAndSettle();
     expect(seenHosts['/api/agent/chat'], 'choa.info');
-    expect(find.text('안녕'), findsOneWidget);
-    expect(find.text('안녕하세요! Gemini입니다.'), findsOneWidget);
+    expect(find.text('오늘 서울 날씨 알려줘'), findsOneWidget);
+    expect(find.text('오늘 서울은 맑고 3도입니다. 따뜻하게 입으세요!'), findsOneWidget);
+    expect(find.text('기상청 날씨'), findsOneWidget);
 
     // Switch top menu -> Fin (WebView VM)
     await tester.tap(
@@ -491,7 +504,7 @@ void main() {
       find.descendant(of: find.byType(AppBar), matching: find.text('홈')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('안녕하세요! Gemini입니다.'), findsOneWidget);
+    expect(find.text('오늘 서울은 맑고 3도입니다. 따뜻하게 입으세요!'), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
   });
 
