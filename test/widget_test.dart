@@ -385,6 +385,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Gemini 4 Hydrogen'), findsOneWidget);
 
+    // Tap + attach button and verify upload options bottom sheet on S24
+    await tester.tap(find.byTooltip('파일 첨부'));
+    await tester.pumpAndSettle();
+    expect(find.text('파일 및 이미지 첨부'), findsOneWidget);
+    expect(find.text('이미지 업로드'), findsOneWidget);
+    expect(find.text('파일 업로드 (PDF · 문서 · CSV)'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
     // Send a weather prompt and verify streamed reply + search source chip
     await tester.enterText(find.byType(TextField).last, '오늘 서울 날씨 알려줘');
     await tester.tap(find.byTooltip('전송'));

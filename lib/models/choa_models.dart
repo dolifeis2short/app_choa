@@ -948,18 +948,44 @@ class AgentSourceData {
   }
 }
 
+class AgentAttachmentData {
+  const AgentAttachmentData({
+    required this.name,
+    required this.mimeType,
+    required this.base64Data,
+    required this.sizeBytes,
+    this.previewBytes,
+  });
+
+  final String name;
+  final String mimeType;
+  final String base64Data;
+  final int sizeBytes;
+  final List<int>? previewBytes;
+
+  bool get isImage => mimeType.toLowerCase().startsWith('image/');
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'mimeType': mimeType,
+        'data': base64Data,
+      };
+}
+
 class AgentChatMessage {
   const AgentChatMessage({
     required this.role,
     required this.text,
     this.isError = false,
     this.sources = const [],
+    this.attachments = const [],
   });
 
   final String role; // 'user' | 'model'
   final String text;
   final bool isError;
   final List<AgentSourceData> sources;
+  final List<AgentAttachmentData> attachments;
 
   bool get isUser => role == 'user';
 
@@ -967,18 +993,22 @@ class AgentChatMessage {
     String? text,
     bool? isError,
     List<AgentSourceData>? sources,
+    List<AgentAttachmentData>? attachments,
   }) {
     return AgentChatMessage(
       role: role,
       text: text ?? this.text,
       isError: isError ?? this.isError,
       sources: sources ?? this.sources,
+      attachments: attachments ?? this.attachments,
     );
   }
 
   Map<String, Object?> toJson() => {
         'role': role,
         'text': text,
+        if (attachments.isNotEmpty)
+          'attachments': attachments.map((a) => a.toJson()).toList(),
       };
 }
 
