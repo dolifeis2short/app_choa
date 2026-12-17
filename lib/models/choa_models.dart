@@ -885,3 +885,93 @@ class OrderbookStreamEvent {
   final String? message;
 }
 
+class AgentModelOption {
+  const AgentModelOption({
+    required this.id,
+    required this.label,
+  });
+
+  final String id;
+  final String label;
+
+  factory AgentModelOption.fromJson(Map<String, dynamic> json) {
+    final id = (json['id'] ?? '').toString();
+    final label = (json['label'] ?? id).toString();
+    return AgentModelOption(id: id, label: label);
+  }
+}
+
+class AgentStatusData {
+  const AgentStatusData({
+    required this.configured,
+    required this.defaultModel,
+    required this.models,
+  });
+
+  final bool configured;
+  final String defaultModel;
+  final List<AgentModelOption> models;
+
+  factory AgentStatusData.fromJson(Map<String, dynamic> json) {
+    final raw = (json['models'] as List<dynamic>?) ?? const [];
+    final models = raw
+        .whereType<Map<String, dynamic>>()
+        .map(AgentModelOption.fromJson)
+        .where((m) => m.id.isNotEmpty)
+        .toList();
+    final defaultModel =
+        (json['defaultModel'] ?? (models.isNotEmpty ? models.first.id : 'gemini-3.5-flash-lite'))
+            .toString();
+    return AgentStatusData(
+      configured: json['configured'] == true,
+      defaultModel: defaultModel,
+      models: models.isNotEmpty
+          ? models
+          : [AgentModelOption(id: defaultModel, label: defaultModel)],
+    );
+  }
+}
+
+class AgentChatMessage {
+  const AgentChatMessage({
+    required this.role,
+    required this.text,
+    this.isError = false,
+  });
+
+  final String role; // 'user' | 'model'
+  final String text;
+  final bool isError;
+
+  bool get isUser => role == 'user';
+
+  AgentChatMessage copyWith({String? text, bool? isError}) {
+    return AgentChatMessage(
+      role: role,
+      text: text ?? this.text,
+      isError: isError ?? this.isError,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+        'role': role,
+        'text': text,
+      };
+}
+
+enum AgentStreamEventType { delta, done, error }
+
+class AgentStreamEvent {
+  const AgentStreamEvent({
+    required this.type,
+    this.text,
+    this.model,
+    this.message,
+  });
+
+  final AgentStreamEventType type;
+  final String? text;
+  final String? model;
+  final String? message;
+}
+

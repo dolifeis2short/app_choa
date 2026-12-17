@@ -48,6 +48,21 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
       );
     }
 
+    if (path == '/api/agent/status') {
+      return http.Response(
+        jsonEncode({
+          'configured': true,
+          'defaultModel': 'gemini-3.5-flash-lite',
+          'models': [
+            {'id': 'gemini-3.5-flash-lite', 'label': 'Gemini 3.5 Flash-Lite'},
+            {'id': 'gemini-4-hydrogen', 'label': 'Gemini 4 Hydrogen'},
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
     if (path == '/api/main/profile') {
       return http.Response(
         jsonEncode({
@@ -314,7 +329,15 @@ void main() {
     final seenHosts = <String, String>{};
     final api = ChoaApiClient(
       httpClient: _createMockHttpClient(seenHosts: seenHosts),
-      streamClientFactory: () => _MockSseHttpClient((_) {
+      streamClientFactory: () => _MockSseHttpClient((req) {
+        if (req.url.path == '/api/agent/chat') {
+          seenHosts[req.url.path] = req.url.host;
+          const sse =
+              'event: delta\ndata: {"text":"안녕하세요! "}\n\n'
+              'event: delta\ndata: {"text":"Gemini입니다."}\n\n'
+              'event: done\ndata: {"model":"gemini-3.5-flash-lite"}\n\n';
+          return Stream<List<int>>.value(utf8.encode(sse));
+        }
         final ctrl = StreamController<List<int>>();
         openStreams.add(ctrl);
         ctrl.add(utf8.encode(_mockOrderbookSsePayload()));
@@ -341,14 +364,22 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '로그인'));
     await tester.pumpAndSettle();
 
-    // Verify central auth went to choa.info and portfolio summary went to stock.choa.info
+    // Verify central auth & agent status went to choa.info
     expect(seenHosts['/api/login'], 'choa.info');
-    expect(seenHosts['/api/main/portfolio'], 'stock.choa.info');
+    expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login is choa.info Home hub (without Stock bottom bar)
-    expect(find.text('초아님, 환영합니다'), findsOneWidget);
-    expect(find.text('서비스 바로가기'), findsOneWidget);
+    // First screen after login is pure Gemini AI chat window (no hub cards, no bottom bar)
+    expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
+    expect(find.text('서비스 바로가기'), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
+
+    // Send a chat prompt and verify streamed Gemini reply
+    await tester.enterText(find.byType(TextField).last, '안녕');
+    await tester.tap(find.byTooltip('전송'));
+    await tester.pumpAndSettle();
+    expect(seenHosts['/api/agent/chat'], 'choa.info');
+    expect(find.text('안녕'), findsOneWidget);
+    expect(find.text('안녕하세요! Gemini입니다.'), findsOneWidget);
 
     // Switch top menu -> Fin (WebView VM)
     await tester.tap(
@@ -376,6 +407,7 @@ void main() {
       find.descendant(of: find.byType(AppBar), matching: find.text('Stock')),
     );
     await tester.pumpAndSettle();
+    expect(seenHosts['/api/main/portfolio'], 'stock.choa.info');
     expect(find.byType(NavigationBar), findsOneWidget);
 
     // Portfolio tab loaded
@@ -454,12 +486,12 @@ void main() {
     expect(find.text('실시간 체결 (2)'), findsOneWidget);
     expect(find.text('\$245.52'), findsAtLeastNWidgets(1));
 
-    // Switch top menu back to 홈
+    // Switch top menu back to 홈 and verify chat state preserved
     await tester.tap(
       find.descendant(of: find.byType(AppBar), matching: find.text('홈')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('초아님, 환영합니다'), findsOneWidget);
+    expect(find.text('안녕하세요! Gemini입니다.'), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
   });
 

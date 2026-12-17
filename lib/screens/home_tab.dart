@@ -1,547 +1,521 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/choa_models.dart';
 import '../services/choa_api_client.dart';
-import '../theme/app_theme.dart';
-import '../utils/formatters.dart';
 
-/// Native choa.info main hub screen shown first after login.
+/// Pure Gemini AI Agent chat screen shown on the choa.info Home tab.
 class HomeTab extends StatefulWidget {
   const HomeTab({
     super.key,
     required this.api,
-    required this.session,
     required this.isActive,
-    required this.onOpenStock,
-    required this.onOpenFin,
-    required this.onOpenDoc,
   });
 
   final ChoaApiClient api;
-  final UserSessionInfo session;
   final bool isActive;
-  final ValueChanged<int> onOpenStock;
-  final VoidCallback onOpenFin;
-  final VoidCallback onOpenDoc;
 
   @override
   State<HomeTab> createState() => _HomeTabState();
 }
 
 class _HomeTabState extends State<HomeTab> {
-  PortfolioData? _portfolio;
-  bool _loadingPortfolio = false;
-  bool _fetchedOnce = false;
-  String? _portfolioError;
+  final TextEditingController _inputController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+
+  final List<AgentChatMessage> _messages = [];
+  List<AgentModelOption> _models = const [
+    AgentModelOption(id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite'),
+  ];
+  String _selectedModel = 'gemini-3.5-flash-lite';
+  bool _configured = true;
+  bool _statusLoaded = false;
+  bool _streaming = false;
+  StreamSubscription<AgentStreamEvent>? _streamSub;
 
   @override
   void initState() {
     super.initState();
     if (widget.isActive) {
-      _loadSummary();
+      _loadStatus();
     }
   }
 
   @override
   void didUpdateWidget(covariant HomeTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !oldWidget.isActive && !_fetchedOnce) {
-      _loadSummary();
+    if (widget.isActive && !oldWidget.isActive && !_statusLoaded) {
+      _loadStatus();
     }
   }
 
-  Future<void> _loadSummary({bool refresh = false}) async {
-    if (_loadingPortfolio) return;
-    setState(() {
-      _loadingPortfolio = true;
-      if (refresh) _portfolioError = null;
-    });
+  @override
+  void dispose() {
+    _streamSub?.cancel();
+    _inputController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadStatus() async {
     try {
-      final data = await widget.api.getPortfolio(refresh: refresh);
+      final status = await widget.api.getAgentStatus();
       if (!mounted) return;
       setState(() {
-        _portfolio = data;
-        _fetchedOnce = true;
-        _portfolioError = null;
-      });
-    } on ChoaApiException catch (ex) {
-      if (!mounted) return;
-      setState(() {
-        _fetchedOnce = true;
-        _portfolioError = ex.message;
+        _statusLoaded = true;
+        _configured = status.configured;
+        if (status.models.isNotEmpty) {
+          _models = status.models;
+        }
+        final hasCurrent = _models.any((m) => m.id == _selectedModel);
+        if (!hasCurrent) {
+          _selectedModel = status.defaultModel;
+        }
       });
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _fetchedOnce = true;
-        _portfolioError = '주식 요약을 불러오지 못했습니다.';
-      });
-    } finally {
       if (mounted) {
-        setState(() => _loadingPortfolio = false);
+        setState(() => _statusLoaded = true);
       }
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final p = _portfolio;
-
-    return RefreshIndicator(
-      onRefresh: () => _loadSummary(refresh: true),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-        children: [
-          _WelcomeCard(
-            session: widget.session,
-            onRefresh: () => _loadSummary(refresh: true),
-            refreshing: _loadingPortfolio && widget.isActive,
-          ),
-          const SizedBox(height: 14),
-          _StockSnapshotCard(
-            portfolio: p,
-            loading: _loadingPortfolio && widget.isActive && p == null,
-            error: _portfolioError,
-            onTapOpenStock: () => widget.onOpenStock(0),
-            onRetry: () => _loadSummary(refresh: true),
-          ),
-          const SizedBox(height: 18),
-          Text(
-            '서비스 바로가기',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '상단 메뉴에서 언제든 각 VM 화면으로 즉시 전환할 수 있습니다.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 10),
-          _ServiceHubCard(
-            title: 'Stock',
-            host: 'stock.choa.info',
-            vmLabel: 'stock-web · 네이티브 5탭',
-            description: '미국 주식 잔고, 관심 종목, 미국 ETF, 캔들 차트 및 1초 실시간 호가',
-            icon: Icons.show_chart_rounded,
-            accentColor: const Color(0xFF2563EB),
-            onTap: () => widget.onOpenStock(0),
-          ),
-          const SizedBox(height: 10),
-          _ServiceHubCard(
-            title: 'Fin',
-            host: 'fin.choa.info',
-            vmLabel: 'fin-web · 공용 SSO 웹뷰',
-            description: '통합 순자산, 현금흐름·가계부, 미국 주식 배당 캘린더 및 양도세',
-            icon: Icons.account_balance_rounded,
-            accentColor: const Color(0xFF16A34A),
-            onTap: widget.onOpenFin,
-          ),
-          const SizedBox(height: 10),
-          _ServiceHubCard(
-            title: 'Doc',
-            host: 'doc.choa.info',
-            vmLabel: 'doc-web · 공용 SSO 웹뷰',
-            description: 'GCP 4-VM 인프라 구조, API 명세, 배포 가이드 및 운영 매뉴얼',
-            icon: Icons.menu_book_rounded,
-            accentColor: const Color(0xFF7C3AED),
-            onTap: widget.onOpenDoc,
-          ),
-          const SizedBox(height: 18),
-          Text(
-            'Stock 빠른 메뉴',
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _QuickActionChip(
-                icon: Icons.account_balance_wallet_outlined,
-                label: '내 잔고',
-                onTap: () => widget.onOpenStock(0),
-              ),
-              _QuickActionChip(
-                icon: Icons.star_outline_rounded,
-                label: '관심 종목',
-                onTap: () => widget.onOpenStock(1),
-              ),
-              _QuickActionChip(
-                icon: Icons.layers_outlined,
-                label: '미국 ETF',
-                onTap: () => widget.onOpenStock(2),
-              ),
-              _QuickActionChip(
-                icon: Icons.candlestick_chart_outlined,
-                label: '차트',
-                onTap: () => widget.onOpenStock(3),
-              ),
-              _QuickActionChip(
-                icon: Icons.swap_vert_rounded,
-                label: '실시간 호가',
-                onTap: () => widget.onOpenStock(4),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _WelcomeCard extends StatelessWidget {
-  const _WelcomeCard({
-    required this.session,
-    required this.onRefresh,
-    required this.refreshing,
-  });
-
-  final UserSessionInfo session;
-  final VoidCallback onRefresh;
-  final bool refreshing;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: cs.primaryContainer,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Icon(
-                Icons.hub_rounded,
-                color: cs.onPrimaryContainer,
-                size: 24,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${session.displayName}님, 환영합니다',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'choa.info 공용 세션 연결됨 · 4개 VM 자동 인증',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            IconButton(
-              tooltip: '요약 새로고침',
-              onPressed: refreshing ? null : onRefresh,
-              icon: const Icon(Icons.refresh_rounded, size: 20),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StockSnapshotCard extends StatelessWidget {
-  const _StockSnapshotCard({
-    required this.portfolio,
-    required this.loading,
-    required this.error,
-    required this.onTapOpenStock,
-    required this.onRetry,
-  });
-
-  final PortfolioData? portfolio;
-  final bool loading;
-  final String? error;
-  final VoidCallback onTapOpenStock;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final p = portfolio;
-
-    if (loading) {
-      return const Card(
-        child: Padding(
-          padding: EdgeInsets.all(18),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              SizedBox(width: 12),
-              Expanded(child: Text('Stock 자산 요약을 불러오고 있습니다...')),
-            ],
-          ),
-        ),
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
       );
+    });
+  }
+
+  void _stopStreaming() {
+    _streamSub?.cancel();
+    _streamSub = null;
+    if (!mounted) return;
+    setState(() {
+      _streaming = false;
+      if (_messages.isNotEmpty &&
+          !_messages.last.isUser &&
+          _messages.last.text.trim().isEmpty) {
+        _messages.removeLast();
+      }
+    });
+  }
+
+  void _startNewChat() {
+    _streamSub?.cancel();
+    _streamSub = null;
+    setState(() {
+      _streaming = false;
+      _messages.clear();
+    });
+  }
+
+  void _sendMessage() {
+    if (_streaming) {
+      _stopStreaming();
+      return;
     }
 
-    if (p == null) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+    final text = _inputController.text.trim();
+    if (text.isEmpty) return;
+
+    _inputController.clear();
+    final history = _messages
+        .where((m) => !m.isError && m.text.trim().isNotEmpty)
+        .toList();
+    history.add(AgentChatMessage(role: 'user', text: text));
+
+    setState(() {
+      _messages.add(AgentChatMessage(role: 'user', text: text));
+      _messages.add(const AgentChatMessage(role: 'model', text: ''));
+      _streaming = true;
+    });
+    _scrollToBottom();
+
+    final replyIndex = _messages.length - 1;
+
+    _streamSub?.cancel();
+    _streamSub = widget.api
+        .streamAgentChat(messages: history, model: _selectedModel)
+        .listen(
+      (event) {
+        if (!mounted || replyIndex >= _messages.length) return;
+        switch (event.type) {
+          case AgentStreamEventType.delta:
+            final chunk = event.text ?? '';
+            if (chunk.isEmpty) return;
+            setState(() {
+              final cur = _messages[replyIndex];
+              _messages[replyIndex] = cur.copyWith(text: cur.text + chunk);
+            });
+            _scrollToBottom();
+            break;
+          case AgentStreamEventType.error:
+            final msg = event.message ?? 'AI 응답 오류가 발생했습니다.';
+            setState(() {
+              final cur = _messages[replyIndex];
+              final nextText =
+                  cur.text.isEmpty ? msg : '${cur.text}\n\n오류: $msg';
+              _messages[replyIndex] = cur.copyWith(
+                text: nextText,
+                isError: true,
+              );
+              _streaming = false;
+            });
+            _scrollToBottom();
+            break;
+          case AgentStreamEventType.done:
+            setState(() => _streaming = false);
+            break;
+        }
+      },
+      onError: (_) {
+        if (!mounted || replyIndex >= _messages.length) return;
+        setState(() {
+          final cur = _messages[replyIndex];
+          _messages[replyIndex] = cur.copyWith(
+            text: cur.text.isEmpty
+                ? '네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+                : cur.text,
+            isError: cur.text.isEmpty,
+          );
+          _streaming = false;
+        });
+      },
+      onDone: () {
+        if (!mounted) return;
+        setState(() => _streaming = false);
+      },
+    );
+  }
+
+  Future<void> _copyMessage(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('답변을 복사했습니다.'),
+          duration: Duration(seconds: 1),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 4),
           child: Row(
             children: [
-              Icon(Icons.show_chart_rounded, color: cs.primary),
-              const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  error ?? 'Stock 탭에서 보유 종목과 실시간 호가를 확인할 수 있습니다.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                ),
-              ),
-              TextButton(
-                onPressed: onRetry,
-                child: const Text('재시도'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final fx = p.usdKrwRate;
-    final totalKrw = fx != null
-        ? p.krwCash + (p.usdCash + p.usdStockValue) * fx
-        : null;
-    final pl = p.usdProfitLoss;
-    final plColor = ChoaColors.signColor(pl, theme.brightness);
-    final rate = p.usdPurchaseAmount > 0 ? pl / p.usdPurchaseAmount : null;
-
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTapOpenStock,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2563EB).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Text(
-                      'STOCK 요약',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF2563EB),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _models.any((m) => m.id == _selectedModel)
+                          ? _selectedModel
+                          : _models.first.id,
+                      isDense: true,
+                      isExpanded: true,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
                       ),
+                      items: _models
+                          .map(
+                            (m) => DropdownMenuItem<String>(
+                              value: m.id,
+                              child: Text(
+                                m.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _streaming
+                          ? null
+                          : (val) {
+                              if (val != null) {
+                                setState(() => _selectedModel = val);
+                              }
+                            },
                     ),
                   ),
-                  const Spacer(),
-                  Text(
-                    '자세히 보기 ›',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: cs.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                totalKrw != null
-                    ? formatKrw(totalKrw)
-                    : formatUsd(p.usdStockValue + p.usdCash),
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
                 ),
               ),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    '미국주식 ${formatUsd(p.usdStockValue)}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    '${formatSignedMoney(pl, 'USD')}${rate != null ? ' (${formatRatioPercent(rate)})' : ''}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: plColor,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
+              TextButton.icon(
+                onPressed: _messages.isEmpty && !_streaming ? null : _startNewChat,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text(
+                  '새 대화',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ServiceHubCard extends StatelessWidget {
-  const _ServiceHubCard({
-    required this.title,
-    required this.host,
-    required this.vmLabel,
-    required this.description,
-    required this.icon,
-    required this.accentColor,
-    required this.onTap,
-  });
-
-  final String title;
-  final String host;
-  final String vmLabel;
-  final String description;
-  final IconData icon;
-  final Color accentColor;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(15),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: accentColor.withValues(alpha: 0.13),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, color: accentColor, size: 22),
+        if (_statusLoaded && !_configured)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: cs.primaryContainer.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(10),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+              child: Text(
+                'Gemini API 키가 아직 서버에 설정되지 않았습니다. 키 등록 후 바로 대화할 수 있습니다.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: cs.onPrimaryContainer,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: _messages.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          title,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: cs.primaryContainer.withValues(alpha: 0.75),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Icon(
+                            Icons.auto_awesome_rounded,
+                            color: cs.primary,
+                            size: 26,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            host,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: accentColor,
-                              fontWeight: FontWeight.w700,
-                            ),
+                        const SizedBox(height: 14),
+                        Text(
+                          '무엇을 도와드릴까요?',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      description,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                        height: 1.35,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      vmLabel,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
+                  ),
+                )
+              : ListView.separated(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
+                  itemCount: _messages.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  itemBuilder: (context, index) {
+                    final msg = _messages[index];
+                    final isTyping =
+                        _streaming && !msg.isUser && index == _messages.length - 1;
+                    return _ChatBubble(
+                      message: msg,
+                      isTyping: isTyping,
+                      onCopy: msg.isUser || msg.text.isEmpty || isTyping
+                          ? null
+                          : () => _copyMessage(msg.text),
+                    );
+                  },
+                ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.6),
                 ),
               ),
-              const SizedBox(width: 4),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: cs.onSurfaceVariant,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _inputController,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _sendMessage(),
+                      decoration: const InputDecoration(
+                        hintText: '메시지를 입력하세요...',
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filled(
+                    onPressed: _sendMessage,
+                    tooltip: _streaming ? '중지' : '전송',
+                    style: IconButton.styleFrom(
+                      backgroundColor: _streaming ? cs.error : cs.primary,
+                      foregroundColor: _streaming ? cs.onError : cs.onPrimary,
+                      minimumSize: const Size(38, 38),
+                    ),
+                    icon: Icon(
+                      _streaming
+                          ? Icons.stop_rounded
+                          : Icons.arrow_upward_rounded,
+                      size: 20,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
 
-class _QuickActionChip extends StatelessWidget {
-  const _QuickActionChip({
-    required this.icon,
-    required this.label,
-    required this.onTap,
+class _ChatBubble extends StatelessWidget {
+  const _ChatBubble({
+    required this.message,
+    required this.isTyping,
+    this.onCopy,
   });
 
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
+  final AgentChatMessage message;
+  final bool isTyping;
+  final VoidCallback? onCopy;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return ActionChip(
-      avatar: Icon(icon, size: 17, color: cs.primary),
-      label: Text(
-        label,
-        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isUser = message.isUser;
+
+    final bgColor = isUser
+        ? cs.primary
+        : message.isError
+            ? cs.errorContainer.withValues(alpha: 0.6)
+            : cs.surfaceContainerLow;
+    final textColor = isUser
+        ? cs.onPrimary
+        : message.isError
+            ? cs.onErrorContainer
+            : cs.onSurface;
+
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.84,
+        ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(18),
+              topRight: const Radius.circular(18),
+              bottomLeft: Radius.circular(isUser ? 18 : 5),
+              bottomRight: Radius.circular(isUser ? 5 : 18),
+            ),
+            border: isUser
+                ? null
+                : Border.all(
+                    color: message.isError
+                        ? cs.error.withValues(alpha: 0.35)
+                        : cs.outlineVariant.withValues(alpha: 0.5),
+                  ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (message.text.isEmpty && isTyping)
+                Text(
+                  '생각하는 중...',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    fontStyle: FontStyle.italic,
+                  ),
+                )
+              else
+                SelectableText(
+                  message.text,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: textColor,
+                    height: 1.5,
+                  ),
+                ),
+              if (onCopy != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: InkWell(
+                      onTap: onCopy,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.copy_rounded,
+                              size: 13,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '복사',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
-      onPressed: onTap,
-      visualDensity: VisualDensity.compact,
     );
   }
 }

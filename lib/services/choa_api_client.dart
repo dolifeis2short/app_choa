@@ -623,5 +623,171 @@ class ChoaApiClient {
       return null;
     }
   }
+
+  // --- Gemini AI Agent (choa.info portal) ---
+
+  Future<AgentStatusData> getAgentStatus() async {
+    final json = await _requestJson(
+      'GET',
+      '/api/agent/status',
+      usePortalHost: true,
+    );
+    return AgentStatusData.fromJson(json);
+  }
+
+  Stream<AgentStreamEvent> streamAgentChat({
+    required List<AgentChatMessage> messages,
+    String? model,
+  }) {
+    final controller = StreamController<AgentStreamEvent>();
+    http.Client? streamClient;
+    var cancelled = false;
+
+    controller.onCancel = () {
+      cancelled = true;
+      streamClient?.close();
+    };
+
+    () async {
+      await init();
+      if (cancelled) return;
+
+      streamClient = streamClientFactory?.call() ?? http.Client();
+      final uri = _uri('/api/agent/chat', null, true);
+      final req = http.Request('POST', uri);
+      req.headers.addAll(_buildHeaders(jsonBody: true));
+      req.headers['Accept'] = 'text/event-stream';
+      req.headers['Cache-Control'] = 'no-cache';
+      req.body = jsonEncode({
+        if (model != null && model.isNotEmpty) 'model': model,
+        'messages': messages.map((m) => m.toJson()).toList(),
+      });
+
+      try {
+        final streamed = await streamClient!
+            .send(req)
+            .timeout(const Duration(seconds: 30));
+        if (cancelled) {
+          streamClient?.close();
+          return;
+        }
+
+        if (streamed.statusCode == 401) {
+          await _saveToken(null);
+          onUnauthorized?.call();
+          controller.add(
+            const AgentStreamEvent(
+              type: AgentStreamEventType.error,
+              message: '세션이 만료되었습니다. 다시 로그인해 주세요.',
+            ),
+          );
+          await controller.close();
+          return;
+        }
+
+        if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+          final errBody = await streamed.stream.bytesToString();
+          String msg = '요청을 처리하지 못했습니다. (HTTP ${streamed.statusCode})';
+          try {
+            final parsed = jsonDecode(errBody);
+            if (parsed is Map<String, dynamic> && parsed['message'] != null) {
+              msg = parsed['message'].toString();
+            }
+          } catch (_) {
+            // ignore
+          }
+          if (!controller.isClosed) {
+            controller.add(
+              AgentStreamEvent(
+                type: AgentStreamEventType.error,
+                message: msg,
+              ),
+            );
+            await controller.close();
+          }
+          return;
+        }
+
+        String currentEvent = 'message';
+        final dataBuffer = StringBuffer();
+
+        await for (final line in streamed.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())) {
+          if (cancelled) break;
+
+          if (line.isEmpty) {
+            if (dataBuffer.isNotEmpty) {
+              final rawData = dataBuffer.toString().trim();
+              final parsed = _parseAgentSseEvent(currentEvent, rawData);
+              if (parsed != null && !controller.isClosed) {
+                controller.add(parsed);
+              }
+            }
+            currentEvent = 'message';
+            dataBuffer.clear();
+            continue;
+          }
+
+          if (line.startsWith(':')) continue;
+          if (line.startsWith('event:')) {
+            currentEvent = line.substring(6).trim();
+          } else if (line.startsWith('data:')) {
+            if (dataBuffer.isNotEmpty) dataBuffer.write('\n');
+            dataBuffer.write(line.substring(5).trim());
+          }
+        }
+      } catch (_) {
+        if (!cancelled && !controller.isClosed) {
+          controller.add(
+            const AgentStreamEvent(
+              type: AgentStreamEventType.error,
+              message: 'AI 응답 연결 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
+            ),
+          );
+        }
+      } finally {
+        streamClient?.close();
+        if (!controller.isClosed) {
+          await controller.close();
+        }
+      }
+    }();
+
+    return controller.stream;
+  }
+
+  static AgentStreamEvent? _parseAgentSseEvent(
+    String eventName,
+    String rawData,
+  ) {
+    try {
+      final decoded = jsonDecode(rawData);
+      if (decoded is! Map<String, dynamic>) return null;
+      switch (eventName) {
+        case 'delta':
+          final text = decoded['text']?.toString();
+          if (text == null || text.isEmpty) return null;
+          return AgentStreamEvent(
+            type: AgentStreamEventType.delta,
+            text: text,
+          );
+        case 'done':
+          return AgentStreamEvent(
+            type: AgentStreamEventType.done,
+            model: decoded['model']?.toString(),
+          );
+        case 'error':
+          return AgentStreamEvent(
+            type: AgentStreamEventType.error,
+            message: decoded['message']?.toString() ?? 'AI 응답 오류가 발생했습니다.',
+          );
+        default:
+          return null;
+      }
+    } catch (_) {
+      return null;
+    }
+  }
 }
 

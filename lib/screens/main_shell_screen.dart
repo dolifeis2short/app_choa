@@ -77,13 +77,6 @@ class _MainShellScreenState extends State<MainShellScreen> {
     setState(() => _service = service);
   }
 
-  void _openStockTab(int tabIndex) {
-    setState(() {
-      _service = ChoaService.stock;
-      _stockTabIndex = tabIndex;
-    });
-  }
-
   void _openChartForSymbol(String symbol) {
     final normalized = symbol.trim().toUpperCase();
     if (normalized.isEmpty) return;
@@ -311,11 +304,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
           children: [
             HomeTab(
               api: widget.api,
-              session: widget.session,
               isActive: _service == ChoaService.home,
-              onOpenStock: _openStockTab,
-              onOpenFin: () => _selectService(ChoaService.fin),
-              onOpenDoc: () => _selectService(ChoaService.doc),
             ),
             IndexedStack(
               index: _stockTabIndex,
