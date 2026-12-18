@@ -556,7 +556,10 @@ class StockChartData {
     required this.market,
     required this.currency,
     required this.interval,
+    this.range,
     this.lastPrice,
+    this.previousClose,
+    this.referenceTime,
     this.priceTimestamp,
     this.changeAmount,
     this.changePercent,
@@ -570,7 +573,10 @@ class StockChartData {
   final String market;
   final String currency;
   final String interval;
+  final String? range;
   final double? lastPrice;
+  final double? previousClose;
+  final String? referenceTime;
   final String? priceTimestamp;
   final double? changeAmount;
   final double? changePercent;
@@ -587,7 +593,10 @@ class StockChartData {
       market: (json['market'] ?? '').toString(),
       currency: (json['currency'] ?? 'USD').toString(),
       interval: (json['interval'] ?? '1d').toString(),
+      range: json['range']?.toString(),
       lastPrice: toDoubleOrNull(json['lastPrice']),
+      previousClose: toDoubleOrNull(json['previousClose']),
+      referenceTime: json['referenceTime']?.toString(),
       priceTimestamp: json['priceTimestamp']?.toString(),
       changeAmount: toDoubleOrNull(json['changeAmount']),
       changePercent: toDoubleOrNull(json['changePercent']),

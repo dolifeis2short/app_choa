@@ -394,16 +394,17 @@ class ChoaApiClient {
 
   Future<StockChartData> getStockChart({
     required String symbol,
-    String interval = '1d',
+    String interval = '1m',
     int count = 120,
+    String? range,
   }) async {
+    final isToday = range == 'today';
     final json = await _requestJson(
       'GET',
       '/api/main/stocks/${Uri.encodeComponent(symbol)}/chart',
-      query: {
-        'interval': interval,
-        'count': '$count',
-      },
+      query: isToday
+          ? {'interval': '1m', 'range': 'today'}
+          : {'interval': interval, 'count': '$count'},
     );
     return StockChartData.fromJson(json);
   }

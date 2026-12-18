@@ -823,7 +823,7 @@ class _WatchlistQuoteRow extends StatelessWidget {
                   )
                 else
                   Text(
-                    '전일 대비 없음',
+                    '기준 대비 없음',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: cs.onSurfaceVariant,
                     ),

@@ -10,8 +10,18 @@ import '../utils/formatters.dart';
 import '../widgets/candlestick_chart.dart';
 import '../widgets/common_widgets.dart';
 
-const List<int> _countOptions = [60, 120, 200];
+const List<String> _rangeOptions = ['today', '60', '120', '200'];
 const List<int> _alertIntervalOptions = [1, 5, 15, 60];
+
+String _formatReferenceTimeKst(String? iso) {
+  if (iso == null || iso.isEmpty) return '';
+  final parsed = DateTime.tryParse(iso);
+  if (parsed == null) return '';
+  final kst = parsed.toUtc().add(const Duration(hours: 9));
+  final hh = kst.hour.toString().padLeft(2, '0');
+  final mm = kst.minute.toString().padLeft(2, '0');
+  return '$hh:$mm';
+}
 
 /// Native Stock Chart tab ("차트") with search, favorite symbol chips, 1D/1M
 /// candlestick + volume chart, OHLCV crosshair inspection, and AAPL alerts.
@@ -47,8 +57,9 @@ class _ChartTabState extends State<ChartTab> {
   bool _favoritesLoaded = false;
   bool _favBusy = false;
 
-  String _interval = '1d';
-  int _count = 120;
+  String _interval = '1m';
+  String _range = 'today';
+  String _lastCount = '120';
   bool _loading = true;
   StockChartData? _chartData;
   String? _errorMessage;
@@ -112,6 +123,36 @@ class _ChartTabState extends State<ChartTab> {
     }
   }
 
+  void _onIntervalChanged(String nextInterval) {
+    setState(() {
+      if (nextInterval == '1d') {
+        _interval = '1d';
+        if (_range == 'today') {
+          _range = _lastCount;
+        }
+      } else {
+        if (_interval == '1d') {
+          _range = 'today';
+        }
+        _interval = '1m';
+      }
+    });
+    _loadChart();
+  }
+
+  void _onRangeChanged(String nextRange) {
+    setState(() {
+      if (nextRange == 'today') {
+        _interval = '1m';
+        _range = 'today';
+      } else {
+        _lastCount = nextRange;
+        _range = nextRange;
+      }
+    });
+    _loadChart();
+  }
+
   Future<void> _loadChart() async {
     setState(() {
       _loading = true;
@@ -119,10 +160,13 @@ class _ChartTabState extends State<ChartTab> {
     });
 
     try {
+      final isToday = _range == 'today';
+      final countNum = int.tryParse(_range) ?? 120;
       final data = await widget.api.getStockChart(
         symbol: widget.symbol,
-        interval: _interval,
-        count: _count,
+        interval: isToday ? '1m' : _interval,
+        count: countNum,
+        range: isToday ? 'today' : null,
       );
       if (!mounted) return;
       setState(() {
@@ -549,14 +593,31 @@ class _ChartTabState extends State<ChartTab> {
                         ),
                     ],
                   ),
+                  if (data?.previousClose != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      () {
+                        final refClock = _formatReferenceTimeKst(
+                          data?.referenceTime,
+                        );
+                        final clockLabel =
+                            refClock.isNotEmpty ? ' $refClock' : '';
+                        return '오늘$clockLabel 기준 · ${formatMoney(data!.previousClose, currency)}';
+                      }(),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
 
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
 
-                  // Interval & Count controls
+                  // Interval & Range controls (일봉/분봉 + 오늘/60/120/200)
                   SizedBox(
                     width: double.infinity,
                     child: Wrap(
-                      spacing: 8,
+                      spacing: 6,
                       runSpacing: 8,
                       alignment: WrapAlignment.spaceBetween,
                       crossAxisAlignment: WrapCrossAlignment.center,
@@ -566,6 +627,15 @@ class _ChartTabState extends State<ChartTab> {
                           style: const ButtonStyle(
                             visualDensity: VisualDensity.compact,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            textStyle: WidgetStatePropertyAll(
+                              TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
                           segments: const [
                             ButtonSegment(value: '1d', label: Text('일봉')),
@@ -574,28 +644,34 @@ class _ChartTabState extends State<ChartTab> {
                           selected: {_interval},
                           onSelectionChanged: _loading
                               ? null
-                              : (set) {
-                                  setState(() => _interval = set.first);
-                                  _loadChart();
-                                },
+                              : (set) => _onIntervalChanged(set.first),
                         ),
-                        SegmentedButton<int>(
+                        SegmentedButton<String>(
                           showSelectedIcon: false,
                           style: const ButtonStyle(
                             visualDensity: VisualDensity.compact,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            textStyle: WidgetStatePropertyAll(
+                              TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
                           segments: [
-                            for (final c in _countOptions)
-                              ButtonSegment(value: c, label: Text('$c')),
+                            for (final r in _rangeOptions)
+                              ButtonSegment(
+                                value: r,
+                                label: Text(r == 'today' ? '오늘' : r),
+                              ),
                           ],
-                          selected: {_count},
+                          selected: {_range},
                           onSelectionChanged: _loading
                               ? null
-                              : (set) {
-                                  setState(() => _count = set.first);
-                                  _loadChart();
-                                },
+                              : (set) => _onRangeChanged(set.first),
                         ),
                       ],
                     ),

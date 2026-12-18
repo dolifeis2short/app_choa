@@ -179,35 +179,43 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
     }
 
     if (path.endsWith('/chart')) {
+      final intervalParam = req.url.queryParameters['interval'] ?? '1m';
+      final rangeParam = req.url.queryParameters['range'] ??
+          req.url.queryParameters['count'] ??
+          'today';
+      seenHosts?['/chart:last'] = '$intervalParam:$rangeParam';
       return http.Response(
         jsonEncode({
           'symbol': 'AAPL',
           'name': '애플',
           'market': 'NASDAQ',
           'currency': 'USD',
-          'interval': '1d',
+          'interval': intervalParam,
+          'range': rangeParam,
           'lastPrice': '245.50',
+          'previousClose': '242.30',
+          'referenceTime': '2026-12-13T21:00:00Z',
           'changeAmount': '3.20',
           'changePercent': '1.32',
           'fetchedAt': '2026-12-14T06:00:00Z',
           'candles': [
             {
-              'timestamp': '2026-12-12T00:00:00Z',
-              'epochSeconds': 1797033600,
-              'open': 240.0,
+              'timestamp': '2026-12-14T06:00:00+09:00',
+              'epochSeconds': 1797195600,
+              'open': 242.3,
               'high': 244.0,
-              'low': 239.0,
-              'close': 242.3,
-              'volume': 52000000,
+              'low': 242.0,
+              'close': 243.8,
+              'volume': 520000,
             },
             {
-              'timestamp': '2026-12-13T00:00:00Z',
-              'epochSeconds': 1797120000,
-              'open': 242.5,
+              'timestamp': '2026-12-14T06:01:00+09:00',
+              'epochSeconds': 1797195660,
+              'open': 243.8,
               'high': 246.2,
-              'low': 241.8,
+              'low': 243.5,
               'close': 245.5,
-              'volume': 61000000,
+              'volume': 610000,
             },
           ],
         }),
@@ -466,10 +474,31 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(seenHosts['/chart:last'], '1m:today');
     expect(find.byType(CandlestickChart), findsOneWidget);
+    expect(find.text('오늘 06:00 기준 · \$242.30'), findsOneWidget);
+    expect(find.text('오늘'), findsAtLeastNWidgets(1));
+    expect(find.text('60'), findsOneWidget);
+    expect(find.text('120'), findsOneWidget);
+    expect(find.text('200'), findsOneWidget);
     expect(find.text('즐겨찾기 (1)'), findsAtLeastNWidgets(1));
     expect(find.text('애플 (AAPL)'), findsAtLeastNWidgets(1));
     expect(find.text('마이크로소프트 (MSFT)'), findsNothing);
+
+    // Tap 60 on 분봉 -> stays 1m with count=60 while preserving today baseline
+    await tester.tap(find.text('60'));
+    await tester.pumpAndSettle();
+    expect(seenHosts['/chart:last'], '1m:60');
+    expect(find.text('오늘 06:00 기준 · \$242.30'), findsOneWidget);
+
+    // Tap 일봉 -> switches to 1d with numeric count, then tap 오늘 -> switches back to 1m:today
+    await tester.tap(find.text('일봉'));
+    await tester.pumpAndSettle();
+    expect(seenHosts['/chart:last'], '1d:60');
+    await tester.tap(find.text('오늘').first);
+    await tester.pumpAndSettle();
+    expect(seenHosts['/chart:last'], '1m:today');
+
     await tester.drag(find.byType(ListView).last, const Offset(0, -500));
     await tester.pumpAndSettle();
     expect(find.text('텔레그램 시세 알림 (AAPL)'), findsOneWidget);
