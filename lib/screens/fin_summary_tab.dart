@@ -22,6 +22,7 @@ class FinSummaryTab extends StatefulWidget {
     required this.onDataMutated,
     this.onDashboardLoaded,
     this.onOpenAssets,
+    this.onOpenCalendar,
   });
 
   final ChoaApiClient api;
@@ -34,6 +35,7 @@ class FinSummaryTab extends StatefulWidget {
   final VoidCallback onDataMutated;
   final ValueChanged<FinDashboardData>? onDashboardLoaded;
   final VoidCallback? onOpenAssets;
+  final VoidCallback? onOpenCalendar;
 
   @override
   State<FinSummaryTab> createState() => _FinSummaryTabState();
@@ -861,6 +863,42 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                 ),
               ),
             ],
+            if (widget.onOpenCalendar != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: widget.onOpenCalendar,
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
+                      ),
+                      icon: const Icon(Icons.calendar_month_rounded, size: 18),
+                      label: const Text('소비 달력'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => widget.onFilterTransactions(),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
+                      ),
+                      icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                      label: const Text('전체 내역'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -1057,10 +1095,15 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                               ),
                               if (cats[i].budgetStatus == 'exceeded' ||
                                   cats[i].budgetStatus == 'warning') ...[
-                                const SizedBox(width: 6),
-                                _CategoryLimitPill(
-                                  status: cats[i].budgetStatus!,
-                                  pct: cats[i].budgetPct ?? 80,
+                                const SizedBox(width: 4),
+                                Icon(
+                                  cats[i].budgetStatus == 'exceeded'
+                                      ? Icons.error_rounded
+                                      : Icons.warning_amber_rounded,
+                                  size: 15,
+                                  color: cats[i].budgetStatus == 'exceeded'
+                                      ? const Color(0xFFDC2626)
+                                      : const Color(0xFFD97706),
                                 ),
                               ],
                             ],
@@ -1094,22 +1137,28 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                 color: cs.outlineVariant.withValues(alpha: 0.45),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Text(
-                    '카테고리별 월 한도',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 2,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '카테고리별 월 한도',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    '80% 주의 · 100% 초과',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: cs.onSurfaceVariant,
+                    Text(
+                      '80% 주의 · 100% 초과',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               const SizedBox(height: 10),
               for (var i = 0; i < limitStatuses.length; i++)
@@ -1144,28 +1193,34 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: finCategoryColor(st.category, index),
-                    shape: BoxShape.circle,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: finCategoryColor(st.category, index),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          st.category,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      _CategoryLimitPill(status: st.status, pct: st.ratioPct),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    st.category,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                _CategoryLimitPill(status: st.status, pct: st.ratioPct),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Text(
                   '${formatCompactKrw(st.spent)} / ${formatCompactKrw(st.limit)}',
                   style: theme.textTheme.labelSmall?.copyWith(

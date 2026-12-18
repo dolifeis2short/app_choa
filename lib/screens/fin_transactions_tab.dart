@@ -6,9 +6,12 @@ import '../models/fin_models.dart';
 import '../services/choa_api_client.dart';
 import '../utils/fin_formatters.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/fin_calendar_view.dart';
 
-/// Native Fin Tab 2 ("내역"): Searchable, filterable transaction ledger with
-/// inline category / fixed / exclude (Dutch-pay) editing and manual entry.
+enum FinTransactionsViewMode { list, calendar }
+
+/// Native Fin Tab 2 ("내역"): Searchable, filterable transaction ledger and
+/// monthly spending calendar ("소비 달력") with inline editing and manual entry.
 class FinTransactionsTab extends StatefulWidget {
   const FinTransactionsTab({
     super.key,
@@ -23,6 +26,8 @@ class FinTransactionsTab extends StatefulWidget {
     this.availableMonths = const [],
     this.availableMethods = const [],
     this.onMonthChanged,
+    this.viewMode = FinTransactionsViewMode.list,
+    this.onViewModeChanged,
   });
 
   final ChoaApiClient api;
@@ -36,6 +41,8 @@ class FinTransactionsTab extends StatefulWidget {
   final List<FinMonthOption> availableMonths;
   final List<String> availableMethods;
   final ValueChanged<String>? onMonthChanged;
+  final FinTransactionsViewMode viewMode;
+  final ValueChanged<FinTransactionsViewMode>? onViewModeChanged;
 
   @override
   State<FinTransactionsTab> createState() => _FinTransactionsTabState();
@@ -43,10 +50,12 @@ class FinTransactionsTab extends StatefulWidget {
 
 class _FinTransactionsTabState extends State<FinTransactionsTab> {
   static const int _pageSize = 100;
+  static const int _calendarPageSize = 300;
 
   final _searchCtrl = TextEditingController();
   Timer? _debounce;
 
+  late FinTransactionsViewMode _viewMode;
   String _txType = 'expense'; // expense | income | transfer | all
   String _category = 'ALL';
   String _method = 'ALL';
@@ -60,41 +69,117 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   bool _loadedOnce = false;
   String? _error;
 
+  // Calendar mode state
+  late String _calendarMonth;
+  int _selectedDay = DateTime.now().day;
+  List<FinTransactionItem> _calendarItems = const [];
+  bool _calendarLoading = false;
+  bool _calendarLoadedOnce = false;
+  String? _calendarError;
+
+  String _resolveConcreteMonth(String? candidate) {
+    if (candidate != null &&
+        candidate.trim().isNotEmpty &&
+        candidate.toUpperCase() != 'ALL' &&
+        candidate.contains('-')) {
+      return candidate.trim();
+    }
+    if (widget.availableMonths.isNotEmpty) {
+      return widget.availableMonths.first.month;
+    }
+    final now = DateTime.now();
+    return FinCalendarView.formatYearMonth(now.year, now.month);
+  }
+
   @override
   void initState() {
     super.initState();
+    _viewMode = widget.viewMode;
     _category = widget.initialCategory ?? 'ALL';
     _method = widget.initialMethod ?? 'ALL';
+    _calendarMonth = _resolveConcreteMonth(widget.selectedMonth);
     if (widget.isActive) {
-      _load();
+      if (_viewMode == FinTransactionsViewMode.calendar) {
+        _loadCalendar(autoSelectDay: true);
+      } else {
+        _load();
+      }
     }
   }
 
   @override
   void didUpdateWidget(covariant FinTransactionsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    var shouldReload = false;
+    var shouldReloadList = false;
+    var shouldReloadCalendar = false;
+    var autoSelectDay = false;
+
+    if (oldWidget.viewMode != widget.viewMode && _viewMode != widget.viewMode) {
+      _viewMode = widget.viewMode;
+      if (_viewMode == FinTransactionsViewMode.calendar && !_calendarLoadedOnce) {
+        shouldReloadCalendar = true;
+        autoSelectDay = true;
+      } else if (_viewMode == FinTransactionsViewMode.list && !_loadedOnce) {
+        shouldReloadList = true;
+      }
+    }
     if (oldWidget.initialCategory != widget.initialCategory &&
         widget.initialCategory != null) {
       _category = widget.initialCategory!;
       _txType = 'expense';
-      shouldReload = true;
+      shouldReloadList = true;
+      shouldReloadCalendar = true;
+      autoSelectDay = true;
     }
     if (oldWidget.initialMethod != widget.initialMethod &&
         widget.initialMethod != null) {
       _method = widget.initialMethod!;
       _txType = 'expense';
-      shouldReload = true;
+      shouldReloadList = true;
+      shouldReloadCalendar = true;
+      autoSelectDay = true;
     }
-    if (oldWidget.selectedMonth != widget.selectedMonth ||
-        oldWidget.refreshToken != widget.refreshToken) {
-      shouldReload = true;
+    if (oldWidget.selectedMonth != widget.selectedMonth) {
+      shouldReloadList = true;
+      final resolved = _resolveConcreteMonth(widget.selectedMonth);
+      if (resolved != _calendarMonth) {
+        _calendarMonth = resolved;
+        shouldReloadCalendar = true;
+        autoSelectDay = true;
+      }
     }
-    if (!oldWidget.isActive && widget.isActive && !_loadedOnce) {
-      shouldReload = true;
+    if (oldWidget.refreshToken != widget.refreshToken) {
+      shouldReloadList = true;
+      shouldReloadCalendar = true;
     }
-    if (shouldReload && widget.isActive) {
-      _load();
+    if (!oldWidget.isActive && widget.isActive) {
+      if (_viewMode == FinTransactionsViewMode.calendar && !_calendarLoadedOnce) {
+        shouldReloadCalendar = true;
+        autoSelectDay = true;
+      } else if (_viewMode == FinTransactionsViewMode.list && !_loadedOnce) {
+        shouldReloadList = true;
+      }
+    }
+
+    if (widget.isActive) {
+      if (_viewMode == FinTransactionsViewMode.calendar) {
+        if (shouldReloadCalendar) {
+          _loadCalendar(autoSelectDay: autoSelectDay);
+        }
+        if (shouldReloadList) {
+          _loadedOnce = false;
+        }
+      } else {
+        if (shouldReloadList) {
+          _load();
+        }
+        if (shouldReloadCalendar) {
+          _calendarLoadedOnce = false;
+        }
+      }
+    } else {
+      if (shouldReloadList) _loadedOnce = false;
+      if (shouldReloadCalendar) _calendarLoadedOnce = false;
     }
   }
 
@@ -103,6 +188,26 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     _debounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _setViewMode(FinTransactionsViewMode mode) {
+    if (_viewMode == mode) return;
+    setState(() {
+      _viewMode = mode;
+      if (mode == FinTransactionsViewMode.calendar) {
+        _calendarMonth = _resolveConcreteMonth(widget.selectedMonth);
+      }
+    });
+    widget.onViewModeChanged?.call(mode);
+    if (mode == FinTransactionsViewMode.calendar) {
+      if (!_calendarLoadedOnce) {
+        _loadCalendar(autoSelectDay: true);
+      }
+    } else {
+      if (!_loadedOnce) {
+        _load();
+      }
+    }
   }
 
   Future<void> _load() async {
@@ -134,6 +239,114 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
       setState(() => _error = ex.message);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadCalendar({bool autoSelectDay = false}) async {
+    if (_calendarLoading) return;
+    final targetMonth = _calendarMonth;
+    setState(() {
+      _calendarLoading = true;
+      _calendarError = null;
+    });
+    try {
+      final collected = <FinTransactionItem>[];
+      var offset = 0;
+      var total = 0;
+      do {
+        final res = await widget.api.getFinTransactions(
+          month: targetMonth,
+          type: 'all',
+          category: _category,
+          method: _method,
+          limit: _calendarPageSize,
+          offset: offset,
+        );
+        total = res.total;
+        collected.addAll(res.items);
+        if (res.items.isEmpty) break;
+        offset += res.items.length;
+      } while (collected.length < total && collected.length < 1200);
+
+      if (!mounted) return;
+
+      final parsed = FinCalendarView.parseYearMonth(targetMonth);
+      final daysInMonth = DateTime(parsed.year, parsed.month + 1, 0).day;
+      var nextSelectedDay = _selectedDay.clamp(1, daysInMonth);
+      if (autoSelectDay) {
+        final now = DateTime.now();
+        final isCurrentMonth =
+            now.year == parsed.year && now.month == parsed.month;
+        int? latestDayWithTx;
+        for (final tx in collected) {
+          final parts = tx.txDate.split('-');
+          if (parts.length == 3) {
+            final d = int.tryParse(parts[2]);
+            if (d != null && d >= 1 && d <= daysInMonth) {
+              if (latestDayWithTx == null || d > latestDayWithTx) {
+                latestDayWithTx = d;
+              }
+            }
+          }
+        }
+        if (isCurrentMonth &&
+            collected.any((t) => t.txDate.endsWith(
+                '-${now.day.toString().padLeft(2, '0')}'))) {
+          nextSelectedDay = now.day;
+        } else if (latestDayWithTx != null) {
+          nextSelectedDay = latestDayWithTx;
+        } else if (isCurrentMonth) {
+          nextSelectedDay = now.day;
+        } else {
+          nextSelectedDay = 1;
+        }
+      }
+
+      setState(() {
+        _calendarItems = collected;
+        _selectedDay = nextSelectedDay;
+        _calendarLoadedOnce = true;
+      });
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _calendarError = ex.message);
+    } finally {
+      if (mounted) setState(() => _calendarLoading = false);
+    }
+  }
+
+  void _shiftCalendarMonth(int deltaMonths) {
+    final nextMonth = FinCalendarView.shiftYearMonth(_calendarMonth, deltaMonths);
+    setState(() {
+      _calendarMonth = nextMonth;
+      _calendarLoadedOnce = false;
+    });
+    widget.onMonthChanged?.call(nextMonth);
+    _loadCalendar(autoSelectDay: true);
+  }
+
+  void _jumpCalendarToday() {
+    final now = DateTime.now();
+    final todayYm = FinCalendarView.formatYearMonth(now.year, now.month);
+    final monthChanged = _calendarMonth != todayYm;
+    setState(() {
+      _calendarMonth = todayYm;
+      _selectedDay = now.day;
+      if (monthChanged) _calendarLoadedOnce = false;
+    });
+    if (monthChanged) {
+      widget.onMonthChanged?.call(todayYm);
+      _loadCalendar(autoSelectDay: false);
+    }
+  }
+
+  Future<void> _reloadActiveMode() async {
+    if (_viewMode == FinTransactionsViewMode.calendar) {
+      _loadedOnce = false;
+      await _loadCalendar();
+    } else {
+      _calendarLoadedOnce = false;
+      await _load();
     }
   }
 
@@ -171,9 +384,9 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     _debounce = Timer(const Duration(milliseconds: 300), _load);
   }
 
-  Future<void> _openMonthPicker() async {
-    if (widget.onMonthChanged == null) return;
-    final current = widget.selectedMonth ?? 'ALL';
+  Future<void> _openMonthPicker({bool includeAllOption = true}) async {
+    final current =
+        includeAllOption ? (widget.selectedMonth ?? 'ALL') : _calendarMonth;
     final picked = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -187,19 +400,20 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
               children: [
                 Text(
-                  '조회 기간 선택',
+                  includeAllOption ? '조회 기간 선택' : '달력 월 선택',
                   style: theme.textTheme.titleMedium
                       ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 8),
-                ListTile(
-                  dense: true,
-                  title: const Text('전체 기간'),
-                  trailing: current == 'ALL'
-                      ? const Icon(Icons.check_rounded, size: 18)
-                      : null,
-                  onTap: () => Navigator.of(ctx).pop('ALL'),
-                ),
+                if (includeAllOption)
+                  ListTile(
+                    dense: true,
+                    title: const Text('전체 기간'),
+                    trailing: current == 'ALL'
+                        ? const Icon(Icons.check_rounded, size: 18)
+                        : null,
+                    onTap: () => Navigator.of(ctx).pop('ALL'),
+                  ),
                 for (final m in widget.availableMonths)
                   ListTile(
                     dense: true,
@@ -217,7 +431,16 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
       },
     );
     if (picked != null && mounted) {
-      widget.onMonthChanged!(picked);
+      if (!includeAllOption) {
+        setState(() {
+          _calendarMonth = picked;
+          _calendarLoadedOnce = false;
+        });
+        widget.onMonthChanged?.call(picked);
+        _loadCalendar(autoSelectDay: true);
+      } else {
+        widget.onMonthChanged?.call(picked);
+      }
     }
   }
 
@@ -268,7 +491,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     if (picked != null && mounted) {
       setState(() => _category = picked);
       if (picked == 'ALL') widget.onClearExternalFilters();
-      _load();
+      _reloadActiveMode();
     }
   }
 
@@ -276,6 +499,9 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     final methods = <String>{
       ...widget.availableMethods,
       for (final item in _items)
+        if (item.paymentMethodName.trim().isNotEmpty)
+          item.paymentMethodName.trim(),
+      for (final item in _calendarItems)
         if (item.paymentMethodName.trim().isNotEmpty)
           item.paymentMethodName.trim(),
     }.toList()
@@ -325,7 +551,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     if (picked != null && mounted) {
       setState(() => _method = picked);
       if (picked == 'ALL') widget.onClearExternalFilters();
-      _load();
+      _reloadActiveMode();
     }
   }
 
@@ -447,7 +673,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
       if (action == 'delete') {
         await widget.api.deleteFinTransaction(item.id);
         widget.onDataMutated();
-        await _load();
+        await _reloadActiveMode();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('${item.merchant} 내역을 삭제했습니다.')),
@@ -462,7 +688,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
           memo: nextMemo,
         );
         widget.onDataMutated();
-        await _load();
+        await _reloadActiveMode();
       }
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
@@ -472,11 +698,11 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     }
   }
 
-  Future<void> _openAddSheet() async {
+  Future<void> _openAddSheet({String? initialDate}) async {
     final now = DateTime.now();
-    final todayStr =
+    final defaultDateStr = initialDate ??
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    final dateCtrl = TextEditingController(text: todayStr);
+    final dateCtrl = TextEditingController(text: defaultDateStr);
     final merchantCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
     final methodCtrl = TextEditingController(text: '신용카드');
@@ -642,7 +868,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         isFixed: isFixed,
       );
       widget.onDataMutated();
-      await _load();
+      await _reloadActiveMode();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('$merchant 내역을 추가했습니다.')),
@@ -667,10 +893,112 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         ? '전체 기간'
         : formatMonthLabel(widget.selectedMonth!);
 
+    final modeSwitcher = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      child: SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<FinTransactionsViewMode>(
+          showSelectedIcon: false,
+          style: ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            textStyle: WidgetStatePropertyAll(
+              theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          segments: const [
+            ButtonSegment<FinTransactionsViewMode>(
+              value: FinTransactionsViewMode.list,
+              icon: Icon(Icons.view_list_rounded, size: 18),
+              label: Text('목록'),
+            ),
+            ButtonSegment<FinTransactionsViewMode>(
+              value: FinTransactionsViewMode.calendar,
+              icon: Icon(Icons.calendar_month_rounded, size: 18),
+              label: Text('소비 달력'),
+            ),
+          ],
+          selected: {_viewMode},
+          onSelectionChanged: (s) => _setViewMode(s.first),
+        ),
+      ),
+    );
+
+    if (_viewMode == FinTransactionsViewMode.calendar) {
+      return Column(
+        children: [
+          modeSwitcher,
+          if (_category != 'ALL' || _method != 'ALL')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    if (_category != 'ALL')
+                      InputChip(
+                        label: Text('분류: $_category'),
+                        selected: true,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _openCategoryPicker,
+                        onDeleted: () {
+                          setState(() => _category = 'ALL');
+                          widget.onClearExternalFilters();
+                          _loadCalendar();
+                        },
+                      ),
+                    if (_method != 'ALL')
+                      InputChip(
+                        label: Text('수단: $_method'),
+                        selected: true,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _openMethodPicker,
+                        onDeleted: () {
+                          setState(() => _method = 'ALL');
+                          widget.onClearExternalFilters();
+                          _loadCalendar();
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          if (_calendarError != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: StatusBanner(message: _calendarError!, isError: true),
+            ),
+          Expanded(
+            child: FinCalendarView(
+              yearMonth: _calendarMonth,
+              items: _calendarItems,
+              selectedDay: _selectedDay,
+              loading: _calendarLoading,
+              onSelectDay: (day) => setState(() => _selectedDay = day),
+              onPreviousMonth: () => _shiftCalendarMonth(-1),
+              onNextMonth: () => _shiftCalendarMonth(1),
+              onPickMonth: widget.availableMonths.isNotEmpty
+                  ? () => _openMonthPicker(includeAllOption: false)
+                  : null,
+              onJumpToday: _jumpCalendarToday,
+              onTapTransaction: _openEditSheet,
+              onAddForDate: (dateStr) => _openAddSheet(initialDate: dateStr),
+              onRefresh: _loadCalendar,
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       children: [
+        modeSwitcher,
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

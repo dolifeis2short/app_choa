@@ -1006,7 +1006,7 @@ class ChoaApiClient {
       body: {
         'yearMonth': yearMonth,
         'monthlyBudget': monthlyBudget,
-        if (categoryBudgets != null) 'categoryBudgets': categoryBudgets,
+        'categoryBudgets': ?categoryBudgets,
       },
       useFinHost: true,
     );

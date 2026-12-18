@@ -247,7 +247,7 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
     }
 
     if (path == '/api/fin/budget' && req.method == 'PUT') {
-      seenHosts['/api/fin/budget'] = req.url.host;
+      seenHosts?['/api/fin/budget'] = req.url.host;
       return http.Response(
         req.body.isNotEmpty
             ? req.body
@@ -465,31 +465,51 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
     }
 
     if (path == '/api/fin/transactions') {
+      final type = req.url.queryParameters['type'] ?? 'expense';
+      final items = <Map<String, Object?>>[
+        {
+          'id': 201,
+          'tx_date': '2026-12-14',
+          'tx_time': '12:30:00',
+          'tx_type': 'expense',
+          'category': '식사',
+          'subcategory': '',
+          'merchant': '스타벅스 강남점',
+          'amount': -15000,
+          'currency': 'KRW',
+          'payment_method_name': '신한카드',
+          'memo': '',
+          'is_fixed': false,
+          'installment_months': 1,
+          'installment_current': 1,
+          'is_excluded': false,
+        },
+        if (type == 'all')
+          {
+            'id': 202,
+            'tx_date': '2026-12-10',
+            'tx_time': '09:00:00',
+            'tx_type': 'income',
+            'category': '급여',
+            'subcategory': '',
+            'merchant': '급여 입금',
+            'amount': 4500000,
+            'currency': 'KRW',
+            'payment_method_name': '국민은행',
+            'memo': '12월 급여',
+            'is_fixed': false,
+            'installment_months': 1,
+            'installment_current': 1,
+            'is_excluded': false,
+          },
+      ];
       return http.Response(
         jsonEncode({
-          'total': 1,
-          'signedSum': -15000,
-          'limit': 150,
+          'total': items.length,
+          'signedSum': type == 'all' ? 4485000 : -15000,
+          'limit': 300,
           'offset': 0,
-          'items': [
-            {
-              'id': 201,
-              'tx_date': '2026-12-14',
-              'tx_time': '12:30:00',
-              'tx_type': 'expense',
-              'category': '식사',
-              'subcategory': '',
-              'merchant': '스타벅스 강남점',
-              'amount': -15000,
-              'currency': 'KRW',
-              'payment_method_name': '신한카드',
-              'memo': '',
-              'is_fixed': false,
-              'installment_months': 1,
-              'installment_current': 1,
-              'is_excluded': false,
-            },
-          ],
+          'items': items,
         }),
         200,
         headers: {'content-type': 'application/json; charset=utf-8'},
@@ -716,7 +736,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.7'), findsOneWidget);
+    expect(find.text('v1.0.8'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -728,9 +748,9 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.7 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows v1.0.8 in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.7')),
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.8')),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
@@ -793,15 +813,19 @@ void main() {
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.text('1,320,000원'), findsOneWidget);
     expect(find.text('예산 한도 경고 · 초과 1건 · 80% 주의 1건'), findsOneWidget);
-    expect(find.text('카테고리별 지출'), findsOneWidget);
 
-    // Verify category budget limit bars & open upgraded settings sheet on S24 with zero overflow
-    await tester.drag(find.byType(ListView).last, const Offset(0, -450));
+    // Verify category card + category budget limit bars & open upgraded settings sheet on S24 with zero overflow
+    await tester.drag(find.byType(ListView).last, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.text('카테고리별 지출'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -320));
     await tester.pumpAndSettle();
     expect(find.text('카테고리별 월 한도'), findsOneWidget);
     expect(find.text('초과 104%'), findsAtLeastNWidgets(1));
     expect(find.text('주의 85%'), findsAtLeastNWidgets(1));
 
+    await tester.drag(find.byType(ListView).last, const Offset(0, 320));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('한도 설정'));
     await tester.pumpAndSettle();
     expect(find.text('예산 · 카테고리별 월 한도 설정'), findsOneWidget);
@@ -810,15 +834,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(seenHosts['/api/fin/budget'], 'fin.choa.info');
 
-    // Fin Tab 2: 내역 (with month/category/method filters)
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('내역'),
-      ),
-    );
+    // Scroll back up to top of Fin 요약 & tap "소비 달력" shortcut -> opens Fin Tab 2 in calendar mode
+    await tester.drag(find.byType(ListView).last, const Offset(0, 420));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('소비 달력').first);
     await tester.pumpAndSettle();
     expect(seenHosts['/api/fin/transactions'], 'fin.choa.info');
+    expect(find.text('2026년 12월'), findsOneWidget);
+    expect(find.text('-1.5만'), findsOneWidget);
+    expect(find.text('+450만'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.text('12월 14일 (월)'), findsOneWidget);
+    expect(find.text('스타벅스 강남점'), findsOneWidget);
+
+    // Scroll back up to calendar grid, tap day 10 (income) & day 1 (empty)
+    await tester.drag(find.byType(ListView).last, const Offset(0, 320));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('fin_cal_day_10')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).last, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.text('12월 10일 (목)'), findsOneWidget);
+    expect(find.text('급여 입금'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, 320));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('fin_cal_day_1')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).last, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.text('이 날의 거래 내역이 없습니다.'), findsOneWidget);
+
+    // Switch SegmentedButton back to 목록 mode in Fin Tab 2
+    await tester.tap(find.text('목록'));
+    await tester.pumpAndSettle();
     expect(find.text('스타벅스 강남점'), findsOneWidget);
     expect(find.text('카테고리 ▾'), findsOneWidget);
     expect(find.text('결제수단 ▾'), findsOneWidget);

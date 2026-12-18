@@ -71,6 +71,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
   List<String> _finPaymentMethods = const [];
   int _finAlertCount = 0;
   bool _finHasExceededAlert = false;
+  FinTransactionsViewMode _finTransactionsViewMode =
+      FinTransactionsViewMode.list;
   int _finRefreshToken = 0;
   String _docSelectedCategory = '전체';
   String _docSelectedTag = '';
@@ -140,11 +142,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
     );
   }
 
-  void _openFinTransactions({String? category, String? method}) {
+  void _openFinTransactions({
+    String? category,
+    String? method,
+    FinTransactionsViewMode viewMode = FinTransactionsViewMode.list,
+  }) {
     setState(() {
       _service = ChoaService.fin;
       _finFilterCategory = category;
       _finFilterMethod = method;
+      _finTransactionsViewMode = viewMode;
       _finTabIndex = 1;
     });
   }
@@ -400,6 +407,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   onMonthChanged: (m) =>
                       setState(() => _finSelectedMonth = m),
                   onFilterTransactions: _openFinTransactions,
+                  onOpenCalendar: () => _openFinTransactions(
+                    viewMode: FinTransactionsViewMode.calendar,
+                  ),
                   onOpenAssets: () => setState(() => _finTabIndex = 3),
                   onOpenUpload: () => setState(() => _finTabIndex = 4),
                   onDataMutated: _bumpFinRefresh,
@@ -425,6 +435,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   refreshToken: _finRefreshToken,
                   availableMonths: _finMonths,
                   availableMethods: _finPaymentMethods,
+                  viewMode: _finTransactionsViewMode,
+                  onViewModeChanged: (mode) =>
+                      setState(() => _finTransactionsViewMode = mode),
                   onMonthChanged: (m) =>
                       setState(() => _finSelectedMonth = m),
                   onClearExternalFilters: () => setState(() {
