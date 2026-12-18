@@ -20,6 +20,8 @@ class FinSummaryTab extends StatefulWidget {
     required this.onFilterTransactions,
     required this.onOpenUpload,
     required this.onDataMutated,
+    this.onDashboardLoaded,
+    this.onOpenAssets,
   });
 
   final ChoaApiClient api;
@@ -30,6 +32,8 @@ class FinSummaryTab extends StatefulWidget {
   final void Function({String? category, String? method}) onFilterTransactions;
   final VoidCallback onOpenUpload;
   final VoidCallback onDataMutated;
+  final ValueChanged<FinDashboardData>? onDashboardLoaded;
+  final VoidCallback? onOpenAssets;
 
   @override
   State<FinSummaryTab> createState() => _FinSummaryTabState();
@@ -90,6 +94,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
         _assets = assets;
         _loadedOnce = true;
       });
+      widget.onDashboardLoaded?.call(dash);
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
       setState(() => _error = ex.message);
@@ -229,30 +234,77 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
     ColorScheme cs,
   ) {
     final activeMonth = dash.month;
+    final months = dash.months;
+    final activeIdx = months.indexWhere((m) => m.month == activeMonth);
+    final olderMonth =
+        activeIdx >= 0 && activeIdx + 1 < months.length ? months[activeIdx + 1].month : null;
+    final newerMonth =
+        activeIdx > 0 ? months[activeIdx - 1].month : null;
+
     return SizedBox(
       height: 36,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
+      child: Row(
         children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: ChoiceChip(
-              label: const Text('전체'),
-              selected: activeMonth == 'ALL',
-              visualDensity: VisualDensity.compact,
-              onSelected: (_) => widget.onMonthChanged('ALL'),
-            ),
-          ),
-          for (final m in dash.months)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: ChoiceChip(
-                label: Text(formatMonthLabel(m.month)),
-                selected: activeMonth == m.month,
+          if (months.isNotEmpty) ...[
+            SizedBox(
+              width: 30,
+              height: 30,
+              child: IconButton(
+                tooltip: '이전 달',
+                padding: EdgeInsets.zero,
                 visualDensity: VisualDensity.compact,
-                onSelected: (_) => widget.onMonthChanged(m.month),
+                iconSize: 18,
+                onPressed: olderMonth != null
+                    ? () => widget.onMonthChanged(olderMonth)
+                    : null,
+                icon: const Icon(Icons.chevron_left_rounded),
               ),
             ),
+            const SizedBox(width: 2),
+          ],
+          Expanded(
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: const Text('전체'),
+                    selected: activeMonth == 'ALL',
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => widget.onMonthChanged('ALL'),
+                  ),
+                ),
+                for (final m in months)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(formatMonthLabel(m.month)),
+                      selected: activeMonth == m.month,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => widget.onMonthChanged(m.month),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (months.isNotEmpty) ...[
+            const SizedBox(width: 2),
+            SizedBox(
+              width: 30,
+              height: 30,
+              child: IconButton(
+                tooltip: '다음 달',
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                onPressed: newerMonth != null
+                    ? () => widget.onMonthChanged(newerMonth)
+                    : null,
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -653,19 +705,31 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
           children: [
             Row(
               children: [
-                Text(
-                  '최근 6개월 지출 추이',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
+                Expanded(
+                  child: Text(
+                    '최근 6개월 지출 추이',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 _LegendDot(color: cs.primary, label: '지출'),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 const _LegendDot(color: Color(0xFF16A34A), label: '수입'),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 2),
+            Text(
+              '막대를 탭하면 해당 월로 이동합니다',
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: 10.5,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
             SizedBox(
               height: 128,
               child: Row(
@@ -673,81 +737,87 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                 children: [
                   for (final p in trend)
                     Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Text(
-                              p.expense > 0 ? formatCompactKrw(p.expense) : '-',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 9.5,
-                                color: cs.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => widget.onMonthChanged(p.month),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Text(
+                                p.expense > 0
+                                    ? formatCompactKrw(p.expense)
+                                    : '-',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 9.5,
+                                  color: cs.onSurfaceVariant,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 4),
-                            Expanded(
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Flexible(
-                                    child: FractionallySizedBox(
-                                      heightFactor:
-                                          (p.expense / maxVal).clamp(0.04, 1.0),
-                                      child: Container(
-                                        width: 12,
-                                        decoration: BoxDecoration(
-                                          color: p.month == dash.month
-                                              ? cs.primary
-                                              : cs.primary
-                                                  .withValues(alpha: 0.55),
-                                          borderRadius:
-                                              BorderRadius.circular(4),
+                              const SizedBox(height: 4),
+                              Expanded(
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Flexible(
+                                      child: FractionallySizedBox(
+                                        heightFactor: (p.expense / maxVal)
+                                            .clamp(0.04, 1.0),
+                                        child: Container(
+                                          width: 12,
+                                          decoration: BoxDecoration(
+                                            color: p.month == dash.month
+                                                ? cs.primary
+                                                : cs.primary
+                                                    .withValues(alpha: 0.55),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 2),
-                                  Flexible(
-                                    child: FractionallySizedBox(
-                                      heightFactor:
-                                          (p.income / maxVal).clamp(0.02, 1.0),
-                                      child: Container(
-                                        width: 8,
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFF16A34A)
-                                              .withValues(alpha: 0.6),
-                                          borderRadius:
-                                              BorderRadius.circular(4),
+                                    const SizedBox(width: 2),
+                                    Flexible(
+                                      child: FractionallySizedBox(
+                                        heightFactor: (p.income / maxVal)
+                                            .clamp(0.02, 1.0),
+                                        child: Container(
+                                          width: 8,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF16A34A)
+                                                .withValues(alpha: 0.6),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              p.month.length >= 7
-                                  ? '${int.tryParse(p.month.substring(5, 7)) ?? p.month}월'
-                                  : p.month,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 10.5,
-                                fontWeight: p.month == dash.month
-                                    ? FontWeight.w800
-                                    : FontWeight.w500,
-                                color: p.month == dash.month
-                                    ? cs.primary
-                                    : cs.onSurfaceVariant,
+                              const SizedBox(height: 4),
+                              Text(
+                                p.month.length >= 7
+                                    ? '${int.tryParse(p.month.substring(5, 7)) ?? p.month}월'
+                                    : p.month,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 10.5,
+                                  fontWeight: p.month == dash.month
+                                      ? FontWeight.w800
+                                      : FontWeight.w500,
+                                  color: p.month == dash.month
+                                      ? cs.primary
+                                      : cs.onSurfaceVariant,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -842,59 +912,77 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
     ColorScheme cs,
   ) {
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  '순자산 스냅샷',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: widget.onOpenAssets,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '순자산 스냅샷',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  assets.snapshotDate ?? '',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+                  const SizedBox(width: 8),
+                  Text(
+                    assets.snapshotDate ?? '',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              formatKrw(assets.netWorth),
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w900,
-                color: cs.primary,
-                fontFeatures: const [FontFeature.tabularFigures()],
+                  if (widget.onOpenAssets != null) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '자세히 ›',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
               ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 12,
-              runSpacing: 4,
-              children: [
-                Text(
-                  '현금·예금 ${formatCompactKrw(assets.assetsTotal)}',
-                  style: theme.textTheme.labelSmall,
+              const SizedBox(height: 8),
+              Text(
+                formatKrw(assets.netWorth),
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w900,
+                  color: cs.primary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-                Text(
-                  '투자 ${formatCompactKrw(assets.investmentsTotal)}',
-                  style: theme.textTheme.labelSmall,
-                ),
-                Text(
-                  '대출·부채 ${formatCompactKrw(assets.debtsTotal)}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: const Color(0xFFDC2626),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    '현금·예금 ${formatCompactKrw(assets.assetsTotal)}',
+                    style: theme.textTheme.labelSmall,
                   ),
-                ),
-              ],
-            ),
-          ],
+                  Text(
+                    '투자 ${formatCompactKrw(assets.investmentsTotal)}',
+                    style: theme.textTheme.labelSmall,
+                  ),
+                  Text(
+                    '대출·부채 ${formatCompactKrw(assets.debtsTotal)}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: const Color(0xFFDC2626),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

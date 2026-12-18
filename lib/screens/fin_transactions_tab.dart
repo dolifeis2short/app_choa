@@ -20,6 +20,9 @@ class FinTransactionsTab extends StatefulWidget {
     required this.refreshToken,
     required this.onClearExternalFilters,
     required this.onDataMutated,
+    this.availableMonths = const [],
+    this.availableMethods = const [],
+    this.onMonthChanged,
   });
 
   final ChoaApiClient api;
@@ -30,12 +33,17 @@ class FinTransactionsTab extends StatefulWidget {
   final int refreshToken;
   final VoidCallback onClearExternalFilters;
   final VoidCallback onDataMutated;
+  final List<FinMonthOption> availableMonths;
+  final List<String> availableMethods;
+  final ValueChanged<String>? onMonthChanged;
 
   @override
   State<FinTransactionsTab> createState() => _FinTransactionsTabState();
 }
 
 class _FinTransactionsTabState extends State<FinTransactionsTab> {
+  static const int _pageSize = 100;
+
   final _searchCtrl = TextEditingController();
   Timer? _debounce;
 
@@ -43,8 +51,12 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   String _category = 'ALL';
   String _method = 'ALL';
 
-  FinTransactionsResponse? _data;
+  List<FinTransactionItem> _items = const [];
+  int _total = 0;
+  int _signedSum = 0;
+  bool _hasData = false;
   bool _loading = false;
+  bool _loadingMore = false;
   bool _loadedOnce = false;
   String? _error;
 
@@ -106,11 +118,15 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         category: _category,
         method: _method,
         query: _searchCtrl.text,
-        limit: 150,
+        limit: _pageSize,
+        offset: 0,
       );
       if (!mounted) return;
       setState(() {
-        _data = res;
+        _items = res.items;
+        _total = res.total;
+        _signedSum = res.signedSum;
+        _hasData = true;
         _loadedOnce = true;
       });
     } on ChoaApiException catch (ex) {
@@ -121,9 +137,196 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     }
   }
 
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || _items.length >= _total) return;
+    setState(() => _loadingMore = true);
+    try {
+      final res = await widget.api.getFinTransactions(
+        month: widget.selectedMonth,
+        type: _txType,
+        category: _category,
+        method: _method,
+        query: _searchCtrl.text,
+        limit: _pageSize,
+        offset: _items.length,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = [..._items, ...res.items];
+        _total = res.total;
+        _signedSum = res.signedSum;
+      });
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
   void _onSearchChanged(String _) {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 300), _load);
+  }
+
+  Future<void> _openMonthPicker() async {
+    if (widget.onMonthChanged == null) return;
+    final current = widget.selectedMonth ?? 'ALL';
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 420),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              children: [
+                Text(
+                  '조회 기간 선택',
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  dense: true,
+                  title: const Text('전체 기간'),
+                  trailing: current == 'ALL'
+                      ? const Icon(Icons.check_rounded, size: 18)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop('ALL'),
+                ),
+                for (final m in widget.availableMonths)
+                  ListTile(
+                    dense: true,
+                    title: Text(formatMonthLabel(m.month)),
+                    subtitle: Text('${m.count}건'),
+                    trailing: current == m.month
+                        ? const Icon(Icons.check_rounded, size: 18)
+                        : null,
+                    onTap: () => Navigator.of(ctx).pop(m.month),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      widget.onMonthChanged!(picked);
+    }
+  }
+
+  Future<void> _openCategoryPicker() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '카테고리 필터',
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('전체'),
+                      selected: _category == 'ALL',
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => Navigator.of(ctx).pop('ALL'),
+                    ),
+                    for (final cat in kFinDefaultCategories)
+                      ChoiceChip(
+                        label: Text(cat),
+                        selected: _category == cat,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => Navigator.of(ctx).pop(cat),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      setState(() => _category = picked);
+      if (picked == 'ALL') widget.onClearExternalFilters();
+      _load();
+    }
+  }
+
+  Future<void> _openMethodPicker() async {
+    final methods = <String>{
+      ...widget.availableMethods,
+      for (final item in _items)
+        if (item.paymentMethodName.trim().isNotEmpty)
+          item.paymentMethodName.trim(),
+    }.toList()
+      ..sort();
+
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 420),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              children: [
+                Text(
+                  '결제수단 필터',
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  dense: true,
+                  title: const Text('전체 결제수단'),
+                  trailing: _method == 'ALL'
+                      ? const Icon(Icons.check_rounded, size: 18)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop('ALL'),
+                ),
+                for (final m in methods)
+                  ListTile(
+                    dense: true,
+                    title: Text(m),
+                    trailing: _method == m
+                        ? const Icon(Icons.check_rounded, size: 18)
+                        : null,
+                    onTap: () => Navigator.of(ctx).pop(m),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      setState(() => _method = picked);
+      if (picked == 'ALL') widget.onClearExternalFilters();
+      _load();
+    }
   }
 
   Future<void> _openEditSheet(FinTransactionItem item) async {
@@ -457,8 +660,12 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final data = _data;
-    final items = data?.items ?? const <FinTransactionItem>[];
+    final items = _items;
+    final hasMore = items.length < _total;
+    final monthLabel = widget.selectedMonth == null ||
+            widget.selectedMonth == 'ALL'
+        ? '전체 기간'
+        : formatMonthLabel(widget.selectedMonth!);
 
     return Column(
       children: [
@@ -511,6 +718,19 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
+                    if (widget.onMonthChanged != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          avatar: const Icon(
+                            Icons.calendar_month_rounded,
+                            size: 15,
+                          ),
+                          label: Text(monthLabel),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _openMonthPicker,
+                        ),
+                      ),
                     for (final entry in const [
                       ('expense', '지출'),
                       ('income', '수입'),
@@ -529,46 +749,64 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                           },
                         ),
                       ),
-                    if (_category != 'ALL')
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: InputChip(
-                          label: Text('분류: $_category'),
-                          visualDensity: VisualDensity.compact,
-                          onDeleted: () {
-                            setState(() => _category = 'ALL');
-                            widget.onClearExternalFilters();
-                            _load();
-                          },
-                        ),
-                      ),
-                    if (_method != 'ALL')
-                      InputChip(
-                        label: Text('수단: $_method'),
-                        visualDensity: VisualDensity.compact,
-                        onDeleted: () {
-                          setState(() => _method = 'ALL');
-                          widget.onClearExternalFilters();
-                          _load();
-                        },
-                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: _category == 'ALL'
+                          ? ActionChip(
+                              label: const Text('카테고리 ▾'),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _openCategoryPicker,
+                            )
+                          : InputChip(
+                              label: Text('분류: $_category'),
+                              selected: true,
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _openCategoryPicker,
+                              onDeleted: () {
+                                setState(() => _category = 'ALL');
+                                widget.onClearExternalFilters();
+                                _load();
+                              },
+                            ),
+                    ),
+                    _method == 'ALL'
+                        ? ActionChip(
+                            label: const Text('결제수단 ▾'),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _openMethodPicker,
+                          )
+                        : InputChip(
+                            label: Text('수단: $_method'),
+                            selected: true,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _openMethodPicker,
+                            onDeleted: () {
+                              setState(() => _method = 'ALL');
+                              widget.onClearExternalFilters();
+                              _load();
+                            },
+                          ),
                   ],
                 ),
               ),
-              if (data != null) ...[
+              if (_hasData) ...[
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    Text(
-                      '${widget.selectedMonth == null || widget.selectedMonth == 'ALL' ? '전체' : widget.selectedMonth} · ${data.total}건',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
+                    Expanded(
+                      child: Text(
+                        '${widget.selectedMonth == null || widget.selectedMonth == 'ALL' ? '전체' : widget.selectedMonth} · $_total건',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     Text(
-                      '합계 ${formatSignedKrw(data.signedSum)}',
+                      '합계 ${formatSignedKrw(_signedSum)}',
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.w800,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -588,7 +826,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: _load,
-            child: _loading && data == null
+            child: _loading && !_hasData
                 ? const Center(child: CircularProgressIndicator())
                 : items.isEmpty
                     ? ListView(
@@ -608,9 +846,28 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                       )
                     : ListView.separated(
                         padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
-                        itemCount: items.length,
+                        itemCount: items.length + (hasMore ? 1 : 0),
                         separatorBuilder: (_, _) => const SizedBox(height: 6),
                         itemBuilder: (ctx, idx) {
+                          if (idx >= items.length) {
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: OutlinedButton(
+                                onPressed: _loadingMore ? null : _loadMore,
+                                child: _loadingMore
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : Text(
+                                        '더 보기 (${items.length}/$_total)',
+                                      ),
+                              ),
+                            );
+                          }
                           final tx = items[idx];
                           final catColor = finCategoryColor(tx.category);
                           final isExpense = tx.amount < 0;

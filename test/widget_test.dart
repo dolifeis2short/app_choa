@@ -336,14 +336,48 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
           'totals': {
             'assets': 25000000,
             'investments': 45000000,
+            'totalAssets': 70000000,
             'debts': 10000000,
             'loans': 10000000,
             'netWorth': 60000000,
           },
-          'assets': const [],
-          'investments': const [],
+          'assets': [
+            {
+              'id': 1,
+              'section': 'asset',
+              'category': '자유입출금',
+              'institution': '국민은행',
+              'product_name': 'KB국민ONE통장',
+              'principal': 25000000,
+              'balance': 25000000,
+              'interestRate': null,
+            },
+          ],
+          'investments': [
+            {
+              'id': 2,
+              'section': 'investment',
+              'category': '주식',
+              'institution': '토스증권',
+              'product_name': '미국주식 계좌',
+              'principal': 38000000,
+              'balance': 45000000,
+              'interestRate': null,
+            },
+          ],
           'debts': const [],
-          'loans': const [],
+          'loans': [
+            {
+              'id': 3,
+              'section': 'loan',
+              'category': '주택담보대출',
+              'institution': '신한은행',
+              'product_name': '신한 주택담보대출',
+              'principal': 15000000,
+              'balance': 10000000,
+              'interestRate': 3.85,
+            },
+          ],
         }),
         200,
         headers: {'content-type': 'application/json; charset=utf-8'},
@@ -549,7 +583,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.1'), findsOneWidget);
+    expect(find.text('v1.0.2'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -561,9 +595,9 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.1 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows v1.0.2 in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.1')),
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.2')),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
@@ -599,17 +633,18 @@ void main() {
     expect(find.text('오늘 서울은 맑고 3도입니다. 따뜻하게 입으세요!'), findsOneWidget);
     expect(find.text('기상청 날씨'), findsOneWidget);
 
-    // Switch top menu -> Fin (Native 4-tab UI calling fin.choa.info)
+    // Switch top menu -> Fin (Native 5-tab UI calling fin.choa.info)
     await tester.tap(
       find.descendant(of: find.byType(AppBar), matching: find.text('Fin')),
     );
     await tester.pumpAndSettle();
     expect(seenHosts['/api/fin/dashboard'], 'fin.choa.info');
+    expect(seenHosts['/api/fin/assets'], 'fin.choa.info');
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.text('1,320,000원'), findsOneWidget);
     expect(find.text('카테고리별 지출'), findsOneWidget);
 
-    // Fin Tab 2: 내역
+    // Fin Tab 2: 내역 (with month/category/method filters)
     await tester.tap(
       find.descendant(
         of: find.byType(NavigationBar),
@@ -619,22 +654,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(seenHosts['/api/fin/transactions'], 'fin.choa.info');
     expect(find.text('스타벅스 강남점'), findsOneWidget);
+    expect(find.text('카테고리 ▾'), findsOneWidget);
+    expect(find.text('결제수단 ▾'), findsOneWidget);
 
-    // Fin Tab 3: 고정비·할부
+    // Fin Tab 3: 고정비
     await tester.tap(
       find.descendant(
         of: find.byType(NavigationBar),
-        matching: find.text('고정비·할부'),
+        matching: find.text('고정비'),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('넷플릭스'), findsAtLeastNWidgets(1));
 
-    // Fin Tab 4: 업로드·규칙
+    // Fin Tab 4: 자산·대출 (BankSalad 뱅샐현황)
     await tester.tap(
       find.descendant(
         of: find.byType(NavigationBar),
-        matching: find.text('업로드·규칙'),
+        matching: find.text('자산·대출'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('순자산 (자산 - 부채)'), findsOneWidget);
+    expect(find.text('KB국민ONE통장'), findsOneWidget);
+    expect(find.text('미국주식 계좌'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(find.text('신한 주택담보대출'), findsOneWidget);
+
+    // Fin Tab 5: 업로드
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('업로드'),
       ),
     );
     await tester.pumpAndSettle();

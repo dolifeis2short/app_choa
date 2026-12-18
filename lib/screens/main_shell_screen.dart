@@ -4,10 +4,12 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../config/app_config.dart';
 import '../models/choa_models.dart';
+import '../models/fin_models.dart';
 import '../services/choa_api_client.dart';
 import '../widgets/common_widgets.dart';
 import 'chart_tab.dart';
 import 'etf_tab.dart';
+import 'fin_assets_tab.dart';
 import 'fin_fixed_tab.dart';
 import 'fin_summary_tab.dart';
 import 'fin_transactions_tab.dart';
@@ -26,7 +28,7 @@ enum ChoaService {
 }
 
 /// Unified choa.info main shell with top service switcher (Home / Stock / Fin / Doc)
-/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (5 tabs) & Fin (4 tabs).
+/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (5 tabs) & Fin (5 tabs).
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({
     super.key,
@@ -56,8 +58,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
   int _stockTabIndex = 0;
   int _finTabIndex = 0;
   String? _finSelectedMonth;
+  String? _finDefaultMonth;
   String? _finFilterCategory;
   String? _finFilterMethod;
+  List<FinMonthOption> _finMonths = const [];
+  List<String> _finPaymentMethods = const [];
   int _finRefreshToken = 0;
   String _activeSymbol = 'AAPL';
   UserProfile? _profile;
@@ -396,16 +401,28 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   onMonthChanged: (m) =>
                       setState(() => _finSelectedMonth = m),
                   onFilterTransactions: _openFinTransactions,
-                  onOpenUpload: () => setState(() => _finTabIndex = 3),
+                  onOpenAssets: () => setState(() => _finTabIndex = 3),
+                  onOpenUpload: () => setState(() => _finTabIndex = 4),
                   onDataMutated: _bumpFinRefresh,
+                  onDashboardLoaded: (dash) {
+                    setState(() {
+                      _finMonths = dash.months;
+                      _finPaymentMethods = dash.allPaymentMethodNames;
+                      _finDefaultMonth = dash.month;
+                    });
+                  },
                 ),
                 FinTransactionsTab(
                   api: widget.api,
                   isActive: _service == ChoaService.fin && _finTabIndex == 1,
-                  selectedMonth: _finSelectedMonth,
+                  selectedMonth: _finSelectedMonth ?? _finDefaultMonth,
                   initialCategory: _finFilterCategory,
                   initialMethod: _finFilterMethod,
                   refreshToken: _finRefreshToken,
+                  availableMonths: _finMonths,
+                  availableMethods: _finPaymentMethods,
+                  onMonthChanged: (m) =>
+                      setState(() => _finSelectedMonth = m),
                   onClearExternalFilters: () => setState(() {
                     _finFilterCategory = null;
                     _finFilterMethod = null;
@@ -415,13 +432,19 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 FinFixedTab(
                   api: widget.api,
                   isActive: _service == ChoaService.fin && _finTabIndex == 2,
-                  selectedMonth: _finSelectedMonth,
+                  selectedMonth: _finSelectedMonth ?? _finDefaultMonth,
                   refreshToken: _finRefreshToken,
                   onDataMutated: _bumpFinRefresh,
                 ),
-                FinUploadRulesTab(
+                FinAssetsTab(
                   api: widget.api,
                   isActive: _service == ChoaService.fin && _finTabIndex == 3,
+                  refreshToken: _finRefreshToken,
+                  onOpenUpload: () => setState(() => _finTabIndex = 4),
+                ),
+                FinUploadRulesTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.fin && _finTabIndex == 4,
                   refreshToken: _finRefreshToken,
                   onDataMutated: _bumpFinRefresh,
                 ),
@@ -493,12 +516,17 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       NavigationDestination(
                         icon: Icon(Icons.event_repeat_outlined),
                         selectedIcon: Icon(Icons.event_repeat_rounded),
-                        label: '고정비·할부',
+                        label: '고정비',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.account_balance_outlined),
+                        selectedIcon: Icon(Icons.account_balance_rounded),
+                        label: '자산·대출',
                       ),
                       NavigationDestination(
                         icon: Icon(Icons.upload_file_outlined),
                         selectedIcon: Icon(Icons.upload_file_rounded),
-                        label: '업로드·규칙',
+                        label: '업로드',
                       ),
                     ],
                   )
