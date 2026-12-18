@@ -700,6 +700,8 @@ class FinAssetsData {
 }
 
 const List<String> kFinDefaultCategories = [
+  '소득',
+  '이체',
   '식사',
   '카페/간식',
   '교통',
@@ -718,6 +720,31 @@ const List<String> kFinDefaultCategories = [
   '금융/세금',
   '미분류',
 ];
+
+/// Orders Fin categories so '소득' is 1st, '이체' is 2nd, and '기타', '미분류' are last.
+List<String> orderFinCategories(Iterable<String> raw) {
+  final seen = <String>{};
+  final deduped = <String>[];
+  for (final c in raw) {
+    final t = c.trim();
+    if (t.isNotEmpty && seen.add(t)) deduped.add(t);
+  }
+  if (!seen.contains('미분류')) deduped.add('미분류');
+  int rank(String name) {
+    if (name == '소득') return 0;
+    if (name == '이체') return 1;
+    if (name == '기타') return 3;
+    if (name == '미분류') return 4;
+    return 2;
+  }
+
+  final indexed = deduped.asMap().entries.toList()
+    ..sort((a, b) {
+      final diff = rank(a.value) - rank(b.value);
+      return diff != 0 ? diff : a.key.compareTo(b.key);
+    });
+  return indexed.map((e) => e.value).toList();
+}
 
 class FinNotificationTokenInfo {
   const FinNotificationTokenInfo({

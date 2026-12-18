@@ -91,6 +91,8 @@ String formatFinDisplayMemo(String memo) {
 }
 
 const Map<String, Color> kFinCategoryColors = {
+  '소득': Color(0xFF16A34A),
+  '이체': Color(0xFF6366F1),
   '식사': Color(0xFF3182F6),
   '카페/간식': Color(0xFFF59E0B),
   '교통': Color(0xFF0EA5E9),

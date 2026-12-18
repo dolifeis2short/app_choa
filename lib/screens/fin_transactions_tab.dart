@@ -96,14 +96,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         : (widget.availableCategories.isNotEmpty
             ? widget.availableCategories
             : kFinDefaultCategories);
-    final seen = <String>{};
-    final out = <String>[];
-    for (final c in source) {
-      final t = c.trim();
-      if (t.isNotEmpty && seen.add(t)) out.add(t);
-    }
-    if (!seen.contains('미분류')) out.add('미분류');
-    return out;
+    return orderFinCategories(source);
   }
 
   String _resolveConcreteMonth(String? candidate) {
