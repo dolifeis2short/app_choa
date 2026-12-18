@@ -62,7 +62,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   Timer? _debounce;
 
   late FinTransactionsViewMode _viewMode;
-  String _txType = 'expense'; // expense | income | transfer | all
+  String _txType = 'all'; // all | expense | income
   String _category = 'ALL';
   String _method = 'ALL';
 
@@ -1801,10 +1801,9 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                         ),
                       ),
                     for (final entry in const [
+                      ('all', '전체'),
                       ('expense', '지출'),
                       ('income', '수입'),
-                      ('transfer', '이체'),
-                      ('all', '전체'),
                     ])
                       Padding(
                         padding: const EdgeInsets.only(right: 6),

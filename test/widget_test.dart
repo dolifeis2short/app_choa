@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:app_choa/config/app_config.dart';
 import 'package:app_choa/main.dart';
 import 'package:app_choa/models/choa_models.dart';
 import 'package:app_choa/screens/fin_assets_tab.dart';
@@ -869,7 +870,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.11'), findsOneWidget);
+    expect(find.text(AppConfig.appVersionLabel), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -881,9 +882,12 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.11 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows current appVersionLabel in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.11')),
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text(AppConfig.appVersionLabel),
+      ),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
@@ -1005,6 +1009,10 @@ void main() {
     expect(find.text('스타벅스 강남점'), findsOneWidget);
     expect(find.text('카테고리 ▾'), findsOneWidget);
     expect(find.text('결제수단 ▾'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, '전체'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, '지출'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, '수입'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, '이체'), findsNothing);
 
     // Inline category dropdown pill + 제외 / 수정 / 삭제 buttons directly on transaction card
     expect(find.byKey(const ValueKey<String>('fin_tx_cat_201')), findsOneWidget);
@@ -1015,10 +1023,22 @@ void main() {
     // Toggle inline 제외 -> changes label to 복원, then restore back
     await tester.tap(find.byKey(const ValueKey<String>('fin_tx_exclude_201')));
     await tester.pumpAndSettle();
-    expect(find.text('복원'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('fin_tx_exclude_201')),
+        matching: find.text('복원'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const ValueKey<String>('fin_tx_exclude_201')));
     await tester.pumpAndSettle();
-    expect(find.text('제외'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('fin_tx_exclude_201')),
+        matching: find.text('제외'),
+      ),
+      findsOneWidget,
+    );
 
     // Open 카테고리 필터 -> tap "수정" button -> delete '식사' -> tx 201 auto-moves to '미분류'
     await tester.ensureVisible(find.text('카테고리 ▾'));
