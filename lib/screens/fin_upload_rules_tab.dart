@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../config/app_config.dart';
 import '../models/fin_models.dart';
+import '../services/card_notification_bridge.dart';
 import '../services/choa_api_client.dart';
 import '../widgets/common_widgets.dart';
 
-/// Native Fin Tab 4 ("업로드·규칙"): BankSalad XLSX / Card CSV file upload
-/// with automatic deduplication, upload history, and auto-classification rules.
+/// Native Fin Tab 4 ("업로드·규칙"): Hana Card push notification auto-capture,
+/// BankSalad XLSX / Card CSV file upload with deduplication, and classification rules.
 class FinUploadRulesTab extends StatefulWidget {
   const FinUploadRulesTab({
     super.key,
@@ -27,24 +29,41 @@ class FinUploadRulesTab extends StatefulWidget {
   State<FinUploadRulesTab> createState() => _FinUploadRulesTabState();
 }
 
-class _FinUploadRulesTabState extends State<FinUploadRulesTab> {
+class _FinUploadRulesTabState extends State<FinUploadRulesTab>
+    with WidgetsBindingObserver {
   final _keywordCtrl = TextEditingController();
+  final _notifBridge = CardNotificationBridge();
   String _ruleCategory = kFinDefaultCategories.first;
 
   List<FinCategoryRule> _rules = const [];
   List<FinImportLogItem> _imports = const [];
+  FinNotificationLogsResponse _notifLogs = FinNotificationLogsResponse.empty;
+  CardNotificationDeviceStatus _deviceNotif =
+      CardNotificationDeviceStatus.unsupported;
+
   bool _loading = false;
   bool _loadedOnce = false;
   bool _uploading = false;
   bool _applyingRules = false;
   bool _addingRule = false;
+  bool _configuringNotif = false;
+  bool _testingNotif = false;
+  bool _flushingQueue = false;
   String? _error;
   String? _notice;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.isActive) _load();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.isActive) {
+      _refreshDeviceNotifStatus(flushIfEnabled: true);
+    }
   }
 
   @override
@@ -58,8 +77,18 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _keywordCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshDeviceNotifStatus({bool flushIfEnabled = false}) async {
+    var status = await _notifBridge.getStatus();
+    if (flushIfEnabled && status.supported && status.enabled && status.pendingCount > 0) {
+      status = await _notifBridge.flushQueue();
+    }
+    if (!mounted) return;
+    setState(() => _deviceNotif = status);
   }
 
   Future<void> _load() async {
@@ -69,21 +98,174 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab> {
       _error = null;
     });
     try {
+      final deviceFuture = _notifBridge.getStatus();
+      final rulesFuture = widget.api.getFinRules();
+      final importsFuture = widget.api.getFinImports();
+      final logsFuture = widget.api
+          .getFinNotificationLogs(limit: 15)
+          .catchError((_) => FinNotificationLogsResponse.empty);
+
       final results = await Future.wait<Object?>([
-        widget.api.getFinRules(),
-        widget.api.getFinImports(),
+        rulesFuture,
+        importsFuture,
+        logsFuture,
+        deviceFuture,
       ]);
       if (!mounted) return;
+      final deviceStatus = results[3] as CardNotificationDeviceStatus;
       setState(() {
         _rules = results[0] as List<FinCategoryRule>;
         _imports = results[1] as List<FinImportLogItem>;
+        _notifLogs = results[2] as FinNotificationLogsResponse;
+        _deviceNotif = deviceStatus;
         _loadedOnce = true;
       });
+      if (deviceStatus.supported &&
+          deviceStatus.enabled &&
+          deviceStatus.pendingCount > 0) {
+        final flushed = await _notifBridge.flushQueue();
+        if (mounted) {
+          setState(() => _deviceNotif = flushed);
+        }
+      }
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
       setState(() => _error = ex.message);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _toggleAutoCapture(bool enable) async {
+    if (_configuringNotif) return;
+    setState(() {
+      _configuringNotif = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      String? newToken;
+      if (enable && (!_deviceNotif.hasToken || !_notifLogs.token.hasToken)) {
+        final issued = await widget.api.issueFinNotificationToken(
+          label: 'Galaxy S24',
+        );
+        newToken = issued.token;
+      }
+      final updated = await _notifBridge.configure(
+        enabled: enable,
+        endpointUrl: '${AppConfig.finBaseUrl}/api/fin/notifications/ingest',
+        ingestToken: newToken,
+      );
+      if (!mounted) return;
+      setState(() {
+        _deviceNotif = updated;
+        if (enable) {
+          _notice = updated.permissionGranted
+              ? '하나카드 알림 자동 수집이 활성화되었습니다. (결제·취소 즉시 저장, 할인·광고 제외)'
+              : '토큰 연동 완료! 아래 [알림 접근 설정]에서 choa.info를 켜 주세요.';
+        } else {
+          _notice = '하나카드 알림 자동 수집을 일시 중지했습니다.';
+        }
+      });
+      final logs = await widget.api
+          .getFinNotificationLogs(limit: 15)
+          .catchError((_) => _notifLogs);
+      if (mounted) setState(() => _notifLogs = logs);
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _error = ex.message);
+    } finally {
+      if (mounted) setState(() => _configuringNotif = false);
+    }
+  }
+
+  Future<void> _toggleIncludeSms(bool includeSms) async {
+    if (_configuringNotif) return;
+    setState(() => _configuringNotif = true);
+    try {
+      final updated = await _notifBridge.configure(includeSms: includeSms);
+      if (!mounted) return;
+      setState(() {
+        _deviceNotif = updated;
+        _notice = includeSms
+            ? '하나카드 승인 문자(SMS)도 함께 감지합니다.'
+            : '하나페이 · 하나카드 앱 푸시만 감지합니다.';
+      });
+    } finally {
+      if (mounted) setState(() => _configuringNotif = false);
+    }
+  }
+
+  Future<void> _flushPendingQueue() async {
+    if (_flushingQueue) return;
+    setState(() {
+      _flushingQueue = true;
+      _error = null;
+    });
+    try {
+      final updated = await _notifBridge.flushQueue();
+      final logs = await widget.api
+          .getFinNotificationLogs(limit: 15)
+          .catchError((_) => _notifLogs);
+      if (!mounted) return;
+      setState(() {
+        _deviceNotif = updated;
+        _notifLogs = logs;
+        _notice = updated.pendingCount == 0
+            ? '대기 중인 알림 전송을 완료했습니다.'
+            : '남은 대기 알림 ${updated.pendingCount}건 (${updated.lastEventResult})';
+      });
+      widget.onDataMutated();
+    } finally {
+      if (mounted) setState(() => _flushingQueue = false);
+    }
+  }
+
+  Future<void> _runSampleHanaTest() async {
+    if (_testingNotif) return;
+    setState(() {
+      _testingNotif = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final now = DateTime.now();
+      final mm = now.month.toString().padLeft(2, '0');
+      final dd = now.day.toString().padLeft(2, '0');
+      final hh = now.hour.toString().padLeft(2, '0');
+      final mi = now.minute.toString().padLeft(2, '0');
+      final ts = now.millisecondsSinceEpoch;
+
+      final payRes = await widget.api.ingestFinNotification(
+        packageName: 'com.hanaskcard.paycla',
+        appLabel: '하나카드',
+        title: '(결제) 12,800원',
+        body: '쿠팡(쿠페이) / 신용(일시불,3*4*) / $mm.$dd $hh:$mi / 누적이용금액 179,590원',
+        postedAtMs: ts,
+      );
+      final cancelRes = await widget.api.ingestFinNotification(
+        packageName: 'com.hanaskcard.paycla',
+        appLabel: '하나카드',
+        title: '(결제취소) -12,800원',
+        body: '쿠팡(쿠페이) / 신용(일시불,3*4*) / $mm.$dd $hh:$mi / 누적이용금액 166,790원',
+        postedAtMs: ts + 1500,
+      );
+      final logs = await widget.api
+          .getFinNotificationLogs(limit: 15)
+          .catchError((_) => _notifLogs);
+      if (!mounted) return;
+      setState(() {
+        _notifLogs = logs;
+        _notice = '테스트 완료 (결제+취소 순액 0원): ${cancelRes.message.isNotEmpty ? cancelRes.message : payRes.message}';
+      });
+      if (payRes.status == 'inserted' || cancelRes.status == 'inserted') {
+        widget.onDataMutated();
+      }
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _error = ex.message);
+    } finally {
+      if (mounted) setState(() => _testingNotif = false);
     }
   }
 
@@ -200,6 +382,264 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab> {
     }
   }
 
+  (String, Color) _notifStatusStyle(FinNotificationLogItem item, ColorScheme cs) {
+    switch (item.status) {
+      case 'inserted':
+        return (
+          item.eventKind == 'cancel' ? '취소반영' : '자동저장',
+          const Color(0xFF059669),
+        );
+      case 'discount_applied':
+        return ('할인차감', cs.primary);
+      case 'discount_unmatched':
+        return ('할인대기', const Color(0xFFD97706));
+      case 'duplicate':
+        return ('중복차단', cs.onSurfaceVariant);
+      default:
+        return (
+          item.eventKind == 'ad' ? '광고무시' : '무시됨',
+          cs.onSurfaceVariant,
+        );
+    }
+  }
+
+  Widget _buildCardNotificationCard(ThemeData theme, ColorScheme cs) {
+    final permGranted = _deviceNotif.permissionGranted;
+    final stats = _notifLogs.stats;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.notifications_active_outlined,
+                  size: 20,
+                  color: cs.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '하나카드 알림 자동 수집',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: (permGranted
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFFF59E0B))
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    !_deviceNotif.supported
+                        ? 'Android 전용'
+                        : permGranted
+                            ? '알림 접근 허용됨'
+                            : '권한 필요',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: permGranted
+                          ? const Color(0xFF059669)
+                          : const Color(0xFFD97706),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '하나페이 · 하나카드 결제/결제취소 알림을 백그라운드에서 감지해 즉시 DB에 저장합니다. 할인(예정/취소)·광고 알림은 자동 제외됩니다.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 10),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                '결제 · 취소 알림 자동 저장',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                _deviceNotif.enabled && _deviceNotif.hasToken
+                    ? '토큰 연결됨 · 백그라운드 대기 중'
+                    : '켜면 서버 전용 토큰을 자동 발급해 연동합니다',
+                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+              ),
+              value: _deviceNotif.enabled,
+              onChanged: _configuringNotif ? null : _toggleAutoCapture,
+            ),
+            if (_deviceNotif.supported)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text(
+                  '하나카드 SMS 문자 알림도 포함',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+                value: _deviceNotif.includeSms,
+                onChanged: _configuringNotif ? null : _toggleIncludeSms,
+              ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (_deviceNotif.supported)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await _notifBridge.openPermissionSettings();
+                    },
+                    icon: const Icon(Icons.settings_outlined, size: 16),
+                    label: const Text('알림 접근 설정', style: TextStyle(fontSize: 12)),
+                  ),
+                if (_deviceNotif.supported && !permGranted)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await _notifBridge.openAppDetailsSettings();
+                    },
+                    icon: const Icon(Icons.security_outlined, size: 16),
+                    label: const Text('S24 제한된 설정', style: TextStyle(fontSize: 12)),
+                  ),
+                if (_deviceNotif.pendingCount > 0)
+                  FilledButton.tonalIcon(
+                    onPressed: _flushingQueue ? null : _flushPendingQueue,
+                    icon: const Icon(Icons.sync_rounded, size: 16),
+                    label: Text(
+                      _flushingQueue
+                          ? '전송 중...'
+                          : '대기열 재전송 (${_deviceNotif.pendingCount})',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                TextButton.icon(
+                  onPressed: _testingNotif ? null : _runSampleHanaTest,
+                  icon: const Icon(Icons.science_outlined, size: 16),
+                  label: Text(
+                    _testingNotif ? '테스트 중...' : '결제+취소 테스트',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+            if (_deviceNotif.supported && !permGranted) ...[
+              const SizedBox(height: 8),
+              Text(
+                '※ Galaxy S24에서 스위치가 비활성화면 [S24 제한된 설정] → 우측 상단 ⋮ → "제한된 설정 허용"을 먼저 눌러 주세요.',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: const Color(0xFFD97706),
+                ),
+              ),
+            ],
+            if (stats.total > 0 || _deviceNotif.lastEventResult.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      '결제 ${stats.paymentCount}건',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      '취소 ${stats.cancelCount}건',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      '할인·광고 제외 ${stats.ignoredCount}건',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (_notifLogs.items.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Divider(height: 1),
+              const SizedBox(height: 8),
+              for (final item in _notifLogs.items.take(6)) ...[
+                Builder(
+                  builder: (_) {
+                    final (label, color) = _notifStatusStyle(item, cs);
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: color,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.title.isNotEmpty ? item.title : '(제목 없음)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (item.detailMessage.isNotEmpty)
+                                  Text(
+                                    item.detailMessage,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -218,6 +658,10 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab> {
             StatusBanner(message: _notice!),
             const SizedBox(height: 10),
           ],
+
+          // Hana Card automatic notification capture card
+          _buildCardNotificationCard(theme, cs),
+          const SizedBox(height: 12),
 
           // Excel / CSV statement upload card
           Card(

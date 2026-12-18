@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:app_choa/main.dart';
 import 'package:app_choa/models/choa_models.dart';
 import 'package:app_choa/services/choa_api_client.dart';
+import 'package:app_choa/services/doc_share_bridge.dart';
 import 'package:app_choa/widgets/candlestick_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -558,6 +559,41 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
       );
     }
 
+    if (path == '/api/fin/notifications/logs') {
+      return http.Response(
+        jsonEncode({
+          'items': [
+            {
+              'id': 501,
+              'packageName': 'com.hanaskcard.paycla',
+              'appLabel': '하나카드',
+              'title': '(결제취소) -12,800원',
+              'body': '쿠팡(쿠페이) / 신용(일시불,3*4*) / 12.18 15:36 / 누적이용금액 166,790원',
+              'postedAt': '2026-12-18T06:36:00Z',
+              'eventKind': 'cancel',
+              'status': 'inserted',
+              'parsedAmount': 12800,
+              'discountAmount': null,
+              'merchant': '쿠팡(쿠페이)',
+              'cardName': '원더카드2.0 FREE',
+              'transactionId': 901,
+              'detailMessage': '결제취소 +12,800원 · 쿠팡(쿠페이) (쇼핑)',
+            },
+          ],
+          'stats': {
+            'total': 3,
+            'paymentCount': 1,
+            'cancelCount': 1,
+            'insertedCount': 2,
+            'ignoredCount': 1,
+          },
+          'token': {'hasToken': true, 'tokenPrefix': 'fin_abcdef12'},
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
     if (path == '/api/doc/posts') {
       return http.Response(
         jsonEncode({
@@ -736,7 +772,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.8'), findsOneWidget);
+    expect(find.text('v1.0.9'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -748,9 +784,9 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.8 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows v1.0.9 in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.8')),
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.9')),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
@@ -898,7 +934,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('신한 주택담보대출'), findsOneWidget);
 
-    // Fin Tab 5: 업로드
+    // Fin Tab 5: 업로드 (includes Hana Card notification auto-capture card at top)
     await tester.tap(
       find.descendant(
         of: find.byType(NavigationBar),
@@ -908,10 +944,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(seenHosts['/api/fin/rules'], 'fin.choa.info');
     expect(seenHosts['/api/fin/imports'], 'fin.choa.info');
+    expect(seenHosts['/api/fin/notifications/logs'], 'fin.choa.info');
+    expect(find.text('하나카드 알림 자동 수집'), findsOneWidget);
+    expect(find.text('취소반영'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -550));
+    await tester.pumpAndSettle();
     expect(find.text('엑셀(.xlsx) / CSV 파일 선택'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -550));
+    await tester.pumpAndSettle();
+    expect(find.text('스타벅스 → 카페/간식'), findsOneWidget);
     expect(find.text('banksalad_202612.xlsx'), findsOneWidget);
     expect(find.textContaining('병합 3건'), findsOneWidget);
-    expect(find.text('스타벅스 → 카페/간식'), findsOneWidget);
 
     // Switch top menu -> Doc (Native 4-tab UI calling doc.choa.info)
     await tester.tap(
@@ -953,6 +996,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('새 글 작성'), findsOneWidget);
     expect(find.text('사진 첨부'), findsOneWidget);
+    expect(find.byTooltip('음성 입력'), findsOneWidget);
     await tester.drag(find.byType(ListView).last, const Offset(0, -450));
     await tester.pumpAndSettle();
     expect(find.text('발행하기'), findsOneWidget);
@@ -1129,5 +1173,31 @@ void main() {
     );
 
     expect(find.byType(CandlestickChart), findsOneWidget);
+  });
+
+  test('SharedDocDraft.fromMap parses YouTube URL and image Android shares cleanly', () {
+    final ytDraft = SharedDocDraft.fromMap({
+      'subject': '엔비디아 실적 분석',
+      'text': 'https://youtu.be/abc12345 참고 영상',
+      'receivedAtMs': 1797575640000,
+    });
+    expect(ytDraft.title, '엔비디아 실적 분석');
+    expect(ytDraft.category, '독서 · 스크랩');
+    expect(ytDraft.tags, containsAll(['스크랩', '유튜브']));
+    expect(ytDraft.body, contains('[원본 링크](https://youtu.be/abc12345)'));
+    expect(ytDraft.body, contains('> 참고 영상'));
+    expect(ytDraft.hasImage, isFalse);
+
+    final imgDraft = SharedDocDraft.fromMap({
+      'subject': '',
+      'text': '',
+      'imageFilename': 'chart.png',
+      'imageMimeType': 'image/png',
+      'imageBase64': 'iVBORw0KGgo=',
+      'receivedAtMs': 1797575640000,
+    });
+    expect(imgDraft.hasImage, isTrue);
+    expect(imgDraft.imageFilename, 'chart.png');
+    expect(imgDraft.tags, contains('이미지'));
   });
 }
