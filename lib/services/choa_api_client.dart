@@ -435,13 +435,16 @@ class ChoaApiClient {
     int count = 120,
     String? range,
   }) async {
-    final isToday = range == 'today';
+    final trimmedRange = range?.trim() ?? '';
+    final isToday = trimmedRange == 'today';
     final json = await _requestJson(
       'GET',
       '/api/main/stocks/${Uri.encodeComponent(symbol)}/chart',
       query: isToday
           ? {'interval': '1m', 'range': 'today'}
-          : {'interval': interval, 'count': '$count'},
+          : trimmedRange.isNotEmpty
+              ? {'interval': interval, 'range': trimmedRange}
+              : {'interval': interval, 'count': '$count'},
     );
     return StockChartData.fromJson(json);
   }
@@ -677,6 +680,7 @@ class ChoaApiClient {
     required List<AgentChatMessage> messages,
     String? model,
     bool webSearch = true,
+    bool dbTools = true,
     String? systemPrompt,
   }) {
     final controller = StreamController<AgentStreamEvent>();
@@ -701,6 +705,7 @@ class ChoaApiClient {
       req.body = jsonEncode({
         if (model != null && model.isNotEmpty) 'model': model,
         'webSearch': webSearch,
+        'dbTools': dbTools,
         if (systemPrompt != null && systemPrompt.trim().isNotEmpty)
           'systemPrompt': systemPrompt.trim(),
         'messages': messages.map((m) => m.toJson()).toList(),
@@ -709,7 +714,7 @@ class ChoaApiClient {
       try {
         final streamed = await streamClient!
             .send(req)
-            .timeout(const Duration(seconds: 30));
+            .timeout(const Duration(seconds: 60));
         if (cancelled) {
           streamClient?.close();
           return;
@@ -815,6 +820,23 @@ class ChoaApiClient {
             type: AgentStreamEventType.delta,
             text: text,
           );
+        case 'tool_status':
+          return AgentStreamEvent(
+            type: AgentStreamEventType.toolStatus,
+            toolStatus: AgentToolData.fromJson(decoded),
+          );
+        case 'tools':
+          final rawList = (decoded['tools'] as List<dynamic>?) ?? const [];
+          final parsed = rawList
+              .whereType<Map<String, dynamic>>()
+              .map(AgentToolData.fromJson)
+              .where((t) => t.name.isNotEmpty)
+              .toList();
+          if (parsed.isEmpty) return null;
+          return AgentStreamEvent(
+            type: AgentStreamEventType.tools,
+            tools: parsed,
+          );
         case 'sources':
           final rawList = (decoded['sources'] as List<dynamic>?) ?? const [];
           final parsed = rawList
@@ -831,6 +853,7 @@ class ChoaApiClient {
           return AgentStreamEvent(
             type: AgentStreamEventType.done,
             model: decoded['model']?.toString(),
+            usedDbTools: decoded['usedDbTools'] == true,
           );
         case 'error':
           return AgentStreamEvent(

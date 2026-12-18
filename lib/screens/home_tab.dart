@@ -28,7 +28,9 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> {
   static const String _prefModelKey = 'choa_agent_model';
   static const String _prefSearchKey = 'choa_agent_web_search';
+  static const String _prefDbToolsKey = 'choa_agent_db_tools';
   static const String _prefPromptKey = 'choa_agent_system_prompt';
+  static const MethodChannel _speechChannel = MethodChannel('choa.info/speech');
 
   static const int _maxFiles = 5;
   static const int _maxFileBytes = 10 * 1024 * 1024;
@@ -39,16 +41,19 @@ class _HomeTabState extends State<HomeTab> {
 
   final List<AgentChatMessage> _messages = [];
   final List<AgentAttachmentData> _pendingAttachments = [];
-  List<AgentModelOption> _models = const [
-    AgentModelOption(id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite'),
-  ];
-  String _defaultModel = 'gemini-3.5-flash-lite';
-  String _selectedModel = 'gemini-3.5-flash-lite';
+  List<AgentModelOption> _models = AgentModelOption.defaultGemini4Models;
+  String _defaultModel = AgentModelOption.defaultGemini4ModelId;
+  String _selectedModel = AgentModelOption.defaultGemini4ModelId;
   bool _webSearchEnabled = true;
+  bool _dbToolsEnabled = true;
+  bool _dbConfigured = false;
+  bool _dbConnected = false;
+  List<String> _dbSchemas = const [];
   String _customSystemPrompt = '';
   bool _configured = true;
   bool _statusLoaded = false;
   bool _streaming = false;
+  bool _listening = false;
   StreamSubscription<AgentStreamEvent>? _streamSub;
 
   @override
@@ -82,13 +87,19 @@ class _HomeTabState extends State<HomeTab> {
       if (!mounted) return;
       final savedModel = prefs.getString(_prefModelKey);
       final savedSearch = prefs.getBool(_prefSearchKey);
+      final savedDbTools = prefs.getBool(_prefDbToolsKey);
       final savedPrompt = prefs.getString(_prefPromptKey);
       setState(() {
-        if (savedModel != null && savedModel.isNotEmpty) {
+        if (savedModel != null &&
+            savedModel.isNotEmpty &&
+            AgentModelOption.isGemini4OrHigher(savedModel)) {
           _selectedModel = savedModel;
         }
         if (savedSearch != null) {
           _webSearchEnabled = savedSearch;
+        }
+        if (savedDbTools != null) {
+          _dbToolsEnabled = savedDbTools;
         }
         if (savedPrompt != null) {
           _customSystemPrompt = savedPrompt;
@@ -104,6 +115,7 @@ class _HomeTabState extends State<HomeTab> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefModelKey, _selectedModel);
       await prefs.setBool(_prefSearchKey, _webSearchEnabled);
+      await prefs.setBool(_prefDbToolsKey, _dbToolsEnabled);
       if (_customSystemPrompt.trim().isEmpty) {
         await prefs.remove(_prefPromptKey);
       } else {
@@ -118,18 +130,26 @@ class _HomeTabState extends State<HomeTab> {
     try {
       final status = await widget.api.getAgentStatus();
       if (!mounted) return;
+      var migratedLegacyModel = false;
       setState(() {
         _statusLoaded = true;
         _configured = status.configured;
+        _dbConfigured = status.dbConfigured;
+        _dbConnected = status.dbConnected;
+        _dbSchemas = status.dbSchemas;
         _defaultModel = status.defaultModel;
         if (status.models.isNotEmpty) {
           _models = status.models;
         }
         final hasCurrent = _models.any((m) => m.id == _selectedModel);
-        if (!hasCurrent) {
+        if (!hasCurrent || !AgentModelOption.isGemini4OrHigher(_selectedModel)) {
           _selectedModel = status.defaultModel;
+          migratedLegacyModel = true;
         }
       });
+      if (migratedLegacyModel) {
+        await _savePrefs();
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _statusLoaded = true);
@@ -370,6 +390,10 @@ class _HomeTabState extends State<HomeTab> {
         defaultModel: _defaultModel,
         initialModel: _selectedModel,
         initialWebSearch: _webSearchEnabled,
+        initialDbTools: _dbToolsEnabled,
+        dbConfigured: _dbConfigured,
+        dbConnected: _dbConnected,
+        dbSchemas: _dbSchemas,
         initialSystemPrompt: _customSystemPrompt,
       ),
     );
@@ -377,6 +401,7 @@ class _HomeTabState extends State<HomeTab> {
     setState(() {
       _selectedModel = result.model;
       _webSearchEnabled = result.webSearch;
+      _dbToolsEnabled = result.dbTools;
       _customSystemPrompt = result.systemPrompt;
     });
     await _savePrefs();
@@ -399,7 +424,13 @@ class _HomeTabState extends State<HomeTab> {
 
     final history = _messages
         .where((m) => !m.isError && m.text.trim().isNotEmpty)
-        .map((m) => AgentChatMessage(role: m.role, text: m.text))
+        .map(
+          (m) => AgentChatMessage(
+            role: m.role,
+            text: m.text,
+            usedDbTools: m.usedDbTools,
+          ),
+        )
         .toList();
     history.add(
       AgentChatMessage(
@@ -430,18 +461,48 @@ class _HomeTabState extends State<HomeTab> {
           messages: history,
           model: _selectedModel,
           webSearch: _webSearchEnabled,
+          dbTools: _dbToolsEnabled,
           systemPrompt: _customSystemPrompt,
         )
         .listen(
       (event) {
         if (!mounted || replyIndex >= _messages.length) return;
         switch (event.type) {
+          case AgentStreamEventType.toolStatus:
+            final st = event.toolStatus;
+            setState(() {
+              final cur = _messages[replyIndex];
+              _messages[replyIndex] = cur.copyWith(
+                usedDbTools: true,
+                liveToolStatus:
+                    st != null && st.status == 'running' ? st : null,
+                clearLiveToolStatus: st == null || st.status != 'running',
+              );
+            });
+            _scrollToBottom();
+            break;
+          case AgentStreamEventType.tools:
+            final list = event.tools ?? const [];
+            if (list.isEmpty) return;
+            setState(() {
+              final cur = _messages[replyIndex];
+              _messages[replyIndex] = cur.copyWith(
+                tools: list,
+                usedDbTools: true,
+                clearLiveToolStatus: true,
+              );
+            });
+            _scrollToBottom();
+            break;
           case AgentStreamEventType.delta:
             final chunk = event.text ?? '';
             if (chunk.isEmpty) return;
             setState(() {
               final cur = _messages[replyIndex];
-              _messages[replyIndex] = cur.copyWith(text: cur.text + chunk);
+              _messages[replyIndex] = cur.copyWith(
+                text: cur.text + chunk,
+                clearLiveToolStatus: true,
+              );
             });
             _scrollToBottom();
             break;
@@ -463,13 +524,21 @@ class _HomeTabState extends State<HomeTab> {
               _messages[replyIndex] = cur.copyWith(
                 text: nextText,
                 isError: true,
+                clearLiveToolStatus: true,
               );
               _streaming = false;
             });
             _scrollToBottom();
             break;
           case AgentStreamEventType.done:
-            setState(() => _streaming = false);
+            setState(() {
+              final cur = _messages[replyIndex];
+              _messages[replyIndex] = cur.copyWith(
+                usedDbTools: cur.usedDbTools || event.usedDbTools,
+                clearLiveToolStatus: true,
+              );
+              _streaming = false;
+            });
             break;
         }
       },
@@ -482,6 +551,7 @@ class _HomeTabState extends State<HomeTab> {
                 ? '네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
                 : cur.text,
             isError: cur.text.isEmpty,
+            clearLiveToolStatus: true,
           );
           _streaming = false;
         });
@@ -491,6 +561,49 @@ class _HomeTabState extends State<HomeTab> {
         setState(() => _streaming = false);
       },
     );
+  }
+
+  Future<void> _selectModel(String nextModelId) async {
+    if (nextModelId == _selectedModel) return;
+    setState(() => _selectedModel = nextModelId);
+    await _savePrefs();
+  }
+
+  Future<void> _startVoiceInput() async {
+    if (_streaming || _listening) return;
+    setState(() => _listening = true);
+    try {
+      final spoken = await _speechChannel.invokeMethod<String>('listen', {
+        'locale': 'ko-KR',
+        'prompt': '무엇을 도와드릴까요?',
+      });
+      if (!mounted) return;
+      final text = (spoken ?? '').trim();
+      if (text.isNotEmpty) {
+        final existing = _inputController.text.trim();
+        final combined = existing.isEmpty ? text : '$existing $text';
+        _inputController.value = TextEditingValue(
+          text: combined,
+          selection: TextSelection.collapsed(offset: combined.length),
+        );
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        _showSnack(e.message ?? '음성 입력을 시작할 수 없습니다.');
+      }
+    } on MissingPluginException {
+      if (mounted) {
+        _showSnack('이 환경에서는 음성 입력을 지원하지 않습니다.');
+      }
+    } catch (_) {
+      if (mounted) {
+        _showSnack('음성 입력 중 오류가 발생했습니다.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _listening = false);
+      }
+    }
   }
 
   Future<void> _copyMessage(String text) async {
@@ -516,55 +629,79 @@ class _HomeTabState extends State<HomeTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 6, 4),
+          padding: const EdgeInsets.fromLTRB(12, 6, 6, 2),
           child: Row(
             children: [
               Expanded(
-                child: Material(
-                  color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: _streaming ? null : _openAgentSettings,
-                    child: Container(
-                      height: 34,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 15,
-                            color: cs.primary,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_dbToolsEnabled && _dbConnected)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.primaryContainer.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.storage_rounded,
+                                  size: 12,
+                                  color: cs.primary,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'DB·Stock',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: cs.onPrimaryContainer,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              _activeModelLabel(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: cs.onSurface,
+                        ),
+                      if (_webSearchEnabled)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.public_rounded,
+                                size: 12,
+                                color: cs.primary,
                               ),
-                            ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '웹검색',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
-                          if (_webSearchEnabled) ...[
-                            const SizedBox(width: 4),
-                            Icon(
-                              Icons.public_rounded,
-                              size: 14,
-                              color: cs.primary,
-                            ),
-                          ],
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.tune_rounded,
-                            size: 15,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -750,61 +887,176 @@ class _HomeTabState extends State<HomeTab> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
             child: Container(
-              padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(26),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(
                   color: cs.outlineVariant.withValues(alpha: 0.6),
                 ),
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  IconButton(
-                    onPressed: _streaming ? null : _openAttachSheet,
-                    tooltip: '파일 첨부',
-                    style: IconButton.styleFrom(
-                      backgroundColor: cs.surface,
-                      foregroundColor: cs.onSurface,
-                      minimumSize: const Size(36, 36),
+                  TextField(
+                    controller: _inputController,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendMessage(),
+                    decoration: const InputDecoration(
+                      hintText: '메시지를 입력하세요...',
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      isDense: true,
+                      contentPadding: EdgeInsets.fromLTRB(0, 2, 6, 8),
                     ),
-                    icon: const Icon(Icons.add_rounded, size: 22),
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: TextField(
-                      controller: _inputController,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _sendMessage(),
-                      decoration: const InputDecoration(
-                        hintText: '메시지를 입력하세요...',
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 10),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: _streaming ? null : _openAttachSheet,
+                        tooltip: '파일 첨부',
+                        visualDensity: VisualDensity.compact,
+                        style: IconButton.styleFrom(
+                          backgroundColor: cs.surface,
+                          foregroundColor: cs.onSurface,
+                          minimumSize: const Size(34, 34),
+                          padding: EdgeInsets.zero,
+                        ),
+                        icon: const Icon(Icons.add_rounded, size: 20),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton.filled(
-                    onPressed: _sendMessage,
-                    tooltip: _streaming ? '중지' : '전송',
-                    style: IconButton.styleFrom(
-                      backgroundColor: _streaming ? cs.error : cs.primary,
-                      foregroundColor: _streaming ? cs.onError : cs.onPrimary,
-                      minimumSize: const Size(38, 38),
-                    ),
-                    icon: Icon(
-                      _streaming
-                          ? Icons.stop_rounded
-                          : Icons.arrow_upward_rounded,
-                      size: 20,
-                    ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: PopupMenuButton<String>(
+                            enabled: !_streaming,
+                            tooltip: 'Gemini 모델 선택',
+                            initialValue: _selectedModel,
+                            onSelected: _selectModel,
+                            position: PopupMenuPosition.over,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            itemBuilder: (context) => [
+                              for (final m in _models)
+                                PopupMenuItem<String>(
+                                  value: m.id,
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        m.id == _selectedModel
+                                            ? Icons.check_rounded
+                                            : Icons.auto_awesome_outlined,
+                                        size: 16,
+                                        color: m.id == _selectedModel
+                                            ? cs.primary
+                                            : cs.onSurfaceVariant,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          m.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: m.id == _selectedModel
+                                                ? FontWeight.w800
+                                                : FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                            child: Container(
+                              height: 34,
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                color: cs.surface.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: cs.outlineVariant.withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 14,
+                                    color: cs.primary,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      _activeModelLabel(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelMedium?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: cs.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 16,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        onPressed: _streaming ? null : _startVoiceInput,
+                        tooltip: '음성 입력',
+                        visualDensity: VisualDensity.compact,
+                        style: IconButton.styleFrom(
+                          backgroundColor: _listening
+                              ? cs.errorContainer
+                              : Colors.transparent,
+                          foregroundColor: _listening
+                              ? cs.error
+                              : cs.onSurfaceVariant,
+                          minimumSize: const Size(36, 36),
+                          padding: EdgeInsets.zero,
+                        ),
+                        icon: Icon(
+                          _listening
+                              ? Icons.mic_rounded
+                              : Icons.mic_none_rounded,
+                          size: 21,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      IconButton.filled(
+                        onPressed: _sendMessage,
+                        tooltip: _streaming ? '중지' : '전송',
+                        style: IconButton.styleFrom(
+                          backgroundColor: _streaming ? cs.error : cs.primary,
+                          foregroundColor: _streaming ? cs.onError : cs.onPrimary,
+                          minimumSize: const Size(36, 36),
+                          padding: EdgeInsets.zero,
+                        ),
+                        icon: Icon(
+                          _streaming
+                              ? Icons.stop_rounded
+                              : Icons.arrow_upward_rounded,
+                          size: 19,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -820,11 +1072,13 @@ class _AgentSettingsResult {
   const _AgentSettingsResult({
     required this.model,
     required this.webSearch,
+    required this.dbTools,
     required this.systemPrompt,
   });
 
   final String model;
   final bool webSearch;
+  final bool dbTools;
   final String systemPrompt;
 }
 
@@ -834,6 +1088,10 @@ class _AgentSettingsSheet extends StatefulWidget {
     required this.defaultModel,
     required this.initialModel,
     required this.initialWebSearch,
+    required this.initialDbTools,
+    required this.dbConfigured,
+    required this.dbConnected,
+    required this.dbSchemas,
     required this.initialSystemPrompt,
   });
 
@@ -841,6 +1099,10 @@ class _AgentSettingsSheet extends StatefulWidget {
   final String defaultModel;
   final String initialModel;
   final bool initialWebSearch;
+  final bool initialDbTools;
+  final bool dbConfigured;
+  final bool dbConnected;
+  final List<String> dbSchemas;
   final String initialSystemPrompt;
 
   @override
@@ -850,6 +1112,7 @@ class _AgentSettingsSheet extends StatefulWidget {
 class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
   late String _model;
   late bool _webSearch;
+  late bool _dbTools;
   late TextEditingController _promptCtrl;
 
   @override
@@ -857,6 +1120,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
     super.initState();
     _model = widget.initialModel;
     _webSearch = widget.initialWebSearch;
+    _dbTools = widget.initialDbTools;
     _promptCtrl = TextEditingController(text: widget.initialSystemPrompt);
   }
 
@@ -864,6 +1128,19 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
   void dispose() {
     _promptCtrl.dispose();
     super.dispose();
+  }
+
+  String _dbStatusText() {
+    if (widget.dbConnected) {
+      final schemas = widget.dbSchemas.isNotEmpty
+          ? widget.dbSchemas.join(' · ')
+          : 'fin · doc · stock';
+      return '● PostgreSQL 연결됨 ($schemas) + 실시간 Stock API';
+    }
+    if (widget.dbConfigured) {
+      return '○ DB 연결 확인 실패 · 실시간 Stock API 사용 가능';
+    }
+    return '○ 실시간 Stock API 사용 가능 (DB 미연결)';
   }
 
   @override
@@ -910,7 +1187,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
               ),
               const SizedBox(height: 10),
               Text(
-                'Gemini 모델 선택',
+                'Gemini 4+ 모델 선택',
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: cs.onSurfaceVariant,
                   fontWeight: FontWeight.w700,
@@ -1001,6 +1278,25 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
               ),
+              const SizedBox(height: 8),
+              Material(
+                color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(12),
+                clipBehavior: Clip.antiAlias,
+                child: SwitchListTile(
+                  value: _dbTools,
+                  onChanged: (v) => setState(() => _dbTools = v),
+                  title: const Text(
+                    '내 데이터 연동 (DB + 실시간 Stock API)',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'fin 가계부 · doc 메모 DB 조회·수정 및 stock 실시간 잔고·즐겨찾기를 지원합니다.\n${_dbStatusText()}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+              ),
               const SizedBox(height: 12),
               Text(
                 '시스템 프롬프트 (선택)',
@@ -1026,6 +1322,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
                       setState(() {
                         _model = widget.defaultModel;
                         _webSearch = true;
+                        _dbTools = true;
                         _promptCtrl.clear();
                       });
                     },
@@ -1038,6 +1335,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
                         _AgentSettingsResult(
                           model: _model,
                           webSearch: _webSearch,
+                          dbTools: _dbTools,
                           systemPrompt: _promptCtrl.text.trim(),
                         ),
                       );
@@ -1170,7 +1468,43 @@ class _ChatBubble extends StatelessWidget {
                     ],
                   ),
                 ),
-              if (message.text.isEmpty && isTyping)
+              if (!isUser && isTyping && message.liveToolStatus != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cs.primaryContainer.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          message.liveToolStatus!.write
+                              ? Icons.edit_rounded
+                              : Icons.storage_rounded,
+                          size: 13,
+                          color: cs.primary,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            '${message.liveToolStatus!.label} 중...',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.onPrimaryContainer,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (message.text.isEmpty && isTyping && message.liveToolStatus == null)
                 Text(
                   '검색 및 답변 생성 중...',
                   style: theme.textTheme.bodyMedium?.copyWith(
@@ -1184,6 +1518,66 @@ class _ChatBubble extends StatelessWidget {
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: textColor,
                     height: 1.5,
+                  ),
+                ),
+              if (!isUser && message.tools.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final tool in message.tools)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: !tool.ok
+                                ? cs.errorContainer.withValues(alpha: 0.6)
+                                : tool.write
+                                    ? Colors.amber.withValues(alpha: 0.16)
+                                    : Colors.teal.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                !tool.ok
+                                    ? Icons.warning_amber_rounded
+                                    : tool.write
+                                        ? Icons.edit_rounded
+                                        : Icons.storage_rounded,
+                                size: 12,
+                                color: !tool.ok
+                                    ? cs.error
+                                    : tool.write
+                                        ? Colors.amber.shade800
+                                        : Colors.teal.shade700,
+                              ),
+                              const SizedBox(width: 4),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 210),
+                                child: Text(
+                                  tool.summary.isNotEmpty
+                                      ? '${tool.label} · ${tool.summary}'
+                                      : tool.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: !tool.ok
+                                        ? cs.onErrorContainer
+                                        : cs.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               if (!isUser && message.sources.isNotEmpty)

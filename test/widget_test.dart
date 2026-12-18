@@ -52,10 +52,16 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
       return http.Response(
         jsonEncode({
           'configured': true,
+          'dbConfigured': true,
+          'dbConnected': true,
+          'dbSchemas': ['doc', 'fin', 'stock'],
+          'stockApiEnabled': true,
           'defaultModel': 'gemini-3.5-flash-lite',
           'models': [
             {'id': 'gemini-3.5-flash-lite', 'label': 'Gemini 3.5 Flash-Lite'},
             {'id': 'gemini-4-hydrogen', 'label': 'Gemini 4 Hydrogen'},
+            {'id': 'gemini-4-neon', 'label': 'Gemini 4 Neon'},
+            {'id': 'gemini-4-carbon', 'label': 'Gemini 4 Carbon'},
           ],
         }),
         200,
@@ -635,7 +641,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.3'), findsOneWidget);
+    expect(find.text('v1.0.4'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -647,25 +653,42 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.3 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows v1.0.4 in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.3')),
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.4')),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
     expect(find.text('서비스 바로가기'), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
 
-    // Open AI Model & Agent Settings sheet, select Gemini 4 Hydrogen, and save
+    // Verify inline model picker sits below the input TextField and mic button is present
+    final inputTop = tester.getTopLeft(find.byType(TextField).last).dy;
+    final modelChipTop = tester.getTopLeft(find.text('Gemini 4 Hydrogen')).dy;
+    expect(modelChipTop, greaterThan(inputTop));
+    expect(find.byTooltip('음성 입력'), findsOneWidget);
+
+    // Switch model directly via inline popup menu below the input
+    await tester.tap(find.text('Gemini 4 Hydrogen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gemini 3.5 Flash-Lite'), findsNothing);
+    expect(find.text('Gemini 4 Carbon'), findsOneWidget);
+    await tester.tap(find.text('Gemini 4 Carbon'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gemini 4 Carbon'), findsOneWidget);
+
+    // Open AI Model & Agent Settings sheet, select Gemini 4 Neon, and save
     await tester.tap(find.byTooltip('AI 모델 설정'));
     await tester.pumpAndSettle();
     expect(find.text('AI 모델 및 에이전트 설정'), findsOneWidget);
+    expect(find.text('Gemini 3.5 Flash-Lite'), findsNothing);
     expect(find.text('실시간 웹 검색 (Google Search)'), findsOneWidget);
-    await tester.tap(find.text('Gemini 4 Hydrogen'));
+    expect(find.text('내 데이터 연동 (DB + 실시간 Stock API)'), findsOneWidget);
+    await tester.tap(find.text('Gemini 4 Neon'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '저장'));
     await tester.pumpAndSettle();
-    expect(find.text('Gemini 4 Hydrogen'), findsOneWidget);
+    expect(find.text('Gemini 4 Neon'), findsOneWidget);
 
     // Tap + attach button and verify upload options bottom sheet on S24
     await tester.tap(find.byTooltip('파일 첨부'));
@@ -864,10 +887,20 @@ void main() {
     expect(seenHosts['/chart:last'], '1m:60');
     expect(find.text('오늘 06:00 기준 · \$242.30'), findsOneWidget);
 
-    // Tap 일봉 -> switches to 1d with numeric count, then tap 오늘 -> switches back to 1m:today
+    // Tap 일봉 -> switches to 1d with 30일/90일/1년/3년 presets (default 90d), then tap 3년 -> 1d:3y, then 분봉 -> restores 1m
     await tester.tap(find.text('일봉'));
     await tester.pumpAndSettle();
-    expect(seenHosts['/chart:last'], '1d:60');
+    expect(seenHosts['/chart:last'], '1d:90d');
+    expect(find.text('30일'), findsOneWidget);
+    expect(find.text('90일'), findsOneWidget);
+    expect(find.text('1년'), findsOneWidget);
+    expect(find.text('3년'), findsOneWidget);
+    await tester.tap(find.text('3년'));
+    await tester.pumpAndSettle();
+    expect(seenHosts['/chart:last'], '1d:3y');
+    await tester.tap(find.text('분봉'));
+    await tester.pumpAndSettle();
+    expect(seenHosts['/chart:last'], '1m:60');
     await tester.tap(find.text('오늘').first);
     await tester.pumpAndSettle();
     expect(seenHosts['/chart:last'], '1m:today');

@@ -10,7 +10,25 @@ import '../utils/formatters.dart';
 import '../widgets/candlestick_chart.dart';
 import '../widgets/common_widgets.dart';
 
-const List<String> _rangeOptions = ['today', '60', '120', '200'];
+class _ChartRangeOption {
+  const _ChartRangeOption(this.value, this.label);
+  final String value;
+  final String label;
+}
+
+const List<_ChartRangeOption> _dailyRangeOptions = [
+  _ChartRangeOption('30d', '30일'),
+  _ChartRangeOption('90d', '90일'),
+  _ChartRangeOption('1y', '1년'),
+  _ChartRangeOption('3y', '3년'),
+];
+
+const List<_ChartRangeOption> _minuteRangeOptions = [
+  _ChartRangeOption('today', '오늘'),
+  _ChartRangeOption('60', '60'),
+  _ChartRangeOption('120', '120'),
+  _ChartRangeOption('200', '200'),
+];
 const List<int> _alertIntervalOptions = [1, 5, 15, 60];
 
 String _formatReferenceTimeKst(String? iso) {
@@ -59,7 +77,8 @@ class _ChartTabState extends State<ChartTab> {
 
   String _interval = '1m';
   String _range = 'today';
-  String _lastCount = '120';
+  String _lastDailyRange = '90d';
+  String _lastMinuteRange = 'today';
   bool _loading = true;
   StockChartData? _chartData;
   String? _errorMessage;
@@ -124,30 +143,21 @@ class _ChartTabState extends State<ChartTab> {
   }
 
   void _onIntervalChanged(String nextInterval) {
+    if (nextInterval == _interval) return;
     setState(() {
-      if (nextInterval == '1d') {
-        _interval = '1d';
-        if (_range == 'today') {
-          _range = _lastCount;
-        }
-      } else {
-        if (_interval == '1d') {
-          _range = 'today';
-        }
-        _interval = '1m';
-      }
+      _interval = nextInterval;
+      _range = nextInterval == '1d' ? _lastDailyRange : _lastMinuteRange;
     });
     _loadChart();
   }
 
   void _onRangeChanged(String nextRange) {
     setState(() {
-      if (nextRange == 'today') {
-        _interval = '1m';
-        _range = 'today';
+      _range = nextRange;
+      if (_interval == '1d') {
+        _lastDailyRange = nextRange;
       } else {
-        _lastCount = nextRange;
-        _range = nextRange;
+        _lastMinuteRange = nextRange;
       }
     });
     _loadChart();
@@ -160,13 +170,14 @@ class _ChartTabState extends State<ChartTab> {
     });
 
     try {
-      final isToday = _range == 'today';
+      final isDaily = _interval == '1d';
+      final useRange = isDaily || _range == 'today';
       final countNum = int.tryParse(_range) ?? 120;
       final data = await widget.api.getStockChart(
         symbol: widget.symbol,
-        interval: isToday ? '1m' : _interval,
+        interval: _interval,
         count: countNum,
-        range: isToday ? 'today' : null,
+        range: useRange ? _range : null,
       );
       if (!mounted) return;
       setState(() {
@@ -662,10 +673,12 @@ class _ChartTabState extends State<ChartTab> {
                             ),
                           ),
                           segments: [
-                            for (final r in _rangeOptions)
+                            for (final opt in _interval == '1d'
+                                ? _dailyRangeOptions
+                                : _minuteRangeOptions)
                               ButtonSegment(
-                                value: r,
-                                label: Text(r == 'today' ? '오늘' : r),
+                                value: opt.value,
+                                label: Text(opt.label),
                               ),
                           ],
                           selected: {_range},

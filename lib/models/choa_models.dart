@@ -903,6 +903,24 @@ class AgentModelOption {
   final String id;
   final String label;
 
+  static final RegExp _geminiMajorRe =
+      RegExp(r'^gemini-(\d+)(?:[.-]|$)', caseSensitive: false);
+
+  static const String defaultGemini4ModelId = 'gemini-4-hydrogen';
+
+  static const List<AgentModelOption> defaultGemini4Models = [
+    AgentModelOption(id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen'),
+    AgentModelOption(id: 'gemini-4-neon', label: 'Gemini 4 Neon'),
+    AgentModelOption(id: 'gemini-4-carbon', label: 'Gemini 4 Carbon'),
+  ];
+
+  static bool isGemini4OrHigher(String modelId) {
+    final m = _geminiMajorRe.firstMatch(modelId.trim());
+    if (m == null) return false;
+    final major = int.tryParse(m.group(1) ?? '');
+    return major != null && major >= 4;
+  }
+
   factory AgentModelOption.fromJson(Map<String, dynamic> json) {
     final id = (json['id'] ?? '').toString();
     final label = (json['label'] ?? id).toString();
@@ -915,28 +933,48 @@ class AgentStatusData {
     required this.configured,
     required this.defaultModel,
     required this.models,
+    this.dbConfigured = false,
+    this.dbConnected = false,
+    this.dbSchemas = const [],
+    this.stockApiEnabled = false,
   });
 
   final bool configured;
   final String defaultModel;
   final List<AgentModelOption> models;
+  final bool dbConfigured;
+  final bool dbConnected;
+  final List<String> dbSchemas;
+  final bool stockApiEnabled;
 
   factory AgentStatusData.fromJson(Map<String, dynamic> json) {
     final raw = (json['models'] as List<dynamic>?) ?? const [];
-    final models = raw
+    final filtered = raw
         .whereType<Map<String, dynamic>>()
         .map(AgentModelOption.fromJson)
-        .where((m) => m.id.isNotEmpty)
+        .where((m) => m.id.isNotEmpty && AgentModelOption.isGemini4OrHigher(m.id))
         .toList();
+    final models = filtered.isNotEmpty
+        ? filtered
+        : AgentModelOption.defaultGemini4Models;
+    final rawDefault = (json['defaultModel'] ?? '').toString().trim();
     final defaultModel =
-        (json['defaultModel'] ?? (models.isNotEmpty ? models.first.id : 'gemini-3.5-flash-lite'))
-            .toString();
+        AgentModelOption.isGemini4OrHigher(rawDefault) &&
+                models.any((m) => m.id == rawDefault)
+            ? rawDefault
+            : models.first.id;
+    final rawSchemas = (json['dbSchemas'] as List<dynamic>?) ?? const [];
     return AgentStatusData(
       configured: json['configured'] == true,
       defaultModel: defaultModel,
-      models: models.isNotEmpty
-          ? models
-          : [AgentModelOption(id: defaultModel, label: defaultModel)],
+      models: models,
+      dbConfigured: json['dbConfigured'] == true,
+      dbConnected: json['dbConnected'] == true,
+      dbSchemas: rawSchemas
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
+      stockApiEnabled: json['stockApiEnabled'] == true,
     );
   }
 }
@@ -954,6 +992,37 @@ class AgentSourceData {
     final uri = (json['uri'] ?? '').toString().trim();
     final title = (json['title'] ?? uri).toString().trim();
     return AgentSourceData(title: title.isEmpty ? uri : title, uri: uri);
+  }
+}
+
+class AgentToolData {
+  const AgentToolData({
+    required this.name,
+    required this.label,
+    this.write = false,
+    this.ok = true,
+    this.summary = '',
+    this.status = 'done',
+  });
+
+  final String name;
+  final String label;
+  final bool write;
+  final bool ok;
+  final String summary;
+  final String status;
+
+  factory AgentToolData.fromJson(Map<String, dynamic> json) {
+    final name = (json['name'] ?? '').toString().trim();
+    final label = (json['label'] ?? name).toString().trim();
+    return AgentToolData(
+      name: name,
+      label: label.isEmpty ? name : label,
+      write: json['write'] == true,
+      ok: json['ok'] != false && json['status'] != 'error',
+      summary: (json['summary'] ?? '').toString().trim(),
+      status: (json['status'] ?? 'done').toString().trim(),
+    );
   }
 }
 
@@ -986,14 +1055,20 @@ class AgentChatMessage {
     required this.role,
     required this.text,
     this.isError = false,
+    this.usedDbTools = false,
     this.sources = const [],
+    this.tools = const [],
+    this.liveToolStatus,
     this.attachments = const [],
   });
 
   final String role; // 'user' | 'model'
   final String text;
   final bool isError;
+  final bool usedDbTools;
   final List<AgentSourceData> sources;
+  final List<AgentToolData> tools;
+  final AgentToolData? liveToolStatus;
   final List<AgentAttachmentData> attachments;
 
   bool get isUser => role == 'user';
@@ -1001,14 +1076,22 @@ class AgentChatMessage {
   AgentChatMessage copyWith({
     String? text,
     bool? isError,
+    bool? usedDbTools,
     List<AgentSourceData>? sources,
+    List<AgentToolData>? tools,
+    AgentToolData? liveToolStatus,
+    bool clearLiveToolStatus = false,
     List<AgentAttachmentData>? attachments,
   }) {
     return AgentChatMessage(
       role: role,
       text: text ?? this.text,
       isError: isError ?? this.isError,
+      usedDbTools: usedDbTools ?? this.usedDbTools,
       sources: sources ?? this.sources,
+      tools: tools ?? this.tools,
+      liveToolStatus:
+          clearLiveToolStatus ? null : (liveToolStatus ?? this.liveToolStatus),
       attachments: attachments ?? this.attachments,
     );
   }
@@ -1016,18 +1099,22 @@ class AgentChatMessage {
   Map<String, Object?> toJson() => {
         'role': role,
         'text': text,
+        if (usedDbTools) 'usedDbTools': true,
         if (attachments.isNotEmpty)
           'attachments': attachments.map((a) => a.toJson()).toList(),
       };
 }
 
-enum AgentStreamEventType { delta, sources, done, error }
+enum AgentStreamEventType { delta, sources, toolStatus, tools, done, error }
 
 class AgentStreamEvent {
   const AgentStreamEvent({
     required this.type,
     this.text,
     this.sources,
+    this.toolStatus,
+    this.tools,
+    this.usedDbTools = false,
     this.model,
     this.message,
   });
@@ -1035,7 +1122,11 @@ class AgentStreamEvent {
   final AgentStreamEventType type;
   final String? text;
   final List<AgentSourceData>? sources;
+  final AgentToolData? toolStatus;
+  final List<AgentToolData>? tools;
+  final bool usedDbTools;
   final String? model;
   final String? message;
 }
+
 
