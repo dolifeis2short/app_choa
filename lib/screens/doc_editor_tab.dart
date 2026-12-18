@@ -1,14 +1,16 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/doc_models.dart';
 import '../services/choa_api_client.dart';
+import '../services/doc_share_bridge.dart';
 import '../widgets/doc_markdown_view.dart';
 
 /// Native Doc Tab 3 ("글쓰기"): Markdown post & memo editor with live preview,
-/// formatting toolbar, gallery image upload (/api/doc/images), draft & publish.
+/// formatting toolbar, Korean voice dictation, gallery image upload, and Android Share Sheet import.
 class DocEditorTab extends StatefulWidget {
   const DocEditorTab({
     super.key,
@@ -16,18 +18,24 @@ class DocEditorTab extends StatefulWidget {
     required this.editingPost,
     required this.onSaved,
     required this.onCancelEdit,
+    this.incomingShare,
+    this.onShareConsumed,
   });
 
   final ChoaApiClient api;
   final DocPostItem? editingPost;
   final VoidCallback onSaved;
   final VoidCallback onCancelEdit;
+  final SharedDocDraft? incomingShare;
+  final VoidCallback? onShareConsumed;
 
   @override
   State<DocEditorTab> createState() => _DocEditorTabState();
 }
 
 class _DocEditorTabState extends State<DocEditorTab> {
+  static const MethodChannel _speechChannel = MethodChannel('choa.info/speech');
+
   final _titleCtrl = TextEditingController();
   final _categoryCtrl = TextEditingController(text: '일상 · 메모');
   final _tagsCtrl = TextEditingController();
@@ -38,12 +46,21 @@ class _DocEditorTabState extends State<DocEditorTab> {
   bool _previewMode = false;
   bool _saving = false;
   bool _uploadingImage = false;
+  bool _listeningSpeech = false;
   int? _loadedEditId;
+  int? _lastShareTimestamp;
 
   @override
   void initState() {
     super.initState();
     _syncEditingPost(widget.editingPost);
+    if (widget.incomingShare != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.incomingShare != null) {
+          _applyIncomingShare(widget.incomingShare!);
+        }
+      });
+    }
   }
 
   @override
@@ -51,6 +68,102 @@ class _DocEditorTabState extends State<DocEditorTab> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.editingPost?.id != widget.editingPost?.id) {
       _syncEditingPost(widget.editingPost);
+    }
+    final nextShare = widget.incomingShare;
+    if (nextShare != null && nextShare.receivedAtMs != _lastShareTimestamp) {
+      _applyIncomingShare(nextShare);
+    }
+  }
+
+  Future<void> _applyIncomingShare(SharedDocDraft draft) async {
+    _lastShareTimestamp = draft.receivedAtMs;
+    _loadedEditId = null;
+    _titleCtrl.text = draft.title;
+    _categoryCtrl.text = draft.category;
+    _tagsCtrl.text = draft.tags.join(', ');
+    _bodyCtrl.text = draft.body;
+    setState(() {
+      _visibility = 'private';
+      _isPinned = false;
+      _previewMode = false;
+    });
+    widget.onShareConsumed?.call();
+
+    if (draft.hasImage) {
+      await _uploadSharedImage(
+        filename: draft.imageFilename!,
+        mimeType: draft.imageMimeType ?? _mimeFromFilename(draft.imageFilename!),
+        dataBase64: draft.imageBase64!,
+      );
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('공유된 내용을 Doc 편집기에 불러왔습니다.')),
+      );
+    }
+  }
+
+  Future<void> _uploadSharedImage({
+    required String filename,
+    required String mimeType,
+    required String dataBase64,
+  }) async {
+    if (_uploadingImage) return;
+    setState(() => _uploadingImage = true);
+    try {
+      final uploaded = await widget.api.uploadDocImage(
+        filename: filename,
+        mimeType: mimeType,
+        dataBase64: dataBase64,
+        isPublic: _visibility == 'public',
+      );
+      if (!mounted) return;
+      final prefix = _bodyCtrl.text.trim().isEmpty ? '' : '\n\n';
+      _insertMarkdown('$prefix${uploaded.markdown}\n');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('공유 이미지를 Doc에 첨부했습니다 ($filename)')),
+      );
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('공유 이미지 업로드 실패: ${ex.message}')),
+      );
+    } finally {
+      if (mounted) setState(() => _uploadingImage = false);
+    }
+  }
+
+  Future<void> _startVoiceInput() async {
+    if (_listeningSpeech) return;
+    setState(() => _listeningSpeech = true);
+    try {
+      final spoken = await _speechChannel.invokeMethod<String>('listen', {
+        'locale': 'ko-KR',
+        'prompt': 'Doc 메모 내용을 말씀해 주세요...',
+      });
+      if (!mounted) return;
+      final trimmed = (spoken ?? '').trim();
+      if (trimmed.isNotEmpty) {
+        final text = _bodyCtrl.text;
+        final sel = _bodyCtrl.selection;
+        final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+        final needsSpace = start > 0 &&
+            !RegExp(r'[\s\n]$').hasMatch(text.substring(0, start));
+        _insertMarkdown('${needsSpace ? ' ' : ''}$trimmed');
+      }
+    } on PlatformException catch (ex) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ex.message ?? '음성 인식을 사용할 수 없습니다.'),
+        ),
+      );
+    } on MissingPluginException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('이 기기에서는 음성 입력을 지원하지 않습니다.')),
+      );
+    } finally {
+      if (mounted) setState(() => _listeningSpeech = false);
     }
   }
 
@@ -360,40 +473,68 @@ class _DocEditorTabState extends State<DocEditorTab> {
           onChanged: (v) => setState(() => _isPinned = v),
         ),
         const SizedBox(height: 4),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final item in const [
-                ('H2', '\n## 소제목\n'),
-                ('B', '**강조**'),
-                ('• 목록', '\n- 항목'),
-                ('☑ 체크', '\n- [ ] 할 일'),
-                ('❝ 인용', '\n> 인용구'),
-                ('</> 코드', '\n```text\n코드\n```\n'),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ActionChip(
-                    label: Text(item.$1),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _insertMarkdown(item.$2),
-                  ),
+        Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final item in const [
+                      ('H2', '\n## 소제목\n'),
+                      ('B', '**강조**'),
+                      ('• 목록', '\n- 항목'),
+                      ('☑ 체크', '\n- [ ] 할 일'),
+                      ('❝ 인용', '\n> 인용구'),
+                      ('</> 코드', '\n```text\n코드\n```\n'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          label: Text(item.$1),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _insertMarkdown(item.$2),
+                        ),
+                      ),
+                    ActionChip(
+                      avatar: _uploadingImage
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.image_outlined, size: 16),
+                      label: Text(_uploadingImage ? '업로드 중...' : '사진 첨부'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _uploadingImage ? null : _pickAndUploadImage,
+                    ),
+                  ],
                 ),
-              ActionChip(
-                avatar: _uploadingImage
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.image_outlined, size: 16),
-                label: Text(_uploadingImage ? '업로드 중...' : '사진 첨부'),
-                visualDensity: VisualDensity.compact,
-                onPressed: _uploadingImage ? null : _pickAndUploadImage,
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 6),
+            IconButton.filledTonal(
+              tooltip: '음성 입력',
+              onPressed: _listeningSpeech ? null : _startVoiceInput,
+              style: IconButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                backgroundColor: _listeningSpeech
+                    ? const Color(0xFFEF4444).withValues(alpha: 0.16)
+                    : null,
+              ),
+              icon: _listeningSpeech
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      Icons.mic_none_rounded,
+                      size: 20,
+                      color: cs.primary,
+                    ),
+            ),
+          ],
         ),
         const SizedBox(height: 10),
         if (_previewMode)
@@ -417,7 +558,7 @@ class _DocEditorTabState extends State<DocEditorTab> {
             maxLines: 18,
             keyboardType: TextInputType.multiline,
             decoration: InputDecoration(
-              hintText: '마크다운으로 자유롭게 작성하세요...\n(상단 사진 첨부 버튼으로 이미지 삽입 가능)',
+              hintText: '마크다운으로 자유롭게 작성하세요...\n(우측 마이크 아이콘으로 음성 입력 · 사진 첨부 가능)',
               alignLabelWithHint: true,
               filled: true,
               fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.25),

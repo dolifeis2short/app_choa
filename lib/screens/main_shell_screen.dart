@@ -7,6 +7,7 @@ import '../models/choa_models.dart';
 import '../models/doc_models.dart';
 import '../models/fin_models.dart';
 import '../services/choa_api_client.dart';
+import '../services/doc_share_bridge.dart';
 import '../widgets/common_widgets.dart';
 import 'chart_tab.dart';
 import 'doc_editor_tab.dart';
@@ -59,6 +60,7 @@ class MainShellScreen extends StatefulWidget {
 }
 
 class _MainShellScreenState extends State<MainShellScreen> {
+  final _docShareBridge = DocShareBridge();
   ChoaService _service = ChoaService.home;
   int _stockTabIndex = 0;
   int _finTabIndex = 0;
@@ -75,6 +77,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   String _docSelectedCategory = '전체';
   String _docSelectedTag = '';
   DocPostItem? _docEditingPost;
+  SharedDocDraft? _pendingDocShare;
   int _docRefreshToken = 0;
   String _activeSymbol = 'AAPL';
   UserProfile? _profile;
@@ -84,6 +87,31 @@ class _MainShellScreenState extends State<MainShellScreen> {
   void initState() {
     super.initState();
     _loadProfile();
+    _docShareBridge.setShareListener(_handleIncomingDocShare);
+    _checkPendingDocShare();
+  }
+
+  @override
+  void dispose() {
+    _docShareBridge.setShareListener(null);
+    super.dispose();
+  }
+
+  Future<void> _checkPendingDocShare() async {
+    final pending = await _docShareBridge.consumePendingShare();
+    if (pending != null && mounted) {
+      _handleIncomingDocShare(pending);
+    }
+  }
+
+  void _handleIncomingDocShare(SharedDocDraft draft) {
+    if (!mounted) return;
+    setState(() {
+      _service = ChoaService.doc;
+      _docTabIndex = 2;
+      _docEditingPost = null;
+      _pendingDocShare = draft;
+    });
   }
 
   Future<void> _loadProfile() async {
@@ -492,8 +520,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 DocEditorTab(
                   api: widget.api,
                   editingPost: _docEditingPost,
+                  incomingShare: _pendingDocShare,
+                  onShareConsumed: () =>
+                      setState(() => _pendingDocShare = null),
                   onSaved: () => setState(() {
                     _docEditingPost = null;
+                    _pendingDocShare = null;
                     _docRefreshToken += 1;
                     _docTabIndex = 0;
                   }),

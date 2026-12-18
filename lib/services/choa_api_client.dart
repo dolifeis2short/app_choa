@@ -1108,6 +1108,60 @@ class ChoaApiClient {
     return FinAssetsData.fromJson(json);
   }
 
+  Future<FinNotificationTokenInfo> issueFinNotificationToken({
+    String label = 'Galaxy S24',
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/fin/notifications/token',
+      body: {'label': label},
+      useFinHost: true,
+    );
+    return FinNotificationTokenInfo.fromJson(json);
+  }
+
+  Future<void> revokeFinNotificationToken() async {
+    await _requestJson(
+      'DELETE',
+      '/api/fin/notifications/token',
+      useFinHost: true,
+    );
+  }
+
+  Future<FinNotificationLogsResponse> getFinNotificationLogs({
+    int limit = 20,
+  }) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/fin/notifications/logs',
+      query: {'limit': '$limit'},
+      useFinHost: true,
+    );
+    return FinNotificationLogsResponse.fromJson(json);
+  }
+
+  Future<FinNotificationIngestResult> ingestFinNotification({
+    required String packageName,
+    required String appLabel,
+    required String title,
+    required String body,
+    int? postedAtMs,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/fin/notifications/ingest',
+      body: {
+        'packageName': packageName,
+        'appLabel': appLabel,
+        'title': title,
+        'body': body,
+        'postedAt': postedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+      },
+      useFinHost: true,
+    );
+    return FinNotificationIngestResult.fromJson(json);
+  }
+
   // --- Personal Memo & Blog Posting (doc.choa.info /api/doc/*) ---
 
   Future<DocPostsResponse> getDocPosts({

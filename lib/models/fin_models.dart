@@ -618,3 +618,192 @@ const List<String> kFinDefaultCategories = [
   '금융/세금',
   '미분류',
 ];
+
+class FinNotificationTokenInfo {
+  const FinNotificationTokenInfo({
+    required this.hasToken,
+    this.token,
+    this.tokenPrefix,
+    this.label,
+    this.lastUsedAt,
+    this.createdAt,
+  });
+
+  final bool hasToken;
+  final String? token;
+  final String? tokenPrefix;
+  final String? label;
+  final String? lastUsedAt;
+  final String? createdAt;
+
+  factory FinNotificationTokenInfo.fromJson(Map<String, dynamic> json) {
+    final rawToken = json['token']?.toString();
+    return FinNotificationTokenInfo(
+      hasToken: json['hasToken'] == true || (rawToken != null && rawToken.isNotEmpty),
+      token: rawToken,
+      tokenPrefix: json['tokenPrefix']?.toString(),
+      label: json['label']?.toString(),
+      lastUsedAt: json['lastUsedAt']?.toString(),
+      createdAt: json['createdAt']?.toString(),
+    );
+  }
+}
+
+class FinNotificationStats {
+  const FinNotificationStats({
+    required this.total,
+    required this.paymentCount,
+    required this.cancelCount,
+    required this.insertedCount,
+    required this.ignoredCount,
+  });
+
+  static const FinNotificationStats empty = FinNotificationStats(
+    total: 0,
+    paymentCount: 0,
+    cancelCount: 0,
+    insertedCount: 0,
+    ignoredCount: 0,
+  );
+
+  final int total;
+  final int paymentCount;
+  final int cancelCount;
+  final int insertedCount;
+  final int ignoredCount;
+
+  factory FinNotificationStats.fromJson(Map<String, dynamic> json) {
+    final inserted = _toInt(json['insertedCount']);
+    return FinNotificationStats(
+      total: _toInt(json['total']),
+      paymentCount: json['paymentCount'] != null
+          ? _toInt(json['paymentCount'])
+          : inserted,
+      cancelCount: _toInt(json['cancelCount']),
+      insertedCount: inserted,
+      ignoredCount: _toInt(json['ignoredCount']),
+    );
+  }
+}
+
+class FinNotificationLogItem {
+  const FinNotificationLogItem({
+    required this.id,
+    required this.packageName,
+    required this.appLabel,
+    required this.title,
+    required this.body,
+    required this.postedAt,
+    required this.eventKind,
+    required this.status,
+    this.parsedAmount,
+    this.discountAmount,
+    required this.merchant,
+    required this.cardName,
+    this.transactionId,
+    required this.detailMessage,
+  });
+
+  final int id;
+  final String packageName;
+  final String appLabel;
+  final String title;
+  final String body;
+  final String postedAt;
+  final String eventKind;
+  final String status;
+  final int? parsedAmount;
+  final int? discountAmount;
+  final String merchant;
+  final String cardName;
+  final int? transactionId;
+  final String detailMessage;
+
+  factory FinNotificationLogItem.fromJson(Map<String, dynamic> json) {
+    return FinNotificationLogItem(
+      id: _toInt(json['id']),
+      packageName: (json['packageName'] ?? '').toString(),
+      appLabel: (json['appLabel'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      body: (json['body'] ?? '').toString(),
+      postedAt: (json['postedAt'] ?? '').toString(),
+      eventKind: (json['eventKind'] ?? 'ignored').toString(),
+      status: (json['status'] ?? 'ignored').toString(),
+      parsedAmount: json['parsedAmount'] != null ? _toInt(json['parsedAmount']) : null,
+      discountAmount: json['discountAmount'] != null ? _toInt(json['discountAmount']) : null,
+      merchant: (json['merchant'] ?? '').toString(),
+      cardName: (json['cardName'] ?? '').toString(),
+      transactionId: json['transactionId'] != null ? _toInt(json['transactionId']) : null,
+      detailMessage: (json['detailMessage'] ?? '').toString(),
+    );
+  }
+}
+
+class FinNotificationLogsResponse {
+  const FinNotificationLogsResponse({
+    required this.items,
+    required this.stats,
+    required this.token,
+  });
+
+  static const FinNotificationLogsResponse empty = FinNotificationLogsResponse(
+    items: [],
+    stats: FinNotificationStats.empty,
+    token: FinNotificationTokenInfo(hasToken: false),
+  );
+
+  final List<FinNotificationLogItem> items;
+  final FinNotificationStats stats;
+  final FinNotificationTokenInfo token;
+
+  factory FinNotificationLogsResponse.fromJson(Map<String, dynamic> json) {
+    final rawItems = (json['items'] as List<dynamic>?) ?? const [];
+    final rawStats = json['stats'];
+    final rawToken = json['token'];
+    return FinNotificationLogsResponse(
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(FinNotificationLogItem.fromJson)
+          .toList(),
+      stats: rawStats is Map<String, dynamic>
+          ? FinNotificationStats.fromJson(rawStats)
+          : FinNotificationStats.empty,
+      token: rawToken is Map<String, dynamic>
+          ? FinNotificationTokenInfo.fromJson(rawToken)
+          : const FinNotificationTokenInfo(hasToken: false),
+    );
+  }
+}
+
+class FinNotificationIngestResult {
+  const FinNotificationIngestResult({
+    required this.ok,
+    required this.status,
+    required this.eventKind,
+    this.transactionId,
+    this.finalAmount,
+    this.discountApplied = 0,
+    required this.message,
+  });
+
+  final bool ok;
+  final String status;
+  final String eventKind;
+  final int? transactionId;
+  final int? finalAmount;
+  final int discountApplied;
+  final String message;
+
+  factory FinNotificationIngestResult.fromJson(Map<String, dynamic> json) {
+    return FinNotificationIngestResult(
+      ok: json['ok'] == true,
+      status: (json['status'] ?? '').toString(),
+      eventKind: (json['eventKind'] ?? '').toString(),
+      transactionId: json['transactionId'] != null ? _toInt(json['transactionId']) : null,
+      finalAmount: json['finalAmount'] != null ? _toInt(json['finalAmount']) : null,
+      discountApplied: _toInt(json['discountApplied']),
+      message: (json['message'] ?? '').toString(),
+    );
+  }
+}
+
