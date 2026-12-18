@@ -18,12 +18,14 @@ class FinUploadRulesTab extends StatefulWidget {
     required this.isActive,
     required this.refreshToken,
     required this.onDataMutated,
+    this.availableCategories = const [],
   });
 
   final ChoaApiClient api;
   final bool isActive;
   final int refreshToken;
   final VoidCallback onDataMutated;
+  final List<String> availableCategories;
 
   @override
   State<FinUploadRulesTab> createState() => _FinUploadRulesTabState();
@@ -34,6 +36,11 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
   final _keywordCtrl = TextEditingController();
   final _notifBridge = CardNotificationBridge();
   String _ruleCategory = kFinDefaultCategories.first;
+
+  List<String> get _effectiveCategories =>
+      widget.availableCategories.isNotEmpty
+          ? widget.availableCategories
+          : kFinDefaultCategories;
 
   List<FinCategoryRule> _rules = const [];
   List<FinImportLogItem> _imports = const [];
@@ -767,7 +774,9 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                       Expanded(
                         flex: 4,
                         child: DropdownButtonFormField<String>(
-                          initialValue: _ruleCategory,
+                          initialValue: _effectiveCategories.contains(_ruleCategory)
+                              ? _ruleCategory
+                              : _effectiveCategories.first,
                           isExpanded: true,
                           decoration: const InputDecoration(
                             isDense: true,
@@ -777,7 +786,7 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                             ),
                           ),
                           items: [
-                            for (final c in kFinDefaultCategories)
+                            for (final c in _effectiveCategories)
                               DropdownMenuItem(
                                 value: c,
                                 child: Text(
