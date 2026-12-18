@@ -957,7 +957,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                                               overflow: TextOverflow.ellipsis,
                                               style: theme.textTheme.labelSmall
                                                   ?.copyWith(
-                                                fontSize: 10.5,
+                                                fontSize: 12.5,
                                                 color: cs.primary,
                                               ),
                                             ),
@@ -1009,7 +1009,7 @@ class _SmallTag extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(left: 5),
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.13),
         borderRadius: BorderRadius.circular(6),
@@ -1017,7 +1017,7 @@ class _SmallTag extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 10,
+          fontSize: 11.5,
           fontWeight: FontWeight.w700,
           color: color,
         ),

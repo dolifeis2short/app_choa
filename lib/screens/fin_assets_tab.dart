@@ -226,7 +226,7 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 10.5,
+                          fontSize: 12.5,
                           color: cs.onSurfaceVariant,
                         ),
                       ),
@@ -267,7 +267,7 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 10.5,
+                          fontSize: 12.5,
                           color: cs.onSurfaceVariant,
                         ),
                       ),

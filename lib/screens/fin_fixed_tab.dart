@@ -208,7 +208,7 @@ class _FinFixedTabState extends State<FinFixedTab> {
                                             child: Text(
                                               '${item.installmentCurrent}/${item.installmentMonths}개월',
                                               style: const TextStyle(
-                                                fontSize: 10.5,
+                                                fontSize: 12.5,
                                                 fontWeight: FontWeight.w700,
                                                 color: Color(0xFFD97706),
                                               ),

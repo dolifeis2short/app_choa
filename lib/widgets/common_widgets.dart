@@ -18,13 +18,13 @@ class LiveBadge extends StatelessWidget {
       child: const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.circle, size: 7, color: ChoaColors.liveGreen),
-          SizedBox(width: 4),
+          Icon(Icons.circle, size: 8, color: ChoaColors.liveGreen),
+          SizedBox(width: 5),
           Text(
             'LIVE',
             style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
               color: ChoaColors.liveGreen,
               letterSpacing: 0.4,
             ),
@@ -58,14 +58,14 @@ class StarFavoriteButton extends StatelessWidget {
       visualDensity: VisualDensity.compact,
       icon: busy
           ? const SizedBox(
-              width: 18,
-              height: 18,
+              width: 20,
+              height: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           : Icon(
               isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
               color: isFavorite ? ChoaColors.starActive : cs.onSurfaceVariant,
-              size: 24,
+              size: 26,
             ),
     );
   }
@@ -101,16 +101,16 @@ class EtfCategoryPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: ChoaColors.etfBadgeBg(category, brightness),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(7),
       ),
       child: Text(
         badgeText(category),
         style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
           color: ChoaColors.etfBadgeFg(category, brightness),
         ),
       ),
@@ -138,7 +138,7 @@ class StatusBanner extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(12),
@@ -150,7 +150,7 @@ class StatusBanner extends StatelessWidget {
             isError
                 ? Icons.error_outline_rounded
                 : Icons.info_outline_rounded,
-            size: 18,
+            size: 20,
             color: fg,
           ),
           const SizedBox(width: 8),
@@ -158,10 +158,10 @@ class StatusBanner extends StatelessWidget {
             child: Text(
               message,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 14,
                 color: fg,
-                fontWeight: FontWeight.w500,
-                height: 1.35,
+                fontWeight: FontWeight.w600,
+                height: 1.4,
               ),
             ),
           ),

@@ -394,12 +394,12 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
-                  icon: const Icon(Icons.tune_rounded, size: 15),
-                  label: const Text('예산 설정', style: TextStyle(fontSize: 12)),
+                  icon: const Icon(Icons.tune_rounded, size: 18),
+                  label: const Text('예산 설정', style: TextStyle(fontSize: 13.5)),
                 ),
               ],
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 4),
             Row(
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
@@ -417,7 +417,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                   const SizedBox(width: 8),
                   Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: deltaColor.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
@@ -425,7 +425,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                     child: Text(
                       '전월 ${deltaPct >= 0 ? '+' : ''}${deltaPct.toStringAsFixed(1)}%',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w700,
                         color: deltaColor,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -721,17 +721,17 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                 const _LegendDot(color: Color(0xFF16A34A), label: '수입'),
               ],
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 3),
             Text(
               '막대를 탭하면 해당 월로 이동합니다',
               style: theme.textTheme.labelSmall?.copyWith(
-                fontSize: 10.5,
+                fontSize: 12,
                 color: cs.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 12),
             SizedBox(
-              height: 128,
+              height: 138,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -752,7 +752,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  fontSize: 9.5,
+                                  fontSize: 11,
                                   color: cs.onSurfaceVariant,
                                   fontFeatures: const [
                                     FontFeature.tabularFigures(),
@@ -770,7 +770,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                                         heightFactor: (p.expense / maxVal)
                                             .clamp(0.04, 1.0),
                                         child: Container(
-                                          width: 12,
+                                          width: 13,
                                           decoration: BoxDecoration(
                                             color: p.month == dash.month
                                                 ? cs.primary
@@ -788,7 +788,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                                         heightFactor: (p.income / maxVal)
                                             .clamp(0.02, 1.0),
                                         child: Container(
-                                          width: 8,
+                                          width: 9,
                                           decoration: BoxDecoration(
                                             color: const Color(0xFF16A34A)
                                                 .withValues(alpha: 0.6),
@@ -807,10 +807,10 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                                     ? '${int.tryParse(p.month.substring(5, 7)) ?? p.month}월'
                                     : p.month,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  fontSize: 10.5,
+                                  fontSize: 12,
                                   fontWeight: p.month == dash.month
                                       ? FontWeight.w800
-                                      : FontWeight.w500,
+                                      : FontWeight.w600,
                                   color: p.month == dash.month
                                       ? cs.primary
                                       : cs.onSurfaceVariant,
@@ -1037,7 +1037,7 @@ class _MiniKpiCard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 10.5,
+                  fontSize: 12.5,
                   color: accent ?? cs.onSurfaceVariant,
                 ),
               ),

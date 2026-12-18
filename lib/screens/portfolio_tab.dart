@@ -308,31 +308,38 @@ class _PortfolioTabState extends State<PortfolioTab>
                 ),
               ),
             const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '종목을 누르면 상세 차트로 이동합니다',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-                Row(
-                  children: [
-                    const Icon(Icons.circle, size: 7, color: ChoaColors.priceUp),
-                    const SizedBox(width: 4),
-                    Text('수익', style: theme.textTheme.labelSmall),
-                    const SizedBox(width: 8),
-                    const Icon(
-                      Icons.circle,
-                      size: 7,
-                      color: ChoaColors.priceDown,
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '종목을 누르면 상세 차트로 이동합니다',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
                     ),
-                    const SizedBox(width: 4),
-                    Text('손실', style: theme.textTheme.labelSmall),
-                  ],
-                ),
-              ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.circle, size: 8, color: ChoaColors.priceUp),
+                      const SizedBox(width: 4),
+                      Text('수익', style: theme.textTheme.labelSmall),
+                      const SizedBox(width: 8),
+                      const Icon(
+                        Icons.circle,
+                        size: 8,
+                        color: ChoaColors.priceDown,
+                      ),
+                      const SizedBox(width: 4),
+                      Text('손실', style: theme.textTheme.labelSmall),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ],
@@ -404,27 +411,26 @@ class _HeroAssetCard extends StatelessWidget {
                             color: cs.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Row(
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Flexible(
-                              child: Text(
-                                formatSignedMoney(
-                                  portfolio.usdProfitLoss,
-                                  'USD',
-                                ),
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  color: plColor,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                                overflow: TextOverflow.ellipsis,
+                            Text(
+                              formatSignedMoney(
+                                portfolio.usdProfitLoss,
+                                'USD',
+                              ),
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: plColor,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
-                            if (rate != null) ...[
-                              const SizedBox(width: 6),
+                            if (rate != null)
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 6,
@@ -437,7 +443,7 @@ class _HeroAssetCard extends StatelessWidget {
                                 child: Text(
                                   formatRatioPercent(rate),
                                   style: TextStyle(
-                                    fontSize: 11.5,
+                                    fontSize: 12.5,
                                     fontWeight: FontWeight.w700,
                                     color: plColor,
                                     fontFeatures: const [
@@ -446,7 +452,6 @@ class _HeroAssetCard extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                            ],
                           ],
                         ),
                       ],
@@ -583,19 +588,19 @@ class _HoldingRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 3,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Flexible(
-                        child: Text(
-                          item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                      Text(
+                        item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,

@@ -152,16 +152,15 @@ class _SplashView extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 64,
-              height: 64,
+              width: 72,
+              height: 72,
               decoration: BoxDecoration(
-                color: cs.primaryContainer,
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(20),
               ),
-              child: Icon(
-                Icons.show_chart_rounded,
-                size: 34,
-                color: cs.onPrimaryContainer,
+              clipBehavior: Clip.antiAlias,
+              child: Image.asset(
+                'assets/images/choa_app_icon.png',
+                fit: BoxFit.cover,
               ),
             ),
             const SizedBox(height: 16),

@@ -477,7 +477,7 @@ class _DocPostCard extends StatelessWidget {
                   if (post.isPinned) ...[
                     const Icon(
                       Icons.push_pin_rounded,
-                      size: 13,
+                      size: 16,
                       color: _docAccent,
                     ),
                     const SizedBox(width: 4),
@@ -512,25 +512,25 @@ class _DocPostCard extends StatelessWidget {
                   Text(
                     post.formattedUpdatedAt,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10.5,
+                      fontSize: 12,
                       color: cs.onSurfaceVariant,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 5),
+              const SizedBox(height: 6),
               Text(
                 post.title,
                 maxLines: compact ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w800,
-                  height: 1.3,
+                  height: 1.35,
                 ),
               ),
               if (!compact && post.plainSnippet.isNotEmpty) ...[
-                const SizedBox(height: 4),
+                const SizedBox(height: 5),
                 Text(
                   post.plainSnippet,
                   maxLines: 2,
@@ -544,14 +544,14 @@ class _DocPostCard extends StatelessWidget {
               if (!compact && post.tags.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Wrap(
-                  spacing: 5,
-                  runSpacing: 4,
+                  spacing: 6,
+                  runSpacing: 5,
                   children: [
                     for (final tag in post.tags.take(6))
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
+                          horizontal: 8,
+                          vertical: 3,
                         ),
                         decoration: BoxDecoration(
                           color: cs.surfaceContainerHighest.withValues(
@@ -562,7 +562,7 @@ class _DocPostCard extends StatelessWidget {
                         child: Text(
                           '#$tag',
                           style: theme.textTheme.labelSmall?.copyWith(
-                            fontSize: 10.5,
+                            fontSize: 12,
                             color: cs.onSurfaceVariant,
                           ),
                         ),
@@ -587,15 +587,15 @@ class _MiniBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 10,
+          fontSize: 11.5,
           fontWeight: FontWeight.w700,
           color: color,
         ),

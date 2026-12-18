@@ -272,7 +272,7 @@ class _DocEditorTabState extends State<DocEditorTab> {
               showSelectedIcon: false,
               style: SegmentedButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                textStyle: const TextStyle(fontSize: 12),
+                textStyle: const TextStyle(fontSize: 13.5),
               ),
               segments: const [
                 ButtonSegment(value: false, label: Text('작성')),

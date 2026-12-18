@@ -833,12 +833,12 @@ class _OhlcItem extends StatelessWidget {
       children: [
         Text(
           '$label ',
-          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+          style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
         ),
         Text(
           value,
           style: const TextStyle(
-            fontSize: 11.5,
+            fontSize: 13,
             fontWeight: FontWeight.w700,
             fontFeatures: [FontFeature.tabularFigures()],
           ),

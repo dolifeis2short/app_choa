@@ -629,7 +629,7 @@ class _HomeTabState extends State<HomeTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 6, 2),
+          padding: const EdgeInsets.fromLTRB(14, 8, 8, 4),
           child: Row(
             children: [
               Expanded(
@@ -643,8 +643,8 @@ class _HomeTabState extends State<HomeTab> {
                           padding: const EdgeInsets.only(right: 6),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 3,
+                              horizontal: 10,
+                              vertical: 5,
                             ),
                             decoration: BoxDecoration(
                               color: cs.primaryContainer.withValues(alpha: 0.45),
@@ -655,14 +655,14 @@ class _HomeTabState extends State<HomeTab> {
                               children: [
                                 Icon(
                                   Icons.storage_rounded,
-                                  size: 12,
+                                  size: 15,
                                   color: cs.primary,
                                 ),
-                                const SizedBox(width: 3),
+                                const SizedBox(width: 4),
                                 Text(
                                   'DB·Stock',
                                   style: theme.textTheme.labelSmall?.copyWith(
-                                    fontSize: 11,
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w700,
                                     color: cs.onPrimaryContainer,
                                   ),
@@ -674,8 +674,8 @@ class _HomeTabState extends State<HomeTab> {
                       if (_webSearchEnabled)
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 3,
+                            horizontal: 10,
+                            vertical: 5,
                           ),
                           decoration: BoxDecoration(
                             color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
@@ -686,14 +686,14 @@ class _HomeTabState extends State<HomeTab> {
                             children: [
                               Icon(
                                 Icons.public_rounded,
-                                size: 12,
+                                size: 15,
                                 color: cs.primary,
                               ),
-                              const SizedBox(width: 3),
+                              const SizedBox(width: 4),
                               Text(
                                 '웹검색',
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  fontSize: 11,
+                                  fontSize: 13,
                                   fontWeight: FontWeight.w700,
                                   color: cs.onSurfaceVariant,
                                 ),
@@ -709,7 +709,7 @@ class _HomeTabState extends State<HomeTab> {
                 tooltip: 'AI 모델 설정',
                 visualDensity: VisualDensity.compact,
                 onPressed: _streaming ? null : _openAgentSettings,
-                icon: const Icon(Icons.settings_outlined, size: 19),
+                icon: const Icon(Icons.settings_outlined, size: 22),
               ),
               TextButton.icon(
                 onPressed:
@@ -718,12 +718,12 @@ class _HomeTabState extends State<HomeTab> {
                         : _startNewChat,
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                icon: const Icon(Icons.add_rounded, size: 17),
+                icon: const Icon(Icons.add_rounded, size: 20),
                 label: const Text(
                   '새 대화',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                 ),
               ),
             ],
@@ -734,10 +734,10 @@ class _HomeTabState extends State<HomeTab> {
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
             child: Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: cs.primaryContainer.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
                 'Gemini API 키가 아직 서버에 설정되지 않았습니다. 키 등록 후 바로 대화할 수 있습니다.',
@@ -757,23 +757,24 @@ class _HomeTabState extends State<HomeTab> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Container(
-                          width: 48,
-                          height: 48,
+                          width: 56,
+                          height: 56,
                           decoration: BoxDecoration(
                             color: cs.primaryContainer.withValues(alpha: 0.75),
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(18),
                           ),
                           child: Icon(
                             Icons.auto_awesome_rounded,
                             color: cs.primary,
-                            size: 26,
+                            size: 30,
                           ),
                         ),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 16),
                         Text(
                           '무엇을 도와드릴까요?',
                           textAlign: TextAlign.center,
                           style: theme.textTheme.titleLarge?.copyWith(
+                            fontSize: 22,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.3,
                           ),
@@ -903,6 +904,7 @@ class _HomeTabState extends State<HomeTab> {
                     controller: _inputController,
                     minLines: 1,
                     maxLines: 4,
+                    style: theme.textTheme.bodyLarge,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _sendMessage(),
                     decoration: const InputDecoration(
@@ -912,7 +914,7 @@ class _HomeTabState extends State<HomeTab> {
                       focusedBorder: InputBorder.none,
                       filled: false,
                       isDense: true,
-                      contentPadding: EdgeInsets.fromLTRB(0, 2, 6, 8),
+                      contentPadding: EdgeInsets.fromLTRB(0, 4, 6, 10),
                     ),
                   ),
                   Row(
@@ -924,10 +926,10 @@ class _HomeTabState extends State<HomeTab> {
                         style: IconButton.styleFrom(
                           backgroundColor: cs.surface,
                           foregroundColor: cs.onSurface,
-                          minimumSize: const Size(34, 34),
+                          minimumSize: const Size(38, 38),
                           padding: EdgeInsets.zero,
                         ),
-                        icon: const Icon(Icons.add_rounded, size: 20),
+                        icon: const Icon(Icons.add_rounded, size: 22),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -952,7 +954,7 @@ class _HomeTabState extends State<HomeTab> {
                                         m.id == _selectedModel
                                             ? Icons.check_rounded
                                             : Icons.auto_awesome_outlined,
-                                        size: 16,
+                                        size: 18,
                                         color: m.id == _selectedModel
                                             ? cs.primary
                                             : cs.onSurfaceVariant,
@@ -964,7 +966,7 @@ class _HomeTabState extends State<HomeTab> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            fontSize: 13.5,
+                                            fontSize: 14.5,
                                             fontWeight: m.id == _selectedModel
                                                 ? FontWeight.w800
                                                 : FontWeight.w600,
@@ -976,8 +978,8 @@ class _HomeTabState extends State<HomeTab> {
                                 ),
                             ],
                             child: Container(
-                              height: 34,
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              height: 38,
+                              padding: const EdgeInsets.symmetric(horizontal: 11),
                               decoration: BoxDecoration(
                                 color: cs.surface.withValues(alpha: 0.85),
                                 borderRadius: BorderRadius.circular(999),
@@ -990,7 +992,7 @@ class _HomeTabState extends State<HomeTab> {
                                 children: [
                                   Icon(
                                     Icons.auto_awesome_rounded,
-                                    size: 14,
+                                    size: 16,
                                     color: cs.primary,
                                   ),
                                   const SizedBox(width: 5),
@@ -1000,6 +1002,7 @@ class _HomeTabState extends State<HomeTab> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: theme.textTheme.labelMedium?.copyWith(
+                                        fontSize: 13.5,
                                         fontWeight: FontWeight.w700,
                                         color: cs.onSurface,
                                       ),
@@ -1008,7 +1011,7 @@ class _HomeTabState extends State<HomeTab> {
                                   const SizedBox(width: 2),
                                   Icon(
                                     Icons.keyboard_arrow_down_rounded,
-                                    size: 16,
+                                    size: 18,
                                     color: cs.onSurfaceVariant,
                                   ),
                                 ],
@@ -1029,31 +1032,31 @@ class _HomeTabState extends State<HomeTab> {
                           foregroundColor: _listening
                               ? cs.error
                               : cs.onSurfaceVariant,
-                          minimumSize: const Size(36, 36),
+                          minimumSize: const Size(38, 38),
                           padding: EdgeInsets.zero,
                         ),
                         icon: Icon(
                           _listening
                               ? Icons.mic_rounded
                               : Icons.mic_none_rounded,
-                          size: 21,
+                          size: 23,
                         ),
                       ),
-                      const SizedBox(width: 2),
+                      const SizedBox(width: 4),
                       IconButton.filled(
                         onPressed: _sendMessage,
                         tooltip: _streaming ? '중지' : '전송',
                         style: IconButton.styleFrom(
                           backgroundColor: _streaming ? cs.error : cs.primary,
                           foregroundColor: _streaming ? cs.onError : cs.onPrimary,
-                          minimumSize: const Size(36, 36),
+                          minimumSize: const Size(38, 38),
                           padding: EdgeInsets.zero,
                         ),
                         icon: Icon(
                           _streaming
                               ? Icons.stop_rounded
                               : Icons.arrow_upward_rounded,
-                          size: 19,
+                          size: 21,
                         ),
                       ),
                     ],
@@ -1149,10 +1152,13 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
     final cs = theme.colorScheme;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
+    final maxHeight = MediaQuery.of(context).size.height * 0.85;
+
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(18, 10, 18, 18 + bottomInset),
-        child: SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(18, 10, 18, 14 + bottomInset),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1161,7 +1167,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
                 child: Container(
                   width: 36,
                   height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
+                  margin: const EdgeInsets.only(bottom: 12),
                   decoration: BoxDecoration(
                     color: cs.outlineVariant,
                     borderRadius: BorderRadius.circular(999),
@@ -1185,136 +1191,161 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Gemini 4+ 모델 선택',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: cs.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
               const SizedBox(height: 8),
-              for (final m in widget.models)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Material(
-                    color: m.id == _model
-                        ? cs.primaryContainer.withValues(alpha: 0.55)
-                        : cs.surfaceContainerHighest.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () => setState(() => _model = m.id),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: m.id == _model
-                                ? cs.primary.withValues(alpha: 0.55)
-                                : Colors.transparent,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              m.id == _model
-                                  ? Icons.radio_button_checked_rounded
-                                  : Icons.radio_button_off_rounded,
-                              size: 19,
-                              color: m.id == _model
-                                  ? cs.primary
-                                  : cs.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    m.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    m.id,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: cs.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Gemini 4+ 모델 선택',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 8),
+                      for (final m in widget.models)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Material(
+                            color: m.id == _model
+                                ? cs.primaryContainer.withValues(alpha: 0.55)
+                                : cs.surfaceContainerHighest
+                                    .withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(12),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => setState(() => _model = m.id),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: m.id == _model
+                                        ? cs.primary.withValues(alpha: 0.55)
+                                        : Colors.transparent,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      m.id == _model
+                                          ? Icons.radio_button_checked_rounded
+                                          : Icons.radio_button_off_rounded,
+                                      size: 20,
+                                      color: m.id == _model
+                                          ? cs.primary
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            m.label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            m.id,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 10),
+                      Material(
+                        color: cs.surfaceContainerHighest
+                            .withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(12),
+                        clipBehavior: Clip.antiAlias,
+                        child: SwitchListTile(
+                          value: _webSearch,
+                          onChanged: (v) => setState(() => _webSearch = v),
+                          title: const Text(
+                            '실시간 웹 검색 (Google Search)',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            '날씨, 최신 뉴스, 환율, 시세 등 실시간 정보를 자동 검색합니다.',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Material(
+                        color: cs.surfaceContainerHighest
+                            .withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(12),
+                        clipBehavior: Clip.antiAlias,
+                        child: SwitchListTile(
+                          value: _dbTools,
+                          onChanged: (v) => setState(() => _dbTools = v),
+                          title: const Text(
+                            '내 데이터 연동 (DB + 실시간 Stock API)',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'fin 가계부 · doc 메모 DB 조회·수정 및 stock 실시간 잔고·즐겨찾기를 지원합니다.\n${_dbStatusText()}',
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '시스템 프롬프트 (선택)',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _promptCtrl,
+                        minLines: 2,
+                        maxLines: 4,
+                        decoration: const InputDecoration(
+                          hintText: '비워두면 범용 AI 에이전트 기본 프롬프트가 적용됩니다.',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                   ),
                 ),
+              ),
               const SizedBox(height: 10),
-              Material(
-                color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(12),
-                clipBehavior: Clip.antiAlias,
-                child: SwitchListTile(
-                  value: _webSearch,
-                  onChanged: (v) => setState(() => _webSearch = v),
-                  title: const Text(
-                    '실시간 웹 검색 (Google Search)',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: const Text(
-                    '날씨, 최신 뉴스, 환율, 시세 등 실시간 정보를 자동 검색합니다.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Material(
-                color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(12),
-                clipBehavior: Clip.antiAlias,
-                child: SwitchListTile(
-                  value: _dbTools,
-                  onChanged: (v) => setState(() => _dbTools = v),
-                  title: const Text(
-                    '내 데이터 연동 (DB + 실시간 Stock API)',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    'fin 가계부 · doc 메모 DB 조회·수정 및 stock 실시간 잔고·즐겨찾기를 지원합니다.\n${_dbStatusText()}',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '시스템 프롬프트 (선택)',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: cs.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: _promptCtrl,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  hintText: '비워두면 범용 AI 에이전트 기본 프롬프트가 적용됩니다.',
-                ),
-              ),
-              const SizedBox(height: 16),
               Row(
                 children: [
                   TextButton(

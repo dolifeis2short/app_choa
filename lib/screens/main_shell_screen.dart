@@ -241,30 +241,32 @@ class _MainShellScreenState extends State<MainShellScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          toolbarHeight: 50,
-          titleSpacing: 12,
+          toolbarHeight: 54,
+          titleSpacing: 14,
           title: Row(
             children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: accent,
-                  shape: BoxShape.circle,
+              ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: Image.asset(
+                  'assets/images/choa_app_icon.png',
+                  width: 24,
+                  height: 24,
+                  fit: BoxFit.cover,
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               Text(
                 AppConfig.appTitle,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.2,
                 ),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 5,
+                  horizontal: 6,
                   vertical: 2,
                 ),
                 decoration: BoxDecoration(
@@ -274,22 +276,22 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 child: Text(
                   AppConfig.appVersionLabel,
                   style: theme.textTheme.labelSmall?.copyWith(
-                    fontSize: 10,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: cs.onSurfaceVariant,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 6),
               Flexible(
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
+                    horizontal: 7,
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.12),
+                    color: accent.withValues(alpha: 0.13),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
@@ -297,7 +299,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10.5,
+                      fontSize: 11.5,
                       color: accent,
                       fontWeight: FontWeight.w700,
                     ),
@@ -311,7 +313,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
               tooltip: '계정 및 설정',
               onPressed: _openProfileSheet,
               icon: CircleAvatar(
-                radius: 14,
+                radius: 16,
                 backgroundColor: cs.primaryContainer,
                 child: Text(
                   (widget.session.displayName.isNotEmpty
@@ -319,8 +321,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
                           : 'C')
                       .toUpperCase(),
                   style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
                     color: cs.onPrimaryContainer,
                   ),
                 ),
@@ -329,7 +331,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
             const SizedBox(width: 4),
           ],
           bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(46),
+            preferredSize: const Size.fromHeight(50),
             child: _TopServiceSwitcherBar(
               selected: _service,
               onSelected: _selectService,
@@ -495,101 +497,123 @@ class _MainShellScreenState extends State<MainShellScreen> {
             ),
           ],
         ),
-        bottomNavigationBar: _service == ChoaService.stock
-            ? NavigationBar(
-                selectedIndex: _stockTabIndex,
-                onDestinationSelected: (idx) =>
-                    setState(() => _stockTabIndex = idx),
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.account_balance_wallet_outlined),
-                    selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-                    label: '내 잔고',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.star_outline_rounded),
-                    selectedIcon: Icon(Icons.star_rounded),
-                    label: '관심 종목',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.layers_outlined),
-                    selectedIcon: Icon(Icons.layers_rounded),
-                    label: '미국 ETF',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.candlestick_chart_outlined),
-                    selectedIcon: Icon(Icons.candlestick_chart_rounded),
-                    label: '차트',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.swap_vert_rounded),
-                    selectedIcon: Icon(Icons.swap_vert_circle_rounded),
-                    label: '호가',
-                  ),
-                ],
-              )
-            : _service == ChoaService.fin
-                ? NavigationBar(
-                    selectedIndex: _finTabIndex,
-                    onDestinationSelected: (idx) =>
-                        setState(() => _finTabIndex = idx),
-                    destinations: const [
-                      NavigationDestination(
-                        icon: Icon(Icons.pie_chart_outline_rounded),
-                        selectedIcon: Icon(Icons.pie_chart_rounded),
-                        label: '요약',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.receipt_long_outlined),
-                        selectedIcon: Icon(Icons.receipt_long_rounded),
-                        label: '내역',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.event_repeat_outlined),
-                        selectedIcon: Icon(Icons.event_repeat_rounded),
-                        label: '고정비',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.account_balance_outlined),
-                        selectedIcon: Icon(Icons.account_balance_rounded),
-                        label: '자산·대출',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.upload_file_outlined),
-                        selectedIcon: Icon(Icons.upload_file_rounded),
-                        label: '업로드',
-                      ),
-                    ],
-                  )
-                : _service == ChoaService.doc
+        bottomNavigationBar: _service == ChoaService.home
+            ? null
+            : NavigationBarTheme(
+                data: theme.navigationBarTheme.copyWith(
+                  indicatorColor: accent.withValues(alpha: 0.14),
+                  iconTheme: WidgetStateProperty.resolveWith((states) {
+                    final selected = states.contains(WidgetState.selected);
+                    return IconThemeData(
+                      size: 25,
+                      color: selected ? accent : cs.onSurfaceVariant,
+                    );
+                  }),
+                  labelTextStyle: WidgetStateProperty.resolveWith((states) {
+                    final selected = states.contains(WidgetState.selected);
+                    return TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: selected ? accent : cs.onSurfaceVariant,
+                    );
+                  }),
+                ),
+                child: _service == ChoaService.stock
                     ? NavigationBar(
-                        selectedIndex: _docTabIndex,
+                        selectedIndex: _stockTabIndex,
                         onDestinationSelected: (idx) =>
-                            setState(() => _docTabIndex = idx),
+                            setState(() => _stockTabIndex = idx),
                         destinations: const [
                           NavigationDestination(
-                            icon: Icon(Icons.article_outlined),
-                            selectedIcon: Icon(Icons.article_rounded),
-                            label: '피드',
+                            icon: Icon(Icons.account_balance_wallet_outlined),
+                            selectedIcon:
+                                Icon(Icons.account_balance_wallet_rounded),
+                            label: '내 잔고',
                           ),
                           NavigationDestination(
-                            icon: Icon(Icons.folder_outlined),
-                            selectedIcon: Icon(Icons.folder_rounded),
-                            label: '탐색',
+                            icon: Icon(Icons.star_outline_rounded),
+                            selectedIcon: Icon(Icons.star_rounded),
+                            label: '관심 종목',
                           ),
                           NavigationDestination(
-                            icon: Icon(Icons.edit_note_outlined),
-                            selectedIcon: Icon(Icons.edit_note_rounded),
-                            label: '글쓰기',
+                            icon: Icon(Icons.layers_outlined),
+                            selectedIcon: Icon(Icons.layers_rounded),
+                            label: '미국 ETF',
                           ),
                           NavigationDestination(
-                            icon: Icon(Icons.bookmarks_outlined),
-                            selectedIcon: Icon(Icons.bookmarks_rounded),
-                            label: '보관함',
+                            icon: Icon(Icons.candlestick_chart_outlined),
+                            selectedIcon: Icon(Icons.candlestick_chart_rounded),
+                            label: '차트',
+                          ),
+                          NavigationDestination(
+                            icon: Icon(Icons.swap_vert_rounded),
+                            selectedIcon: Icon(Icons.swap_vert_circle_rounded),
+                            label: '호가',
                           ),
                         ],
                       )
-                    : null,
+                    : _service == ChoaService.fin
+                        ? NavigationBar(
+                            selectedIndex: _finTabIndex,
+                            onDestinationSelected: (idx) =>
+                                setState(() => _finTabIndex = idx),
+                            destinations: const [
+                              NavigationDestination(
+                                icon: Icon(Icons.pie_chart_outline_rounded),
+                                selectedIcon: Icon(Icons.pie_chart_rounded),
+                                label: '요약',
+                              ),
+                              NavigationDestination(
+                                icon: Icon(Icons.receipt_long_outlined),
+                                selectedIcon: Icon(Icons.receipt_long_rounded),
+                                label: '내역',
+                              ),
+                              NavigationDestination(
+                                icon: Icon(Icons.event_repeat_outlined),
+                                selectedIcon: Icon(Icons.event_repeat_rounded),
+                                label: '고정비',
+                              ),
+                              NavigationDestination(
+                                icon: Icon(Icons.account_balance_outlined),
+                                selectedIcon:
+                                    Icon(Icons.account_balance_rounded),
+                                label: '자산·대출',
+                              ),
+                              NavigationDestination(
+                                icon: Icon(Icons.upload_file_outlined),
+                                selectedIcon: Icon(Icons.upload_file_rounded),
+                                label: '업로드',
+                              ),
+                            ],
+                          )
+                        : NavigationBar(
+                            selectedIndex: _docTabIndex,
+                            onDestinationSelected: (idx) =>
+                                setState(() => _docTabIndex = idx),
+                            destinations: const [
+                              NavigationDestination(
+                                icon: Icon(Icons.article_outlined),
+                                selectedIcon: Icon(Icons.article_rounded),
+                                label: '피드',
+                              ),
+                              NavigationDestination(
+                                icon: Icon(Icons.folder_outlined),
+                                selectedIcon: Icon(Icons.folder_rounded),
+                                label: '탐색',
+                              ),
+                              NavigationDestination(
+                                icon: Icon(Icons.edit_note_outlined),
+                                selectedIcon: Icon(Icons.edit_note_rounded),
+                                label: '글쓰기',
+                              ),
+                              NavigationDestination(
+                                icon: Icon(Icons.bookmarks_outlined),
+                                selectedIcon: Icon(Icons.bookmarks_rounded),
+                                label: '보관함',
+                              ),
+                            ],
+                          ),
+              ),
       ),
     );
   }
@@ -636,7 +660,7 @@ class _TopServiceSwitcherBar extends StatelessWidget {
     ];
 
     return Container(
-      height: 46,
+      height: 50,
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
       decoration: BoxDecoration(
         border: Border(
@@ -690,25 +714,25 @@ class _ServiceTabPill extends StatelessWidget {
 
     return Material(
       color: bg,
-      borderRadius: BorderRadius.circular(11),
+      borderRadius: BorderRadius.circular(12),
       child: InkWell(
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Container(
-          height: 36,
+          height: 40,
           padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: selected
-                  ? accent.withValues(alpha: 0.45)
+                  ? accent.withValues(alpha: 0.48)
                   : Colors.transparent,
             ),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 15, color: fg),
+              Icon(icon, size: 17.5, color: fg),
               const SizedBox(width: 4),
               Flexible(
                 child: Text(
@@ -716,7 +740,7 @@ class _ServiceTabPill extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13.5,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                     color: fg,
                   ),

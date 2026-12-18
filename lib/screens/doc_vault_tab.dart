@@ -140,7 +140,7 @@ class _DocVaultTabState extends State<DocVaultTab> {
               showSelectedIcon: false,
               style: SegmentedButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                textStyle: const TextStyle(fontSize: 12),
+                textStyle: const TextStyle(fontSize: 13),
               ),
               segments: [
                 ButtonSegment(
@@ -223,7 +223,7 @@ class _DocVaultTabState extends State<DocVaultTab> {
                                         post.formattedUpdatedAt,
                                         style: theme.textTheme.labelSmall
                                             ?.copyWith(
-                                          fontSize: 10.5,
+                                          fontSize: 12,
                                           color: cs.onSurfaceVariant,
                                           fontFeatures: const [
                                             FontFeature.tabularFigures(),
