@@ -74,6 +74,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   bool _loading = false;
   bool _loadingMore = false;
   bool _loadedOnce = false;
+  int _listLoadSeq = 0;
   String? _error;
 
   // Calendar mode state
@@ -82,7 +83,12 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   List<FinTransactionItem> _calendarItems = const [];
   bool _calendarLoading = false;
   bool _calendarLoadedOnce = false;
+  int _calendarLoadSeq = 0;
   String? _calendarError;
+
+  // Mutation synchronization state
+  int _selfMutatedRefreshSkips = 0;
+  final Set<int> _busyTxIds = <int>{};
 
   List<String> get _effectiveCategories {
     final source = (_localCategories != null && _localCategories!.isNotEmpty)
@@ -172,8 +178,12 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
       }
     }
     if (oldWidget.refreshToken != widget.refreshToken) {
-      shouldReloadList = true;
-      shouldReloadCalendar = true;
+      if (_selfMutatedRefreshSkips > 0) {
+        _selfMutatedRefreshSkips -= 1;
+      } else {
+        shouldReloadList = true;
+        shouldReloadCalendar = true;
+      }
     }
     if (!oldWidget.isActive && widget.isActive) {
       if (_viewMode == FinTransactionsViewMode.calendar && !_calendarLoadedOnce) {
@@ -234,7 +244,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   }
 
   Future<void> _load() async {
-    if (_loading) return;
+    final seq = ++_listLoadSeq;
     setState(() {
       _loading = true;
       _error = null;
@@ -249,7 +259,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         limit: _pageSize,
         offset: 0,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _listLoadSeq) return;
       setState(() {
         _items = res.items;
         _total = res.total;
@@ -258,15 +268,18 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         _loadedOnce = true;
       });
     } on ChoaApiException catch (ex) {
-      if (!mounted || ex.isUnauthorized) return;
+      if (!mounted || seq != _listLoadSeq || ex.isUnauthorized) return;
       setState(() => _error = ex.message);
+    } catch (_) {
+      if (!mounted || seq != _listLoadSeq) return;
+      setState(() => _error = '거래 내역을 불러오지 못했습니다.');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && seq == _listLoadSeq) setState(() => _loading = false);
     }
   }
 
   Future<void> _loadCalendar({bool autoSelectDay = false}) async {
-    if (_calendarLoading) return;
+    final seq = ++_calendarLoadSeq;
     final targetMonth = _calendarMonth;
     setState(() {
       _calendarLoading = true;
@@ -285,13 +298,14 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
           limit: _calendarPageSize,
           offset: offset,
         );
+        if (!mounted || seq != _calendarLoadSeq) return;
         total = res.total;
         collected.addAll(res.items);
         if (res.items.isEmpty) break;
         offset += res.items.length;
       } while (collected.length < total && collected.length < 1200);
 
-      if (!mounted) return;
+      if (!mounted || seq != _calendarLoadSeq) return;
 
       final parsed = FinCalendarView.parseYearMonth(targetMonth);
       final daysInMonth = DateTime(parsed.year, parsed.month + 1, 0).day;
@@ -331,10 +345,15 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         _calendarLoadedOnce = true;
       });
     } on ChoaApiException catch (ex) {
-      if (!mounted || ex.isUnauthorized) return;
+      if (!mounted || seq != _calendarLoadSeq || ex.isUnauthorized) return;
       setState(() => _calendarError = ex.message);
+    } catch (_) {
+      if (!mounted || seq != _calendarLoadSeq) return;
+      setState(() => _calendarError = '달력 내역을 불러오지 못했습니다.');
     } finally {
-      if (mounted) setState(() => _calendarLoading = false);
+      if (mounted && seq == _calendarLoadSeq) {
+        setState(() => _calendarLoading = false);
+      }
     }
   }
 
@@ -371,6 +390,18 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
       _calendarLoadedOnce = false;
       await _load();
     }
+  }
+
+  void _notifySelfMutated() {
+    _selfMutatedRefreshSkips += 1;
+    widget.onDataMutated();
+  }
+
+  void _showFeedbackSnackBar(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _loadMore() async {
@@ -536,7 +567,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
       return;
     }
     setState(() => _category = picked);
-    if (picked == 'ALL') widget.onClearExternalFilters();
+    widget.onClearExternalFilters();
     _reloadActiveMode();
   }
 
@@ -949,12 +980,13 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
 
     newCatCtrl.dispose();
     if (mutated && mounted) {
-      widget.onDataMutated();
+      _notifySelfMutated();
       await _reloadActiveMode();
     }
   }
 
   Future<void> _openQuickCategoryPicker(FinTransactionItem item) async {
+    if (_busyTxIds.contains(item.id)) return;
     final categories = _effectiveCategories;
     final picked = await showModalBottomSheet<String>(
       context: context,
@@ -1043,88 +1075,82 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     }
     if (picked == item.category) return;
 
+    setState(() => _busyTxIds.add(item.id));
     try {
       await widget.api.updateFinTransaction(item.id, category: picked);
-      widget.onDataMutated();
-      await _reloadActiveMode();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("카테고리를 '$picked'(으)로 변경했습니다.")),
-        );
+      if (!mounted) return;
+      if (_category != 'ALL' && _category != picked) {
+        setState(() {
+          _items = _items.where((t) => t.id != item.id).toList();
+          _calendarItems =
+              _calendarItems.where((t) => t.id != item.id).toList();
+        });
       }
+      _notifySelfMutated();
+      await _reloadActiveMode();
+      _showFeedbackSnackBar("카테고리를 '$picked'(으)로 변경했습니다.");
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ex.message)),
-      );
+      _showFeedbackSnackBar(ex.message);
+    } catch (_) {
+      _showFeedbackSnackBar('카테고리 변경 중 오류가 발생했습니다.');
+    } finally {
+      if (mounted) {
+        setState(() => _busyTxIds.remove(item.id));
+      }
     }
   }
 
   Future<void> _toggleExcludeTransaction(FinTransactionItem item) async {
+    if (_busyTxIds.contains(item.id)) return;
     final nextExcluded = !item.isExcluded;
+    setState(() => _busyTxIds.add(item.id));
     try {
       await widget.api.updateFinTransaction(
         item.id,
         isExcluded: nextExcluded,
       );
-      widget.onDataMutated();
+      if (!mounted) return;
+      _notifySelfMutated();
       await _reloadActiveMode();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              nextExcluded ? '정산 합계에서 제외했습니다.' : '정산 합계에 다시 포함했습니다.',
-            ),
-          ),
-        );
-      }
+      _showFeedbackSnackBar(
+        nextExcluded ? '정산 합계에서 제외했습니다.' : '정산 합계에 다시 포함했습니다.',
+      );
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ex.message)),
-      );
+      _showFeedbackSnackBar(ex.message);
+    } catch (_) {
+      _showFeedbackSnackBar('거래 상태 변경 중 오류가 발생했습니다.');
+    } finally {
+      if (mounted) {
+        setState(() => _busyTxIds.remove(item.id));
+      }
     }
   }
 
   Future<void> _confirmAndDeleteTransaction(FinTransactionItem item) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dCtx) => AlertDialog(
-        title: const Text('거래 내역 삭제'),
-        content: Text(
-          "'${item.merchant}' (${formatKrw(item.amount.abs())}) 내역을 삭제할까요?",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dCtx).pop(false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFDC2626),
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(dCtx).pop(true),
-            child: const Text('삭제'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+    if (_busyTxIds.contains(item.id)) return;
+    setState(() => _busyTxIds.add(item.id));
     try {
       await widget.api.deleteFinTransaction(item.id);
-      widget.onDataMutated();
+      if (!mounted) return;
+      setState(() {
+        _items = _items.where((t) => t.id != item.id).toList();
+        _calendarItems =
+            _calendarItems.where((t) => t.id != item.id).toList();
+      });
+      _notifySelfMutated();
       await _reloadActiveMode();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${item.merchant} 내역을 삭제했습니다.')),
-        );
-      }
+      _showFeedbackSnackBar('${item.merchant} 내역을 삭제했습니다.');
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ex.message)),
-      );
+      _showFeedbackSnackBar(ex.message);
+    } catch (_) {
+      _showFeedbackSnackBar('거래 내역 삭제 중 오류가 발생했습니다.');
+    } finally {
+      if (mounted) {
+        setState(() => _busyTxIds.remove(item.id));
+      }
     }
   }
 
@@ -1369,16 +1395,14 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     memoCtrl.dispose();
     if (action == null || !mounted) return;
 
+    setState(() => _busyTxIds.add(item.id));
     try {
       if (action == 'delete') {
         await widget.api.deleteFinTransaction(item.id);
-        widget.onDataMutated();
+        if (!mounted) return;
+        _notifySelfMutated();
         await _reloadActiveMode();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${item.merchant} 내역을 삭제했습니다.')),
-          );
-        }
+        _showFeedbackSnackBar('${item.merchant} 내역을 삭제했습니다.');
       } else if (action == 'save') {
         final signedAmount = nextAmountAbs > 0
             ? (txType == 'expense' ? -nextAmountAbs : nextAmountAbs)
@@ -1397,19 +1421,20 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
           isExcluded: isExcluded,
           memo: nextMemo,
         );
-        widget.onDataMutated();
+        if (!mounted) return;
+        _notifySelfMutated();
         await _reloadActiveMode();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('거래 내역을 수정했습니다.')),
-          );
-        }
+        _showFeedbackSnackBar('거래 내역을 수정했습니다.');
       }
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ex.message)),
-      );
+      _showFeedbackSnackBar(ex.message);
+    } catch (_) {
+      _showFeedbackSnackBar('거래 내역 저장 중 오류가 발생했습니다.');
+    } finally {
+      if (mounted) {
+        setState(() => _busyTxIds.remove(item.id));
+      }
     }
   }
 
@@ -1582,18 +1607,15 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         memo: memo,
         isFixed: isFixed,
       );
-      widget.onDataMutated();
+      if (!mounted) return;
+      _notifySelfMutated();
       await _reloadActiveMode();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$merchant 내역을 추가했습니다.')),
-        );
-      }
+      _showFeedbackSnackBar('$merchant 내역을 추가했습니다.');
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ex.message)),
-      );
+      _showFeedbackSnackBar(ex.message);
+    } catch (_) {
+      _showFeedbackSnackBar('거래 내역 추가 중 오류가 발생했습니다.');
     }
   }
 
@@ -1706,6 +1728,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
               onDeleteTransaction: _confirmAndDeleteTransaction,
               onAddForDate: (dateStr) => _openAddSheet(initialDate: dateStr),
               onRefresh: _loadCalendar,
+              busyTxIds: _busyTxIds,
             ),
           ),
         ],
@@ -1919,6 +1942,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                             tx: tx,
                             showDate: true,
                             showTime: false,
+                            isBusy: _busyTxIds.contains(tx.id),
                             onChangeCategory: () =>
                                 _openQuickCategoryPicker(tx),
                             onToggleExclude: () =>

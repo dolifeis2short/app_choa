@@ -5,6 +5,8 @@ import 'package:app_choa/main.dart';
 import 'package:app_choa/models/choa_models.dart';
 import 'package:app_choa/screens/fin_assets_tab.dart';
 import 'package:app_choa/screens/fin_fixed_tab.dart';
+import 'package:app_choa/screens/fin_summary_tab.dart';
+import 'package:app_choa/screens/fin_transactions_tab.dart';
 import 'package:app_choa/services/choa_api_client.dart';
 import 'package:app_choa/services/doc_share_bridge.dart';
 import 'package:app_choa/widgets/candlestick_chart.dart';
@@ -1747,5 +1749,344 @@ void main() {
     expect(deletedAssetId, 3);
     expect(find.text('신한 주택담보대출'), findsNothing);
   });
+
+  testWidgets(
+    'Inline category change under 미분류 filter updates DB, removes row immediately, and refreshes inactive FinSummaryTab',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+        'choa_session_username': 'choadev',
+        'choa_session_display_name': '초아',
+      });
+
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var txCategory = '미분류';
+      var dashboardFetchCount = 0;
+      Map<String, dynamic>? lastPatchBody;
+
+      final mockClient = MockClient((http.Request req) async {
+        final path = req.url.path;
+        if (path == '/api/fin/dashboard' && req.method == 'GET') {
+          dashboardFetchCount += 1;
+          return http.Response(
+            jsonEncode({
+              'month': '2026-12',
+              'months': [
+                {'month': '2026-12', 'count': 1},
+              ],
+              'availableCategories': ['식사', '쇼핑', '미분류'],
+              'kpis': {
+                'totalExpense': 9000,
+                'prevExpense': 0,
+                'deltaPct': null,
+                'totalIncome': 0,
+                'fixedExpense': 0,
+                'txCount': 1,
+                'monthlyBudget': 2500000,
+                'budgetRemaining': 2491000,
+                'budgetPct': 0.4,
+              },
+              'budget': {
+                'yearMonth': '2026-12',
+                'monthlyBudget': 2500000,
+                'isCustomForMonth': false,
+                'categoryBudgets': const <String, int>{},
+              },
+              'categoryBudgetStatuses': const [],
+              'budgetAlerts': const [],
+              'categories': [
+                {
+                  'category': txCategory,
+                  'amount': 9000,
+                  'count': 1,
+                  'sharePct': 100.0,
+                },
+              ],
+              'methods': [
+                {
+                  'name': '원더카드2.0 FREE',
+                  'amount': 9000,
+                  'count': 1,
+                  'sharePct': 100.0,
+                },
+              ],
+              'allPaymentMethods': [
+                {'id': 1, 'name': '원더카드2.0 FREE', 'method_type': 'card'},
+              ],
+              'trend': [
+                {'month': '2026-12', 'amount': 9000},
+              ],
+              'fixedItems': const [],
+              'recurringMerchants': const [],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/fin/assets' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'snapshotDate': null,
+              'totals': {
+                'assets': 0,
+                'investments': 0,
+                'totalAssets': 0,
+                'debts': 0,
+                'loans': 0,
+                'netWorth': 0,
+              },
+              'assets': const [],
+              'investments': const [],
+              'debts': const [],
+              'loans': const [],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/fin/transactions' && req.method == 'GET') {
+          final cat = req.url.queryParameters['category'] ?? 'ALL';
+          final matches = cat == 'ALL' || cat == txCategory;
+          final items = matches
+              ? [
+                  {
+                    'id': 501,
+                    'tx_date': '2026-12-18',
+                    'tx_time': '12:10:00',
+                    'tx_type': 'expense',
+                    'category': txCategory,
+                    'subcategory': '',
+                    'merchant': '진짜진감자탕',
+                    'amount': -9000,
+                    'currency': 'KRW',
+                    'payment_method_name': '원더카드2.0 FREE',
+                    'memo': '[자동수집]',
+                    'is_fixed': false,
+                    'installment_months': 1,
+                    'installment_current': 1,
+                    'is_excluded': false,
+                  },
+                ]
+              : const <Map<String, Object?>>[];
+          return http.Response(
+            jsonEncode({
+              'total': items.length,
+              'signedSum': matches ? -9000 : 0,
+              'limit': 100,
+              'offset': 0,
+              'items': items,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/fin/transactions/501' && req.method == 'PATCH') {
+          lastPatchBody = jsonDecode(req.body) as Map<String, dynamic>;
+          txCategory = lastPatchBody!['category']?.toString() ?? txCategory;
+          return http.Response(
+            jsonEncode({
+              'item': {
+                'id': 501,
+                'tx_date': '2026-12-18',
+                'tx_time': '12:10:00',
+                'tx_type': 'expense',
+                'category': txCategory,
+                'subcategory': '',
+                'merchant': '진짜진감자탕',
+                'amount': -9000,
+                'currency': 'KRW',
+                'payment_method_name': '원더카드2.0 FREE',
+                'memo': '[자동수집]',
+                'is_fixed': false,
+                'installment_months': 1,
+                'installment_current': 1,
+                'is_excluded': false,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+      var activeTab = 0; // 0 = 요약, 1 = 내역
+      var refreshToken = 0;
+      late StateSetter hostSetState;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (ctx, setHostState) {
+              hostSetState = setHostState;
+              return Scaffold(
+                body: IndexedStack(
+                  index: activeTab,
+                  children: [
+                    FinSummaryTab(
+                      api: api,
+                      isActive: activeTab == 0,
+                      selectedMonth: '2026-12',
+                      refreshToken: refreshToken,
+                      onMonthChanged: (_) {},
+                      onFilterTransactions: ({category, method}) {},
+                      onOpenUpload: () {},
+                      onDataMutated: () =>
+                          setHostState(() => refreshToken += 1),
+                    ),
+                    FinTransactionsTab(
+                      api: api,
+                      isActive: activeTab == 1,
+                      selectedMonth: '2026-12',
+                      initialCategory: '미분류',
+                      initialMethod: null,
+                      refreshToken: refreshToken,
+                      availableCategories: const ['식사', '쇼핑', '미분류'],
+                      onClearExternalFilters: () {},
+                      onDataMutated: () =>
+                          setHostState(() => refreshToken += 1),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(dashboardFetchCount, 1);
+
+      // Switch to 내역 tab (filtered to 미분류)
+      hostSetState(() => activeTab = 1);
+      await tester.pumpAndSettle();
+      expect(find.text('진짜진감자탕'), findsOneWidget);
+      expect(find.text('2026-12 · 1건'), findsOneWidget);
+
+      // Tap inline category pill and choose 식사
+      await tester.tap(find.byKey(const ValueKey<String>('fin_tx_cat_501')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, '식사'));
+      await tester.pumpAndSettle();
+
+      // DB PATCH sent, item immediately removed from 미분류 filter, SnackBar shown
+      expect(lastPatchBody?['category'], '식사');
+      expect(find.text('진짜진감자탕'), findsNothing);
+      expect(find.text('2026-12 · 0건'), findsOneWidget);
+      expect(find.text("카테고리를 '식사'(으)로 변경했습니다."), findsOneWidget);
+
+      // Switch back to 요약 tab — must reload dashboard because refreshToken changed while inactive
+      hostSetState(() => activeTab = 0);
+      await tester.pumpAndSettle();
+      expect(dashboardFetchCount, 2);
+    },
+  );
+
+  testWidgets(
+    'FinTransactionsTab inline 삭제 button deletes immediately without confirmation popup',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+        'choa_session_username': 'choadev',
+        'choa_session_display_name': '초아',
+      });
+
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var deleted = false;
+      var mutatedCount = 0;
+
+      final mockClient = MockClient((http.Request req) async {
+        final path = req.url.path;
+        if (path == '/api/fin/transactions' && req.method == 'GET') {
+          final items = deleted
+              ? const <Map<String, Object?>>[]
+              : [
+                  {
+                    'id': 601,
+                    'tx_date': '2026-12-18',
+                    'tx_time': '12:10:00',
+                    'tx_type': 'expense',
+                    'category': '미분류',
+                    'subcategory': '',
+                    'merchant': '진짜진감자탕',
+                    'amount': -9000,
+                    'currency': 'KRW',
+                    'payment_method_name': '원더카드2.0 FREE',
+                    'memo': '[자동수집] · 원더카드2.0 FREE(3*4*) · 누적 180,680원',
+                    'is_fixed': false,
+                    'installment_months': 1,
+                    'installment_current': 1,
+                    'is_excluded': false,
+                  },
+                ];
+          return http.Response(
+            jsonEncode({
+              'total': items.length,
+              'signedSum': deleted ? 0 : -9000,
+              'limit': 100,
+              'offset': 0,
+              'items': items,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/fin/transactions/601' && req.method == 'DELETE') {
+          deleted = true;
+          return http.Response(
+            jsonEncode({'deletedId': 601}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FinTransactionsTab(
+              api: api,
+              isActive: true,
+              selectedMonth: '2026-12',
+              initialCategory: null,
+              initialMethod: null,
+              refreshToken: 0,
+              availableCategories: const ['식사', '미분류'],
+              onClearExternalFilters: () {},
+              onDataMutated: () => mutatedCount += 1,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('진짜진감자탕'), findsOneWidget);
+      expect(find.textContaining('[자동수집]'), findsNothing);
+      expect(find.textContaining('누적 180,680원'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey<String>('fin_tx_delete_601')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(deleted, isTrue);
+      expect(mutatedCount, 1);
+      expect(find.text('진짜진감자탕'), findsNothing);
+      expect(find.text('진짜진감자탕 내역을 삭제했습니다.'), findsOneWidget);
+    },
+  );
 }
+
+
 

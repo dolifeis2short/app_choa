@@ -46,6 +46,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
   FinAssetsData? _assets;
   bool _loading = false;
   bool _loadedOnce = false;
+  int _loadSeq = 0;
   String? _error;
 
   @override
@@ -59,17 +60,19 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
   @override
   void didUpdateWidget(covariant FinSummaryTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((!oldWidget.isActive && widget.isActive && !_loadedOnce) ||
-        oldWidget.selectedMonth != widget.selectedMonth ||
-        oldWidget.refreshToken != widget.refreshToken) {
-      if (widget.isActive) {
+    final changed = oldWidget.selectedMonth != widget.selectedMonth ||
+        oldWidget.refreshToken != widget.refreshToken;
+    if (widget.isActive) {
+      if ((!oldWidget.isActive && !_loadedOnce) || changed) {
         _load();
       }
+    } else if (changed) {
+      _loadedOnce = false;
     }
   }
 
   Future<void> _load() async {
-    if (_loading) return;
+    final seq = ++_loadSeq;
     setState(() {
       _loading = true;
       _error = null;
@@ -88,7 +91,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
               loans: [],
             )),
       ]);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       final dash = results[0] as FinDashboardData;
       final assets = results[1] as FinAssetsData;
       setState(() {
@@ -98,10 +101,10 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
       });
       widget.onDashboardLoaded?.call(dash);
     } on ChoaApiException catch (ex) {
-      if (!mounted || ex.isUnauthorized) return;
+      if (!mounted || seq != _loadSeq || ex.isUnauthorized) return;
       setState(() => _error = ex.message);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && seq == _loadSeq) setState(() => _loading = false);
     }
   }
 

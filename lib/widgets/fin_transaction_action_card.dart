@@ -16,6 +16,7 @@ class FinTransactionActionCard extends StatelessWidget {
     required this.onDelete,
     this.showDate = true,
     this.showTime = false,
+    this.isBusy = false,
   });
 
   final FinTransactionItem tx;
@@ -25,6 +26,7 @@ class FinTransactionActionCard extends StatelessWidget {
   final VoidCallback onDelete;
   final bool showDate;
   final bool showTime;
+  final bool isBusy;
 
   @override
   Widget build(BuildContext context) {
@@ -41,6 +43,8 @@ class FinTransactionActionCard extends StatelessWidget {
       if (showTime && timeShort.isNotEmpty) timeShort,
     ];
 
+    final displayMemo = formatFinDisplayMemo(tx.memo);
+
     final dangerColor =
         isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
 
@@ -54,7 +58,7 @@ class FinTransactionActionCard extends StatelessWidget {
             // Top section: color bar, merchant + meta, signed amount
             InkWell(
               borderRadius: BorderRadius.circular(10),
-              onTap: onEdit,
+              onTap: isBusy ? null : onEdit,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -115,9 +119,9 @@ class FinTransactionActionCard extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (tx.memo.isNotEmpty)
+                        if (displayMemo.isNotEmpty)
                           Text(
-                            tx.memo,
+                            displayMemo,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
@@ -167,7 +171,7 @@ class FinTransactionActionCard extends StatelessWidget {
                     child: InkWell(
                       key: ValueKey<String>('fin_tx_cat_${tx.id}'),
                       borderRadius: BorderRadius.circular(9),
-                      onTap: onChangeCategory,
+                      onTap: isBusy ? null : onChangeCategory,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 9,
@@ -204,12 +208,22 @@ class FinTransactionActionCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 16,
-                              color: cs.onSurfaceVariant,
-                            ),
+                            const SizedBox(width: 4),
+                            if (isBusy)
+                              SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: cs.primary,
+                                ),
+                              )
+                            else
+                              Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 16,
+                                color: cs.onSurfaceVariant,
+                              ),
                           ],
                         ),
                       ),
@@ -222,21 +236,21 @@ class FinTransactionActionCard extends StatelessWidget {
                   label: tx.isExcluded ? '복원' : '제외',
                   color: tx.isExcluded ? cs.primary : cs.onSurfaceVariant,
                   highlighted: tx.isExcluded,
-                  onTap: onToggleExclude,
+                  onTap: isBusy ? null : onToggleExclude,
                 ),
                 const SizedBox(width: 5),
                 _InlineActionPill(
                   key: ValueKey<String>('fin_tx_edit_${tx.id}'),
                   label: '수정',
                   color: cs.onSurface,
-                  onTap: onEdit,
+                  onTap: isBusy ? null : onEdit,
                 ),
                 const SizedBox(width: 5),
                 _InlineActionPill(
                   key: ValueKey<String>('fin_tx_delete_${tx.id}'),
                   label: '삭제',
                   color: dangerColor,
-                  onTap: onDelete,
+                  onTap: isBusy ? null : onDelete,
                 ),
               ],
             ),
@@ -258,7 +272,7 @@ class _InlineActionPill extends StatelessWidget {
 
   final String label;
   final Color color;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool highlighted;
 
   @override

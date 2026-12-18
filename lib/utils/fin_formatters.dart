@@ -67,6 +67,29 @@ String formatMonthLabel(String ym) {
   return ym;
 }
 
+/// Filters out noisy auto-captured card/cumulative metadata
+/// (e.g. "[자동수집] · 원더카드2.0 FREE(3*4*) · 누적 180,680원")
+/// while preserving any genuine user-written memo text.
+String formatFinDisplayMemo(String memo) {
+  final raw = memo.replaceAll('[명세서병합]', '').trim();
+  if (raw.isEmpty) return '';
+  if (!raw.startsWith('[자동수집')) return raw;
+  final parts = raw
+      .split(RegExp(r'\s*·\s*'))
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .where((p) {
+        if (p.startsWith('[자동수집')) return false;
+        if (RegExp(r'\(\d+\*\d+\*\)$').hasMatch(p)) return false;
+        if (RegExp(r'^카드\s+\d+\*\d+\*$').hasMatch(p)) return false;
+        if (RegExp(r'^누적\s+[\d,]+원$').hasMatch(p)) return false;
+        if (RegExp(r'^\d+개월\s*할부$').hasMatch(p)) return false;
+        return true;
+      })
+      .toList();
+  return parts.join(' · ');
+}
+
 const Map<String, Color> kFinCategoryColors = {
   '식사': Color(0xFF3182F6),
   '카페/간식': Color(0xFFF59E0B),

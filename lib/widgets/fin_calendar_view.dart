@@ -34,6 +34,7 @@ class FinCalendarView extends StatelessWidget {
     required this.onRefresh,
     this.onPickMonth,
     this.onJumpToday,
+    this.busyTxIds = const <int>{},
   });
 
   final String yearMonth;
@@ -51,6 +52,7 @@ class FinCalendarView extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final VoidCallback? onPickMonth;
   final VoidCallback? onJumpToday;
+  final Set<int> busyTxIds;
 
   static ({int year, int month}) parseYearMonth(String ym) {
     final parts = ym.split('-');
@@ -491,6 +493,7 @@ class FinCalendarView extends StatelessWidget {
                 tx: selectedItems[i],
                 showDate: false,
                 showTime: true,
+                isBusy: busyTxIds.contains(selectedItems[i].id),
                 onChangeCategory: () => onChangeCategory(selectedItems[i]),
                 onToggleExclude: () => onToggleExclude(selectedItems[i]),
                 onEdit: () => onEditTransaction(selectedItems[i]),

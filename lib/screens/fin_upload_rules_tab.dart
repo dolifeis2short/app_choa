@@ -76,9 +76,13 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
   @override
   void didUpdateWidget(covariant FinUploadRulesTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((!oldWidget.isActive && widget.isActive && !_loadedOnce) ||
-        oldWidget.refreshToken != widget.refreshToken) {
-      if (widget.isActive) _load();
+    final changed = oldWidget.refreshToken != widget.refreshToken;
+    if (widget.isActive) {
+      if ((!oldWidget.isActive && !_loadedOnce) || changed) {
+        _load();
+      }
+    } else if (changed) {
+      _loadedOnce = false;
     }
   }
 
