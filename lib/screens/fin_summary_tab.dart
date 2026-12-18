@@ -106,69 +106,344 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
   Future<void> _editBudgetDialog() async {
     final dash = _dashboard;
     if (dash == null) return;
-    final ctrl = TextEditingController(text: '${dash.budget.monthlyBudget}');
-    final targetMonth = dash.month == 'ALL' ? 'DEFAULT' : dash.month;
+    final totalCtrl = TextEditingController(text: '${dash.budget.monthlyBudget}');
+    final newAmtCtrl = TextEditingController();
+    final catCtrls = <String, TextEditingController>{
+      for (final entry in dash.budget.categoryBudgets.entries)
+        entry.key: TextEditingController(text: '${entry.value}'),
+    };
+    final allCats = <String>[
+      ...{
+        ...dash.availableCategories,
+        ...kFinDefaultCategories,
+      }.where((c) => c != '미분류'),
+    ];
+    String selectedScope =
+        dash.month != 'ALL' && dash.budget.isCustomForMonth ? 'MONTH' : 'DEFAULT';
+    String nextNewCat = allCats.firstWhere(
+      (c) => !catCtrls.containsKey(c),
+      orElse: () => allCats.first,
+    );
 
-    final saved = await showModalBottomSheet<int>(
+    final result = await showModalBottomSheet<
+        ({String yearMonth, int monthlyBudget, Map<String, int> categoryBudgets})>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) {
-        final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottomInset),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '월 목표 예산 설정 (${targetMonth == 'DEFAULT' ? '기본' : targetMonth})',
-                style: Theme.of(ctx)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrl,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: '목표 예산 (원)',
-                  hintText: '예: 2500000',
-                  suffixText: '원',
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final theme = Theme.of(ctx);
+            final cs = theme.colorScheme;
+            final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+            final unusedCats =
+                allCats.where((c) => !catCtrls.containsKey(c)).toList();
+            final dropdownCats = unusedCats.isNotEmpty ? unusedCats : allCats;
+            if (!dropdownCats.contains(nextNewCat)) {
+              nextNewCat = dropdownCats.first;
+            }
+
+            void addCategoryLimit() {
+              final amt = int.tryParse(
+                newAmtCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+              );
+              if (amt == null || amt <= 0) return;
+              setModalState(() {
+                final existing = catCtrls[nextNewCat];
+                if (existing != null) {
+                  existing.text = '$amt';
+                } else {
+                  catCtrls[nextNewCat] = TextEditingController(text: '$amt');
+                }
+                newAmtCtrl.clear();
+              });
+            }
+
+            void applyPresets() {
+              const presets = {'식사': 500000, '쇼핑': 300000, '카페/간식': 100000};
+              setModalState(() {
+                presets.forEach((cat, amt) {
+                  catCtrls.putIfAbsent(
+                    cat,
+                    () => TextEditingController(text: '$amt'),
+                  );
+                });
+              });
+            }
+
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+                ),
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(18, 4, 18, 18 + bottomInset),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '예산 · 카테고리별 월 한도 설정',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('매월 공통'),
+                            selected: selectedScope == 'DEFAULT',
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) =>
+                                setModalState(() => selectedScope = 'DEFAULT'),
+                          ),
+                          if (dash.month != 'ALL')
+                            ChoiceChip(
+                              label: Text('${dash.month}만 적용'),
+                              selected: selectedScope == 'MONTH',
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) =>
+                                  setModalState(() => selectedScope = 'MONTH'),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: totalCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: '월 총 목표 예산 (원)',
+                          hintText: '예: 2500000',
+                          suffixText: '원',
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '카테고리별 월 한도 (80%·100% 경고)',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: applyPresets,
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                            ),
+                            child: const Text(
+                              '추천 채우기',
+                              style: TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (catCtrls.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            '예: 식사 50만 · 쇼핑 30만 · 카페/간식 10만처럼 한도를 설정하면 80%·100% 도달 시 경고 배지가 표시됩니다.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      else
+                        for (final entry in catCtrls.entries.toList())
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 9,
+                                  height: 9,
+                                  decoration: BoxDecoration(
+                                    color: finCategoryColor(entry.key, 0),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 82,
+                                  child: Text(
+                                    entry.key,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: entry.value,
+                                    keyboardType: TextInputType.number,
+                                    textAlign: TextAlign.right,
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      suffixText: '원',
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: '한도 삭제',
+                                  visualDensity: VisualDensity.compact,
+                                  iconSize: 18,
+                                  onPressed: () {
+                                    setModalState(() {
+                                      catCtrls.remove(entry.key)?.dispose();
+                                    });
+                                  },
+                                  icon: Icon(
+                                    Icons.close_rounded,
+                                    color: cs.error,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: DropdownButtonFormField<String>(
+                              initialValue: nextNewCat,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 8,
+                                ),
+                              ),
+                              items: [
+                                for (final c in dropdownCats)
+                                  DropdownMenuItem(
+                                    value: c,
+                                    child: Text(
+                                      c,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setModalState(() => nextNewCat = v);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 5,
+                            child: TextField(
+                              controller: newAmtCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                hintText: '월 한도 (원)',
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 9,
+                                ),
+                              ),
+                              onSubmitted: (_) => addCategoryLimit(),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton.filledTonal(
+                            tooltip: '카테고리 한도 추가',
+                            onPressed: addCategoryLimit,
+                            icon: const Icon(Icons.add_rounded, size: 20),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: () {
+                          final totalParsed = int.tryParse(
+                            totalCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                          );
+                          if (totalParsed == null || totalParsed <= 0) return;
+
+                          final catMap = <String, int>{};
+                          catCtrls.forEach((cat, ctrl) {
+                            final v = int.tryParse(
+                              ctrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                            );
+                            if (v != null && v > 0) {
+                              catMap[cat] = v;
+                            }
+                          });
+                          final pendingAmt = int.tryParse(
+                            newAmtCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                          );
+                          if (pendingAmt != null && pendingAmt > 0) {
+                            catMap[nextNewCat] = pendingAmt;
+                          }
+
+                          final ym = selectedScope == 'MONTH' &&
+                                  dash.month != 'ALL'
+                              ? dash.month
+                              : 'DEFAULT';
+                          Navigator.of(ctx).pop((
+                            yearMonth: ym,
+                            monthlyBudget: totalParsed,
+                            categoryBudgets: catMap,
+                          ));
+                        },
+                        child: const Text('예산 · 한도 저장'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 14),
-              FilledButton(
-                onPressed: () {
-                  final parsed = int.tryParse(
-                    ctrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
-                  );
-                  if (parsed != null && parsed > 0) {
-                    Navigator.of(ctx).pop(parsed);
-                  }
-                },
-                child: const Text('예산 저장'),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
-    ctrl.dispose();
 
-    if (saved == null || !mounted) return;
+    totalCtrl.dispose();
+    newAmtCtrl.dispose();
+    for (final c in catCtrls.values) {
+      c.dispose();
+    }
+
+    if (result == null || !mounted) return;
     try {
       await widget.api.updateFinBudget(
-        yearMonth: targetMonth,
-        monthlyBudget: saved,
+        yearMonth: result.yearMonth,
+        monthlyBudget: result.monthlyBudget,
+        categoryBudgets: result.categoryBudgets,
       );
       widget.onDataMutated();
       await _load();
       if (mounted) {
+        final limitCount = result.categoryBudgets.length;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('목표 예산을 ${formatKrw(saved)}으로 저장했습니다.')),
+          SnackBar(
+            content: Text(
+              '목표 예산 ${formatKrw(result.monthlyBudget)}'
+              '${limitCount > 0 ? ' · 카테고리 한도 $limitCount개' : ''} 저장됨',
+            ),
+          ),
         );
       }
     } on ChoaApiException catch (ex) {
@@ -210,6 +485,10 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
           else if (dash != null) ...[
             const SizedBox(height: 10),
             _buildHeroBudgetCard(dash, theme, cs),
+            if (dash.month != 'ALL' && dash.budgetAlerts.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _buildBudgetAlertCard(dash, theme, cs),
+            ],
             const SizedBox(height: 12),
             _buildKpiGrid(dash, theme, cs),
             const SizedBox(height: 12),
@@ -223,6 +502,113 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
               _buildAssetsCard(_assets!, theme, cs),
             ],
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBudgetAlertCard(
+    FinDashboardData dash,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    final alerts = dash.budgetAlerts;
+    final exceededCount = alerts.where((a) => a.isExceeded).length;
+    final warningCount = alerts.where((a) => a.isWarning).length;
+    final hasExceeded = exceededCount > 0;
+    final accent =
+        hasExceeded ? const Color(0xFFDC2626) : const Color(0xFFD97706);
+
+    final parts = <String>[
+      if (exceededCount > 0) '초과 $exceededCount건',
+      if (warningCount > 0) '80% 주의 $warningCount건',
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.42)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                hasExceeded
+                    ? Icons.error_outline_rounded
+                    : Icons.warning_amber_rounded,
+                size: 19,
+                color: accent,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '예산 한도 경고 · ${parts.join(' · ')}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: _editBudgetDialog,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  foregroundColor: accent,
+                ),
+                child: const Text('한도 수정', style: TextStyle(fontSize: 12.5)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final a in alerts)
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: a.isTotal
+                      ? null
+                      : () => widget.onFilterTransactions(category: a.category),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cs.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: (a.isExceeded
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFFD97706))
+                            .withValues(alpha: 0.48),
+                      ),
+                    ),
+                    child: Text(
+                      '${a.category} ${a.isExceeded ? '초과' : '주의'} '
+                      '${a.ratioPct.toStringAsFixed(0)}% '
+                      '(${formatCompactKrw(a.spent)}/${formatCompactKrw(a.limit)})',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: a.isExceeded
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFFD97706),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -545,6 +931,10 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
     ColorScheme cs,
   ) {
     final cats = dash.categories;
+    final limitStatuses = dash.month == 'ALL'
+        ? const <FinCategoryBudgetStatus>[]
+        : dash.categoryBudgetStatuses;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -560,11 +950,14 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                   ),
                 ),
                 const Spacer(),
-                Text(
-                  '항목 탭 시 내역 필터',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+                TextButton.icon(
+                  onPressed: _editBudgetDialog,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                   ),
+                  icon: const Icon(Icons.speed_rounded, size: 16),
+                  label: const Text('한도 설정', style: TextStyle(fontSize: 12.5)),
                 ),
               ],
             ),
@@ -650,15 +1043,30 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            '${cats[i].category} (${cats[i].count})',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '${cats[i].category} (${cats[i].count})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              if (cats[i].budgetStatus == 'exceeded' ||
+                                  cats[i].budgetStatus == 'warning') ...[
+                                const SizedBox(width: 6),
+                                _CategoryLimitPill(
+                                  status: cats[i].budgetStatus!,
+                                  pct: cats[i].budgetPct ?? 80,
+                                ),
+                              ],
+                            ],
                           ),
                         ),
+                        const SizedBox(width: 6),
                         Text(
                           '${cats[i].sharePct.toStringAsFixed(1)}%',
                           style: theme.textTheme.labelSmall?.copyWith(
@@ -666,7 +1074,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Text(
                           formatKrw(cats[i].amount),
                           style: theme.textTheme.bodySmall?.copyWith(
@@ -679,6 +1087,107 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                   ),
                 ),
             ],
+            if (limitStatuses.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Divider(
+                height: 1,
+                color: cs.outlineVariant.withValues(alpha: 0.45),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text(
+                    '카테고리별 월 한도',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '80% 주의 · 100% 초과',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              for (var i = 0; i < limitStatuses.length; i++)
+                _buildCategoryLimitBarRow(limitStatuses[i], i, theme, cs),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryLimitBarRow(
+    FinCategoryBudgetStatus st,
+    int index,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    final barColor = st.isExceeded
+        ? const Color(0xFFDC2626)
+        : st.isWarning
+            ? const Color(0xFFD97706)
+            : const Color(0xFF16A34A);
+    final clamped = (st.ratioPct / 100).clamp(0.0, 1.0);
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => widget.onFilterTransactions(category: st.category),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: finCategoryColor(st.category, index),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    st.category,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _CategoryLimitPill(status: st.status, pct: st.ratioPct),
+                const Spacer(),
+                Text(
+                  '${formatCompactKrw(st.spent)} / ${formatCompactKrw(st.limit)}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: st.isExceeded || st.isWarning
+                        ? barColor
+                        : cs.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: clamped,
+                minHeight: 6,
+                backgroundColor: cs.surfaceContainerHighest,
+                valueColor: AlwaysStoppedAnimation<Color>(barColor),
+              ),
+            ),
           ],
         ),
       ),
@@ -1118,5 +1627,48 @@ class _DonutChartPainter extends CustomPainter {
   bool shouldRepaint(covariant _DonutChartPainter oldDelegate) {
     return oldDelegate.segments != segments ||
         oldDelegate.trackColor != trackColor;
+  }
+}
+
+class _CategoryLimitPill extends StatelessWidget {
+  const _CategoryLimitPill({
+    required this.status,
+    required this.pct,
+  });
+
+  final String status;
+  final double pct;
+
+  @override
+  Widget build(BuildContext context) {
+    final isExceeded = status == 'exceeded';
+    final isWarning = status == 'warning';
+    final color = isExceeded
+        ? const Color(0xFFDC2626)
+        : isWarning
+            ? const Color(0xFFD97706)
+            : const Color(0xFF16A34A);
+    final label = isExceeded
+        ? '초과 ${pct.toStringAsFixed(0)}%'
+        : isWarning
+            ? '주의 ${pct.toStringAsFixed(0)}%'
+            : '${pct.toStringAsFixed(0)}%';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          color: color,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
   }
 }

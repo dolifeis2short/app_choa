@@ -116,12 +116,16 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab> {
       final parts = <String>[
         '총 ${result.totalRows}건',
         '신규 ${result.insertedRows}건',
+        if (result.mergedRows > 0) '자동수집 병합 ${result.mergedRows}건',
         '중복 차단 ${result.skippedRows}건',
         if (result.autoClassified > 0) '자동분류 ${result.autoClassified}건',
         if (result.netWorthSaved > 0) '순자산 ${result.netWorthSaved}건',
       ];
+      final alertPart = result.budgetAlerts.isNotEmpty
+          ? ' · 경고: ${result.budgetAlerts.map((a) => '${a.category} ${a.ratioPct.toStringAsFixed(0)}%').join(', ')}'
+          : '';
       setState(() {
-        _notice = '${result.filename} 업로드 완료 (${parts.join(' · ')})';
+        _notice = '${result.filename} 업로드 완료 (${parts.join(' · ')})$alertPart';
       });
       widget.onDataMutated();
       await _load();
@@ -240,7 +244,7 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '뱅크샐러드 엑셀(.xlsx) 또는 카드사 명세서(.csv)를 선택하면 중복 거래를 자동 차단하고 Neon DB에 바로 반영합니다.',
+                    '뱅크샐러드 엑셀(.xlsx) 또는 카드사 명세서(.csv)를 선택하면 기존 [자동수집] 알림 거래와 같은 날짜·금액·유사 가맹점을 자동 병합하고 중복 거래를 차단합니다.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: cs.onSurfaceVariant,
                     ),
@@ -428,7 +432,7 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab> {
                                     ),
                                   ),
                                   Text(
-                                    '${imp.periodStart ?? '-'} ~ ${imp.periodEnd ?? '-'} · 신규 ${imp.insertedRows}건 / 중복 ${imp.skippedRows}건',
+                                    '${imp.periodStart ?? '-'} ~ ${imp.periodEnd ?? '-'} · 신규 ${imp.insertedRows}건${imp.mergedRows > 0 ? ' · 병합 ${imp.mergedRows}건' : ''} / 중복 ${imp.skippedRows}건',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.labelSmall?.copyWith(

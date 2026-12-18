@@ -246,6 +246,21 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
       );
     }
 
+    if (path == '/api/fin/budget' && req.method == 'PUT') {
+      seenHosts['/api/fin/budget'] = req.url.host;
+      return http.Response(
+        req.body.isNotEmpty
+            ? req.body
+            : jsonEncode({
+                'yearMonth': '2026-12',
+                'monthlyBudget': 2500000,
+                'categoryBudgets': {'식사': 500000, '쇼핑': 300000},
+              }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
     if (path == '/api/fin/dashboard') {
       return http.Response(
         jsonEncode({
@@ -254,7 +269,54 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
             {'month': '2026-12', 'count': 12},
             {'month': '2026-11', 'count': 18},
           ],
-          'budget': {'yearMonth': '2026-12', 'monthlyBudget': 2500000},
+          'budget': {
+            'yearMonth': '2026-12',
+            'monthlyBudget': 2500000,
+            'isCustomForMonth': false,
+            'categoryBudgets': {'식사': 500000, '쇼핑': 300000},
+          },
+          'categoryBudgetStatuses': [
+            {
+              'category': '식사',
+              'spent': 520000,
+              'limit': 500000,
+              'remaining': -20000,
+              'ratioPct': 104.0,
+              'status': 'exceeded',
+              'isTotal': false,
+            },
+            {
+              'category': '쇼핑',
+              'spent': 255000,
+              'limit': 300000,
+              'remaining': 45000,
+              'ratioPct': 85.0,
+              'status': 'warning',
+              'isTotal': false,
+            },
+          ],
+          'budgetAlerts': [
+            {
+              'category': '식사',
+              'spent': 520000,
+              'limit': 500000,
+              'remaining': -20000,
+              'ratioPct': 104.0,
+              'status': 'exceeded',
+              'threshold': 100,
+              'isTotal': false,
+            },
+            {
+              'category': '쇼핑',
+              'spent': 255000,
+              'limit': 300000,
+              'remaining': 45000,
+              'ratioPct': 85.0,
+              'status': 'warning',
+              'threshold': 80,
+              'isTotal': false,
+            },
+          ],
           'kpi': {
             'totalExpense': 1320000,
             'totalIncome': 4500000,
@@ -279,12 +341,24 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
               'amount': 520000,
               'count': 5,
               'sharePct': 39.4,
+              'budgetLimit': 500000,
+              'budgetPct': 104.0,
+              'budgetStatus': 'exceeded',
             },
             {
               'category': '주거/통신',
               'amount': 420000,
               'count': 2,
               'sharePct': 31.8,
+            },
+            {
+              'category': '쇼핑',
+              'amount': 255000,
+              'count': 3,
+              'sharePct': 19.3,
+              'budgetLimit': 300000,
+              'budgetPct': 85.0,
+              'budgetStatus': 'warning',
             },
           ],
           'methods': [
@@ -328,7 +402,7 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
           'allPaymentMethods': [
             {'name': '신한카드', 'method_type': 'credit_card', 'color': '#3182f6'},
           ],
-          'availableCategories': ['식사', '카페/간식', '주거/통신', '구독/고정비', '미분류'],
+          'availableCategories': ['식사', '쇼핑', '카페/간식', '주거/통신', '구독/고정비', '미분류'],
         }),
         200,
         headers: {'content-type': 'application/json; charset=utf-8'},
@@ -450,7 +524,8 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
               'filename': 'banksalad_202612.xlsx',
               'source_type': 'banksalad_xlsx',
               'total_rows': 120,
-              'inserted_rows': 118,
+              'inserted_rows': 115,
+              'merged_rows': 3,
               'skipped_rows': 2,
               'period_start': '2026-11-01',
               'period_end': '2026-12-15',
@@ -641,7 +716,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.6'), findsOneWidget);
+    expect(find.text('v1.0.7'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -653,9 +728,9 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.6 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows v1.0.7 in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.6')),
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.7')),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
@@ -717,7 +792,23 @@ void main() {
     expect(seenHosts['/api/fin/assets'], 'fin.choa.info');
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.text('1,320,000원'), findsOneWidget);
+    expect(find.text('예산 한도 경고 · 초과 1건 · 80% 주의 1건'), findsOneWidget);
     expect(find.text('카테고리별 지출'), findsOneWidget);
+
+    // Verify category budget limit bars & open upgraded settings sheet on S24 with zero overflow
+    await tester.drag(find.byType(ListView).last, const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(find.text('카테고리별 월 한도'), findsOneWidget);
+    expect(find.text('초과 104%'), findsAtLeastNWidgets(1));
+    expect(find.text('주의 85%'), findsAtLeastNWidgets(1));
+
+    await tester.tap(find.text('한도 설정'));
+    await tester.pumpAndSettle();
+    expect(find.text('예산 · 카테고리별 월 한도 설정'), findsOneWidget);
+    expect(find.text('추천 채우기'), findsOneWidget);
+    await tester.tap(find.text('예산 · 한도 저장'));
+    await tester.pumpAndSettle();
+    expect(seenHosts['/api/fin/budget'], 'fin.choa.info');
 
     // Fin Tab 2: 내역 (with month/category/method filters)
     await tester.tap(
@@ -769,6 +860,7 @@ void main() {
     expect(seenHosts['/api/fin/imports'], 'fin.choa.info');
     expect(find.text('엑셀(.xlsx) / CSV 파일 선택'), findsOneWidget);
     expect(find.text('banksalad_202612.xlsx'), findsOneWidget);
+    expect(find.textContaining('병합 3건'), findsOneWidget);
     expect(find.text('스타벅스 → 카페/간식'), findsOneWidget);
 
     // Switch top menu -> Doc (Native 4-tab UI calling doc.choa.info)

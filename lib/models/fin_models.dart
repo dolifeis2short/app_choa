@@ -29,19 +29,78 @@ class FinMonthOption {
   }
 }
 
+Map<String, int> _parseIntMap(dynamic raw) {
+  if (raw is! Map) return const {};
+  final out = <String, int>{};
+  raw.forEach((key, value) {
+    final k = key.toString().trim();
+    final v = _toInt(value);
+    if (k.isNotEmpty && v > 0) {
+      out[k] = v;
+    }
+  });
+  return out;
+}
+
 class FinBudgetInfo {
   const FinBudgetInfo({
     required this.yearMonth,
     required this.monthlyBudget,
+    this.isCustomForMonth = false,
+    this.categoryBudgets = const {},
   });
 
   final String yearMonth;
   final int monthlyBudget;
+  final bool isCustomForMonth;
+  final Map<String, int> categoryBudgets;
 
   factory FinBudgetInfo.fromJson(Map<String, dynamic> json) {
     return FinBudgetInfo(
       yearMonth: (json['yearMonth'] ?? json['year_month'] ?? 'DEFAULT').toString(),
       monthlyBudget: _toInt(json['monthlyBudget'] ?? json['monthly_budget'], 2500000),
+      isCustomForMonth: json['isCustomForMonth'] == true,
+      categoryBudgets: _parseIntMap(
+        json['categoryBudgets'] ?? json['category_budgets'],
+      ),
+    );
+  }
+}
+
+class FinCategoryBudgetStatus {
+  const FinCategoryBudgetStatus({
+    required this.category,
+    required this.spent,
+    required this.limit,
+    required this.remaining,
+    required this.ratioPct,
+    required this.status,
+    this.isTotal = false,
+    this.threshold,
+  });
+
+  final String category;
+  final int spent;
+  final int limit;
+  final int remaining;
+  final double ratioPct;
+  final String status; // ok | warning | exceeded
+  final bool isTotal;
+  final int? threshold; // 80 | 100
+
+  bool get isExceeded => status == 'exceeded';
+  bool get isWarning => status == 'warning';
+
+  factory FinCategoryBudgetStatus.fromJson(Map<String, dynamic> json) {
+    return FinCategoryBudgetStatus(
+      category: (json['category'] ?? '').toString(),
+      spent: _toInt(json['spent']),
+      limit: _toInt(json['limit']),
+      remaining: _toInt(json['remaining']),
+      ratioPct: _toDouble(json['ratioPct']) ?? 0.0,
+      status: (json['status'] ?? 'ok').toString(),
+      isTotal: json['isTotal'] == true,
+      threshold: json['threshold'] != null ? _toInt(json['threshold']) : null,
     );
   }
 }
@@ -52,19 +111,29 @@ class FinCategoryStat {
     required this.amount,
     required this.count,
     required this.sharePct,
+    this.budgetLimit,
+    this.budgetPct,
+    this.budgetStatus,
   });
 
   final String category;
   final int amount;
   final int count;
   final double sharePct;
+  final int? budgetLimit;
+  final double? budgetPct;
+  final String? budgetStatus; // ok | warning | exceeded
 
   factory FinCategoryStat.fromJson(Map<String, dynamic> json) {
+    final rawLimit = json['budgetLimit'];
     return FinCategoryStat(
       category: (json['category'] ?? '미분류').toString(),
       amount: _toInt(json['amount']),
       count: _toInt(json['count']),
       sharePct: _toDouble(json['sharePct']) ?? 0.0,
+      budgetLimit: rawLimit != null ? _toInt(rawLimit) : null,
+      budgetPct: _toDouble(json['budgetPct']),
+      budgetStatus: json['budgetStatus']?.toString(),
     );
   }
 }
@@ -248,6 +317,8 @@ class FinDashboardData {
     required this.recurringMerchants,
     required this.allPaymentMethodNames,
     required this.availableCategories,
+    this.categoryBudgetStatuses = const [],
+    this.budgetAlerts = const [],
   });
 
   final String month;
@@ -261,6 +332,8 @@ class FinDashboardData {
   final List<FinRecurringMerchant> recurringMerchants;
   final List<String> allPaymentMethodNames;
   final List<String> availableCategories;
+  final List<FinCategoryBudgetStatus> categoryBudgetStatuses;
+  final List<FinCategoryBudgetStatus> budgetAlerts;
 
   factory FinDashboardData.fromJson(Map<String, dynamic> json) {
     final rawMonths = (json['months'] as List<dynamic>?) ?? const [];
@@ -271,6 +344,9 @@ class FinDashboardData {
     final rawRecurring = (json['recurringMerchants'] as List<dynamic>?) ?? const [];
     final rawAllMethods = (json['allPaymentMethods'] as List<dynamic>?) ?? const [];
     final rawAvailCats = (json['availableCategories'] as List<dynamic>?) ?? const [];
+    final rawCatBudgets =
+        (json['categoryBudgetStatuses'] as List<dynamic>?) ?? const [];
+    final rawAlerts = (json['budgetAlerts'] as List<dynamic>?) ?? const [];
 
     return FinDashboardData(
       month: (json['month'] ?? '').toString(),
@@ -320,6 +396,14 @@ class FinDashboardData {
           .where((s) => s.isNotEmpty)
           .toList(),
       availableCategories: rawAvailCats.map((e) => e.toString()).toList(),
+      categoryBudgetStatuses: rawCatBudgets
+          .whereType<Map<String, dynamic>>()
+          .map(FinCategoryBudgetStatus.fromJson)
+          .toList(),
+      budgetAlerts: rawAlerts
+          .whereType<Map<String, dynamic>>()
+          .map(FinCategoryBudgetStatus.fromJson)
+          .toList(),
     );
   }
 }
@@ -447,6 +531,7 @@ class FinImportLogItem {
     required this.sourceType,
     required this.totalRows,
     required this.insertedRows,
+    this.mergedRows = 0,
     required this.skippedRows,
     this.periodStart,
     this.periodEnd,
@@ -458,6 +543,7 @@ class FinImportLogItem {
   final String sourceType;
   final int totalRows;
   final int insertedRows;
+  final int mergedRows;
   final int skippedRows;
   final String? periodStart;
   final String? periodEnd;
@@ -470,6 +556,7 @@ class FinImportLogItem {
       sourceType: (json['source_type'] ?? json['sourceType'] ?? '').toString(),
       totalRows: _toInt(json['total_rows'] ?? json['totalRows']),
       insertedRows: _toInt(json['inserted_rows'] ?? json['insertedRows']),
+      mergedRows: _toInt(json['merged_rows'] ?? json['mergedRows']),
       skippedRows: _toInt(json['skipped_rows'] ?? json['skippedRows']),
       periodStart: (json['period_start'] ?? json['periodStart'])?.toString(),
       periodEnd: (json['period_end'] ?? json['periodEnd'])?.toString(),
@@ -485,11 +572,13 @@ class FinImportResult {
     required this.sourceType,
     required this.totalRows,
     required this.insertedRows,
+    this.mergedRows = 0,
     required this.skippedRows,
     required this.autoClassified,
     required this.netWorthSaved,
     this.periodStart,
     this.periodEnd,
+    this.budgetAlerts = const [],
   });
 
   final int importId;
@@ -497,24 +586,32 @@ class FinImportResult {
   final String sourceType;
   final int totalRows;
   final int insertedRows;
+  final int mergedRows;
   final int skippedRows;
   final int autoClassified;
   final int netWorthSaved;
   final String? periodStart;
   final String? periodEnd;
+  final List<FinCategoryBudgetStatus> budgetAlerts;
 
   factory FinImportResult.fromJson(Map<String, dynamic> json) {
+    final rawAlerts = (json['budgetAlerts'] as List<dynamic>?) ?? const [];
     return FinImportResult(
       importId: _toInt(json['importId']),
       filename: (json['filename'] ?? '').toString(),
       sourceType: (json['sourceType'] ?? '').toString(),
       totalRows: _toInt(json['totalRows']),
       insertedRows: _toInt(json['insertedRows']),
+      mergedRows: _toInt(json['mergedRows']),
       skippedRows: _toInt(json['skippedRows']),
       autoClassified: _toInt(json['autoClassified']),
       netWorthSaved: _toInt(json['netWorthSaved']),
       periodStart: json['periodStart']?.toString(),
       periodEnd: json['periodEnd']?.toString(),
+      budgetAlerts: rawAlerts
+          .whereType<Map<String, dynamic>>()
+          .map(FinCategoryBudgetStatus.fromJson)
+          .toList(),
     );
   }
 }

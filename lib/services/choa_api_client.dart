@@ -998,6 +998,7 @@ class ChoaApiClient {
   Future<FinBudgetInfo> updateFinBudget({
     required String yearMonth,
     required int monthlyBudget,
+    Map<String, int>? categoryBudgets,
   }) async {
     final json = await _requestJson(
       'PUT',
@@ -1005,6 +1006,7 @@ class ChoaApiClient {
       body: {
         'yearMonth': yearMonth,
         'monthlyBudget': monthlyBudget,
+        if (categoryBudgets != null) 'categoryBudgets': categoryBudgets,
       },
       useFinHost: true,
     );

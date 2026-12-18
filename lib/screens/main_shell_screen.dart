@@ -69,6 +69,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
   String? _finFilterMethod;
   List<FinMonthOption> _finMonths = const [];
   List<String> _finPaymentMethods = const [];
+  int _finAlertCount = 0;
+  bool _finHasExceededAlert = false;
   int _finRefreshToken = 0;
   String _docSelectedCategory = '전체';
   String _docSelectedTag = '';
@@ -335,6 +337,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
             child: _TopServiceSwitcherBar(
               selected: _service,
               onSelected: _selectService,
+              finAlertCount: _finAlertCount,
+              finHasExceededAlert: _finHasExceededAlert,
             ),
           ),
         ),
@@ -404,6 +408,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       _finMonths = dash.months;
                       _finPaymentMethods = dash.allPaymentMethodNames;
                       _finDefaultMonth = dash.month;
+                      _finAlertCount = dash.month == 'ALL'
+                          ? 0
+                          : dash.budgetAlerts.length;
+                      _finHasExceededAlert = dash.month != 'ALL' &&
+                          dash.budgetAlerts.any((a) => a.isExceeded);
                     });
                   },
                 ),
@@ -557,29 +566,45 @@ class _MainShellScreenState extends State<MainShellScreen> {
                             selectedIndex: _finTabIndex,
                             onDestinationSelected: (idx) =>
                                 setState(() => _finTabIndex = idx),
-                            destinations: const [
+                            destinations: [
                               NavigationDestination(
-                                icon: Icon(Icons.pie_chart_outline_rounded),
-                                selectedIcon: Icon(Icons.pie_chart_rounded),
+                                icon: Badge.count(
+                                  count: _finAlertCount,
+                                  isLabelVisible: _finAlertCount > 0,
+                                  backgroundColor: _finHasExceededAlert
+                                      ? const Color(0xFFDC2626)
+                                      : const Color(0xFFD97706),
+                                  child: const Icon(
+                                    Icons.pie_chart_outline_rounded,
+                                  ),
+                                ),
+                                selectedIcon: Badge.count(
+                                  count: _finAlertCount,
+                                  isLabelVisible: _finAlertCount > 0,
+                                  backgroundColor: _finHasExceededAlert
+                                      ? const Color(0xFFDC2626)
+                                      : const Color(0xFFD97706),
+                                  child: const Icon(Icons.pie_chart_rounded),
+                                ),
                                 label: '요약',
                               ),
-                              NavigationDestination(
+                              const NavigationDestination(
                                 icon: Icon(Icons.receipt_long_outlined),
                                 selectedIcon: Icon(Icons.receipt_long_rounded),
                                 label: '내역',
                               ),
-                              NavigationDestination(
+                              const NavigationDestination(
                                 icon: Icon(Icons.event_repeat_outlined),
                                 selectedIcon: Icon(Icons.event_repeat_rounded),
                                 label: '고정비',
                               ),
-                              NavigationDestination(
+                              const NavigationDestination(
                                 icon: Icon(Icons.account_balance_outlined),
                                 selectedIcon:
                                     Icon(Icons.account_balance_rounded),
                                 label: '자산·대출',
                               ),
-                              NavigationDestination(
+                              const NavigationDestination(
                                 icon: Icon(Icons.upload_file_outlined),
                                 selectedIcon: Icon(Icons.upload_file_rounded),
                                 label: '업로드',
@@ -623,10 +648,14 @@ class _TopServiceSwitcherBar extends StatelessWidget {
   const _TopServiceSwitcherBar({
     required this.selected,
     required this.onSelected,
+    this.finAlertCount = 0,
+    this.finHasExceededAlert = false,
   });
 
   final ChoaService selected;
   final ValueChanged<ChoaService> onSelected;
+  final int finAlertCount;
+  final bool finHasExceededAlert;
 
   @override
   Widget build(BuildContext context) {
@@ -679,6 +708,10 @@ class _TopServiceSwitcherBar extends StatelessWidget {
                 icon: items[i].icon,
                 accent: items[i].accent,
                 selected: selected == items[i].service,
+                badgeCount:
+                    items[i].service == ChoaService.fin ? finAlertCount : 0,
+                badgeIsCritical: items[i].service == ChoaService.fin &&
+                    finHasExceededAlert,
                 onTap: () => onSelected(items[i].service),
               ),
             ),
@@ -696,6 +729,8 @@ class _ServiceTabPill extends StatelessWidget {
     required this.accent,
     required this.selected,
     required this.onTap,
+    this.badgeCount = 0,
+    this.badgeIsCritical = false,
   });
 
   final String label;
@@ -703,6 +738,8 @@ class _ServiceTabPill extends StatelessWidget {
   final Color accent;
   final bool selected;
   final VoidCallback onTap;
+  final int badgeCount;
+  final bool badgeIsCritical;
 
   @override
   Widget build(BuildContext context) {
@@ -711,6 +748,9 @@ class _ServiceTabPill extends StatelessWidget {
         ? accent.withValues(alpha: 0.14)
         : cs.surfaceContainerHighest.withValues(alpha: 0.45);
     final fg = selected ? accent : cs.onSurfaceVariant;
+    final badgeColor = badgeIsCritical
+        ? const Color(0xFFDC2626)
+        : const Color(0xFFD97706);
 
     return Material(
       color: bg,
@@ -746,6 +786,29 @@ class _ServiceTabPill extends StatelessWidget {
                   ),
                 ),
               ),
+              if (badgeCount > 0) ...[
+                const SizedBox(width: 3),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4.5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badgeCount > 9 ? '9+' : '$badgeCount',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      height: 1.1,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
