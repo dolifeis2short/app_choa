@@ -120,27 +120,22 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   Center(
                     child: Container(
-                      width: 68,
-                      height: 68,
+                      width: 76,
+                      height: 76,
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [cs.primary, cs.primary.withValues(alpha: 0.72)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(20),
+                        borderRadius: BorderRadius.circular(22),
                         boxShadow: [
                           BoxShadow(
-                            color: cs.primary.withValues(alpha: 0.25),
+                            color: const Color(0xFF141B2A).withValues(alpha: 0.28),
                             blurRadius: 18,
                             offset: const Offset(0, 8),
                           ),
                         ],
                       ),
-                      child: const Icon(
-                        Icons.show_chart_rounded,
-                        size: 36,
-                        color: Colors.white,
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.asset(
+                        'assets/images/choa_app_icon.png',
+                        fit: BoxFit.cover,
                       ),
                     ),
                   ),
