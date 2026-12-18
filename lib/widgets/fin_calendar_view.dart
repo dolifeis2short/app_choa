@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/fin_models.dart';
 import '../utils/fin_formatters.dart';
+import 'fin_transaction_action_card.dart';
 
 /// Daily aggregation for a single calendar cell.
 class _DayAggregate {
@@ -25,7 +26,10 @@ class FinCalendarView extends StatelessWidget {
     required this.onSelectDay,
     required this.onPreviousMonth,
     required this.onNextMonth,
-    required this.onTapTransaction,
+    required this.onChangeCategory,
+    required this.onToggleExclude,
+    required this.onEditTransaction,
+    required this.onDeleteTransaction,
     required this.onAddForDate,
     required this.onRefresh,
     this.onPickMonth,
@@ -39,7 +43,10 @@ class FinCalendarView extends StatelessWidget {
   final ValueChanged<int> onSelectDay;
   final VoidCallback onPreviousMonth;
   final VoidCallback onNextMonth;
-  final ValueChanged<FinTransactionItem> onTapTransaction;
+  final ValueChanged<FinTransactionItem> onChangeCategory;
+  final ValueChanged<FinTransactionItem> onToggleExclude;
+  final ValueChanged<FinTransactionItem> onEditTransaction;
+  final ValueChanged<FinTransactionItem> onDeleteTransaction;
   final ValueChanged<String> onAddForDate;
   final Future<void> Function() onRefresh;
   final VoidCallback? onPickMonth;
@@ -480,9 +487,14 @@ class FinCalendarView extends StatelessWidget {
           else
             for (var i = 0; i < selectedItems.length; i++) ...[
               if (i > 0) const SizedBox(height: 6),
-              _CalendarTxCard(
+              FinTransactionActionCard(
                 tx: selectedItems[i],
-                onTap: () => onTapTransaction(selectedItems[i]),
+                showDate: false,
+                showTime: true,
+                onChangeCategory: () => onChangeCategory(selectedItems[i]),
+                onToggleExclude: () => onToggleExclude(selectedItems[i]),
+                onEdit: () => onEditTransaction(selectedItems[i]),
+                onDelete: () => onDeleteTransaction(selectedItems[i]),
               ),
             ],
         ],
@@ -690,153 +702,6 @@ class _DayTotalPill extends StatelessWidget {
           fontWeight: FontWeight.w700,
           color: color,
           fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-    );
-  }
-}
-
-class _CalendarTxCard extends StatelessWidget {
-  const _CalendarTxCard({
-    required this.tx,
-    required this.onTap,
-  });
-
-  final FinTransactionItem tx;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final catColor = finCategoryColor(tx.category);
-    final isExpense = tx.amount < 0;
-    final timeShort = tx.txTime.length >= 5 ? tx.txTime.substring(0, 5) : '';
-
-    return Card(
-      margin: EdgeInsets.zero,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 8,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: tx.isExcluded ? cs.outlineVariant : catColor,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            tx.merchant,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              decoration: tx.isExcluded
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                              color:
-                                  tx.isExcluded ? cs.onSurfaceVariant : null,
-                            ),
-                          ),
-                        ),
-                        if (tx.isFixed)
-                          _CalTag(label: '고정', color: cs.primary),
-                        if (tx.installmentMonths > 1)
-                          _CalTag(
-                            label:
-                                '${tx.installmentCurrent}/${tx.installmentMonths}할부',
-                            color: const Color(0xFFD97706),
-                          ),
-                        if (tx.isExcluded)
-                          _CalTag(label: '제외', color: cs.onSurfaceVariant),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      [
-                        tx.category,
-                        if (tx.paymentMethodName.isNotEmpty)
-                          tx.paymentMethodName,
-                        if (timeShort.isNotEmpty) timeShort,
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                    if (tx.memo.isNotEmpty)
-                      Text(
-                        tx.memo,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 12.5,
-                          color: cs.primary,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                isExpense
-                    ? '-${formatKrw(tx.amount.abs())}'
-                    : '+${formatKrw(tx.amount.abs())}',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  decoration:
-                      tx.isExcluded ? TextDecoration.lineThrough : null,
-                  color: tx.isExcluded
-                      ? cs.onSurfaceVariant
-                      : isExpense
-                          ? cs.onSurface
-                          : const Color(0xFF16A34A),
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CalTag extends StatelessWidget {
-  const _CalTag({required this.label, required this.color});
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(left: 5),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.13),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w700,
-          color: color,
         ),
       ),
     );

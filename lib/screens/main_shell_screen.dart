@@ -71,6 +71,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   String? _finFilterMethod;
   List<FinMonthOption> _finMonths = const [];
   List<String> _finPaymentMethods = const [];
+  List<String> _finCategories = kFinDefaultCategories;
   int _finAlertCount = 0;
   bool _finHasExceededAlert = false;
   FinTransactionsViewMode _finTransactionsViewMode =
@@ -279,7 +280,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       child: Scaffold(
         appBar: AppBar(
           toolbarHeight: 54,
-          titleSpacing: 14,
+          titleSpacing: 10,
           title: Row(
             children: [
               ClipRRect(
@@ -291,19 +292,19 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   fit: BoxFit.cover,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Text(
                 AppConfig.appTitle,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  fontSize: 17,
+                  fontSize: 16,
                   fontWeight: FontWeight.w900,
                   letterSpacing: -0.2,
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
+                  horizontal: 5,
                   vertical: 2,
                 ),
                 decoration: BoxDecoration(
@@ -313,18 +314,18 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 child: Text(
                   AppConfig.appVersionLabel,
                   style: theme.textTheme.labelSmall?.copyWith(
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                     color: cs.onSurfaceVariant,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Flexible(
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
+                    horizontal: 6,
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
@@ -336,7 +337,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 11.5,
+                      fontSize: 11,
                       color: accent,
                       fontWeight: FontWeight.w700,
                     ),
@@ -451,6 +452,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
                           : dash.budgetAlerts.length;
                       _finHasExceededAlert = dash.month != 'ALL' &&
                           dash.budgetAlerts.any((a) => a.isExceeded);
+                      if (dash.availableCategories.isNotEmpty) {
+                        _finCategories = dash.availableCategories;
+                      }
                     });
                   },
                 ),
@@ -463,6 +467,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   refreshToken: _finRefreshToken,
                   availableMonths: _finMonths,
                   availableMethods: _finPaymentMethods,
+                  availableCategories: _finCategories,
+                  onCategoriesChanged: (cats) {
+                    if (cats.isNotEmpty) {
+                      setState(() => _finCategories = cats);
+                    }
+                  },
                   viewMode: _finTransactionsViewMode,
                   onViewModeChanged: (mode) =>
                       setState(() => _finTransactionsViewMode = mode),
@@ -491,6 +501,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   api: widget.api,
                   isActive: _service == ChoaService.fin && _finTabIndex == 4,
                   refreshToken: _finRefreshToken,
+                  availableCategories: _finCategories,
                   onDataMutated: _bumpFinRefresh,
                 ),
               ],

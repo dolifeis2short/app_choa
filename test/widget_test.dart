@@ -465,15 +465,17 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
       );
     }
 
-    if (path == '/api/fin/transactions') {
+    if (path == '/api/fin/transactions' && req.method == 'GET') {
       final type = req.url.queryParameters['type'] ?? 'expense';
+      final tx201Cat = seenHosts?['/mock:tx201:cat'] ?? '식사';
+      final tx201Excluded = seenHosts?['/mock:tx201:excluded'] == 'true';
       final items = <Map<String, Object?>>[
         {
           'id': 201,
           'tx_date': '2026-12-14',
           'tx_time': '12:30:00',
           'tx_type': 'expense',
-          'category': '식사',
+          'category': tx201Cat,
           'subcategory': '',
           'merchant': '스타벅스 강남점',
           'amount': -15000,
@@ -483,7 +485,7 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
           'is_fixed': false,
           'installment_months': 1,
           'installment_current': 1,
-          'is_excluded': false,
+          'is_excluded': tx201Excluded,
         },
         if (type == 'all')
           {
@@ -511,6 +513,97 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
           'limit': 300,
           'offset': 0,
           'items': items,
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
+    if (path == '/api/fin/transactions/201' && req.method == 'PATCH') {
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      if (body['category'] != null) {
+        seenHosts?['/mock:tx201:cat'] = body['category'].toString();
+      }
+      if (body['isExcluded'] != null) {
+        seenHosts?['/mock:tx201:excluded'] =
+            body['isExcluded'] == true ? 'true' : 'false';
+      }
+      return http.Response(
+        jsonEncode({
+          'item': {
+            'id': 201,
+            'tx_date': '2026-12-14',
+            'tx_time': '12:30:00',
+            'tx_type': 'expense',
+            'category': seenHosts?['/mock:tx201:cat'] ?? '식사',
+            'subcategory': '',
+            'merchant': '스타벅스 강남점',
+            'amount': -15000,
+            'currency': 'KRW',
+            'payment_method_name': '신한카드',
+            'memo': '',
+            'is_fixed': false,
+            'installment_months': 1,
+            'installment_current': 1,
+            'is_excluded': seenHosts?['/mock:tx201:excluded'] == 'true',
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
+    if (path == '/api/fin/categories' && req.method == 'GET') {
+      final deletedCat = seenHosts?['/mock:cat1:deleted'] == 'true';
+      final items = <Map<String, Object?>>[
+        if (!deletedCat)
+          {
+            'id': 1,
+            'name': '식사',
+            'sortOrder': 10,
+            'txCount': 5,
+            'isProtected': false,
+          },
+        {
+          'id': 2,
+          'name': '카페/간식',
+          'sortOrder': 20,
+          'txCount': 2,
+          'isProtected': false,
+        },
+        {
+          'id': 3,
+          'name': '쇼핑',
+          'sortOrder': 30,
+          'txCount': 1,
+          'isProtected': false,
+        },
+        {
+          'id': 99,
+          'name': '미분류',
+          'sortOrder': 9999,
+          'txCount': deletedCat ? 5 : 1,
+          'isProtected': true,
+        },
+      ];
+      return http.Response(
+        jsonEncode({'items': items}),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
+    if (path == '/api/fin/categories/1' && req.method == 'DELETE') {
+      seenHosts?['/mock:cat1:deleted'] = 'true';
+      if ((seenHosts?['/mock:tx201:cat'] ?? '식사') == '식사') {
+        seenHosts?['/mock:tx201:cat'] = '미분류';
+      }
+      return http.Response(
+        jsonEncode({
+          'deletedId': 1,
+          'deletedName': '식사',
+          'reassignedTransactions': 5,
+          'reassignedRules': 0,
         }),
         200,
         headers: {'content-type': 'application/json; charset=utf-8'},
@@ -772,7 +865,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.9'), findsOneWidget);
+    expect(find.text('v1.0.10'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -784,9 +877,9 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.9 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows v1.0.10 in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.9')),
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.10')),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
@@ -908,6 +1001,44 @@ void main() {
     expect(find.text('스타벅스 강남점'), findsOneWidget);
     expect(find.text('카테고리 ▾'), findsOneWidget);
     expect(find.text('결제수단 ▾'), findsOneWidget);
+
+    // Inline category dropdown pill + 제외 / 수정 / 삭제 buttons directly on transaction card
+    expect(find.byKey(const ValueKey<String>('fin_tx_cat_201')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('fin_tx_exclude_201')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('fin_tx_edit_201')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('fin_tx_delete_201')), findsOneWidget);
+
+    // Toggle inline 제외 -> changes label to 복원, then restore back
+    await tester.tap(find.byKey(const ValueKey<String>('fin_tx_exclude_201')));
+    await tester.pumpAndSettle();
+    expect(find.text('복원'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey<String>('fin_tx_exclude_201')));
+    await tester.pumpAndSettle();
+    expect(find.text('제외'), findsOneWidget);
+
+    // Open 카테고리 필터 -> tap "수정" button -> delete '식사' -> tx 201 auto-moves to '미분류'
+    await tester.ensureVisible(find.text('카테고리 ▾'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('카테고리 ▾'));
+    await tester.pumpAndSettle();
+    expect(find.text('카테고리 필터'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('fin_cat_filter_edit_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey<String>('fin_cat_filter_edit_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('카테고리 수정'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey<String>('fin_cat_delete_1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('완료'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('fin_tx_cat_201')),
+        matching: find.text('미분류'),
+      ),
+      findsOneWidget,
+    );
 
     // Fin Tab 3: 고정비
     await tester.tap(

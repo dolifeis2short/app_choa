@@ -7,11 +7,13 @@ import '../services/choa_api_client.dart';
 import '../utils/fin_formatters.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/fin_calendar_view.dart';
+import '../widgets/fin_transaction_action_card.dart';
 
 enum FinTransactionsViewMode { list, calendar }
 
 /// Native Fin Tab 2 ("내역"): Searchable, filterable transaction ledger and
-/// monthly spending calendar ("소비 달력") with inline editing and manual entry.
+/// monthly spending calendar ("소비 달력") with inline category/제외/수정/삭제
+/// actions and category management.
 class FinTransactionsTab extends StatefulWidget {
   const FinTransactionsTab({
     super.key,
@@ -25,6 +27,8 @@ class FinTransactionsTab extends StatefulWidget {
     required this.onDataMutated,
     this.availableMonths = const [],
     this.availableMethods = const [],
+    this.availableCategories = const [],
+    this.onCategoriesChanged,
     this.onMonthChanged,
     this.viewMode = FinTransactionsViewMode.list,
     this.onViewModeChanged,
@@ -40,6 +44,8 @@ class FinTransactionsTab extends StatefulWidget {
   final VoidCallback onDataMutated;
   final List<FinMonthOption> availableMonths;
   final List<String> availableMethods;
+  final List<String> availableCategories;
+  final ValueChanged<List<String>>? onCategoriesChanged;
   final ValueChanged<String>? onMonthChanged;
   final FinTransactionsViewMode viewMode;
   final ValueChanged<FinTransactionsViewMode>? onViewModeChanged;
@@ -60,6 +66,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   String _category = 'ALL';
   String _method = 'ALL';
 
+  List<String>? _localCategories;
   List<FinTransactionItem> _items = const [];
   int _total = 0;
   int _signedSum = 0;
@@ -76,6 +83,22 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   bool _calendarLoading = false;
   bool _calendarLoadedOnce = false;
   String? _calendarError;
+
+  List<String> get _effectiveCategories {
+    final source = (_localCategories != null && _localCategories!.isNotEmpty)
+        ? _localCategories!
+        : (widget.availableCategories.isNotEmpty
+            ? widget.availableCategories
+            : kFinDefaultCategories);
+    final seen = <String>{};
+    final out = <String>[];
+    for (final c in source) {
+      final t = c.trim();
+      if (t.isNotEmpty && seen.add(t)) out.add(t);
+    }
+    if (!seen.contains('미분류')) out.add('미분류');
+    return out;
+  }
 
   String _resolveConcreteMonth(String? candidate) {
     if (candidate != null &&
@@ -445,6 +468,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   }
 
   Future<void> _openCategoryPicker() async {
+    final categories = _effectiveCategories;
     final picked = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -457,10 +481,28 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '카테고리 필터',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w800),
+                Row(
+                  children: [
+                    Text(
+                      '카테고리 필터',
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                    const Spacer(),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey<String>('fin_cat_filter_edit_btn'),
+                      onPressed: () => Navigator.of(ctx).pop('__MANAGE__'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text('수정'),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -473,7 +515,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                       visualDensity: VisualDensity.compact,
                       onSelected: (_) => Navigator.of(ctx).pop('ALL'),
                     ),
-                    for (final cat in kFinDefaultCategories)
+                    for (final cat in categories)
                       ChoiceChip(
                         label: Text(cat),
                         selected: _category == cat,
@@ -488,10 +530,601 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         );
       },
     );
-    if (picked != null && mounted) {
-      setState(() => _category = picked);
-      if (picked == 'ALL') widget.onClearExternalFilters();
-      _reloadActiveMode();
+    if (!mounted || picked == null) return;
+    if (picked == '__MANAGE__') {
+      await _openCategoryManagerSheet();
+      return;
+    }
+    setState(() => _category = picked);
+    if (picked == 'ALL') widget.onClearExternalFilters();
+    _reloadActiveMode();
+  }
+
+  Future<void> _openCategoryManagerSheet() async {
+    final newCatCtrl = TextEditingController();
+    List<FinCategoryItem> items = const [];
+    var loading = true;
+    var busy = false;
+    String? errorText;
+    var initialized = false;
+    var mutated = false;
+
+    void syncCategoryNames(List<FinCategoryItem> list) {
+      final names = list.map((e) => e.name).toList();
+      if (mounted) {
+        setState(() => _localCategories = names);
+      }
+      widget.onCategoriesChanged?.call(names);
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            Future<void> fetchCategories() async {
+              setModalState(() {
+                loading = true;
+                errorText = null;
+              });
+              try {
+                final fetched = await widget.api.getFinCategories();
+                if (!ctx.mounted) return;
+                setModalState(() {
+                  items = fetched;
+                  loading = false;
+                });
+                syncCategoryNames(fetched);
+              } on ChoaApiException catch (ex) {
+                if (!ctx.mounted) return;
+                setModalState(() {
+                  errorText = ex.message;
+                  loading = false;
+                });
+              }
+            }
+
+            if (!initialized) {
+              initialized = true;
+              Future.microtask(fetchCategories);
+            }
+
+            Future<void> handleAdd() async {
+              final name = newCatCtrl.text.trim();
+              if (name.isEmpty || busy) return;
+              setModalState(() {
+                busy = true;
+                errorText = null;
+              });
+              try {
+                await widget.api.createFinCategory(name);
+                newCatCtrl.clear();
+                mutated = true;
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text("'$name' 카테고리를 추가했습니다.")),
+                  );
+                }
+                await fetchCategories();
+              } on ChoaApiException catch (ex) {
+                if (!ctx.mounted) return;
+                setModalState(() => errorText = ex.message);
+              } finally {
+                if (ctx.mounted) setModalState(() => busy = false);
+              }
+            }
+
+            Future<void> handleRename(FinCategoryItem cat) async {
+              if (busy || cat.isProtected) return;
+              final renameCtrl = TextEditingController(text: cat.name);
+              final nextName = await showDialog<String>(
+                context: ctx,
+                builder: (dCtx) => AlertDialog(
+                  title: const Text('카테고리 이름 변경'),
+                  content: TextField(
+                    controller: renameCtrl,
+                    autofocus: true,
+                    maxLength: 64,
+                    decoration: const InputDecoration(
+                      labelText: '새 카테고리 이름',
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dCtx).pop(),
+                      child: const Text('취소'),
+                    ),
+                    FilledButton(
+                      onPressed: () =>
+                          Navigator.of(dCtx).pop(renameCtrl.text.trim()),
+                      child: const Text('변경'),
+                    ),
+                  ],
+                ),
+              );
+              renameCtrl.dispose();
+              if (nextName == null ||
+                  nextName.isEmpty ||
+                  nextName == cat.name ||
+                  !ctx.mounted) {
+                return;
+              }
+              setModalState(() {
+                busy = true;
+                errorText = null;
+              });
+              try {
+                final res = await widget.api.renameFinCategory(cat.id, nextName);
+                mutated = true;
+                if (mounted && _category == cat.name) {
+                  setState(() => _category = nextName);
+                }
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        "'${cat.name}' → '$nextName' 변경 완료 (거래 ${res.updatedTransactions}건 반영)",
+                      ),
+                    ),
+                  );
+                }
+                await fetchCategories();
+              } on ChoaApiException catch (ex) {
+                if (!ctx.mounted) return;
+                setModalState(() => errorText = ex.message);
+              } finally {
+                if (ctx.mounted) setModalState(() => busy = false);
+              }
+            }
+
+            Future<void> handleDelete(FinCategoryItem cat) async {
+              if (busy || cat.isProtected) return;
+              final confirmed = await showDialog<bool>(
+                context: ctx,
+                builder: (dCtx) => AlertDialog(
+                  title: Text("'${cat.name}' 삭제"),
+                  content: Text(
+                    cat.txCount > 0
+                        ? "이 카테고리를 삭제하면 할당된 거래 ${cat.txCount}건과 관련 규칙이 자동으로 '미분류'로 변경됩니다. 삭제할까요?"
+                        : "이 카테고리를 삭제할까요?\n할당된 거래가 있으면 자동으로 '미분류'로 변경됩니다.",
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dCtx).pop(false),
+                      child: const Text('취소'),
+                    ),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFDC2626),
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => Navigator.of(dCtx).pop(true),
+                      child: const Text('삭제'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirmed != true || !ctx.mounted) return;
+
+              setModalState(() {
+                busy = true;
+                errorText = null;
+              });
+              try {
+                final res = await widget.api.deleteFinCategory(cat.id);
+                mutated = true;
+                if (mounted && _category == cat.name) {
+                  setState(() => _category = 'ALL');
+                  widget.onClearExternalFilters();
+                }
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        "'${cat.name}' 삭제 완료 (${res.reassignedTransactions}건 미분류로 자동 변경)",
+                      ),
+                    ),
+                  );
+                }
+                await fetchCategories();
+              } on ChoaApiException catch (ex) {
+                if (!ctx.mounted) return;
+                setModalState(() => errorText = ex.message);
+              } finally {
+                if (ctx.mounted) setModalState(() => busy = false);
+              }
+            }
+
+            final theme = Theme.of(ctx);
+            final cs = theme.colorScheme;
+            final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+            final maxHeight = MediaQuery.of(ctx).size.height * 0.85;
+
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxHeight),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 16 + bottomInset),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '카테고리 수정',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: const Text('완료'),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        "카테고리를 삭제하면 할당된 거래 내역은 자동으로 '미분류'로 변경됩니다.",
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const ValueKey<String>(
+                                'fin_new_category_input',
+                              ),
+                              controller: newCatCtrl,
+                              enabled: !busy,
+                              maxLength: 64,
+                              onSubmitted: (_) => handleAdd(),
+                              decoration: const InputDecoration(
+                                hintText: '새 카테고리 이름 (예: 반려동물)',
+                                counterText: '',
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            key: const ValueKey<String>(
+                              'fin_add_category_btn',
+                            ),
+                            onPressed: busy ? null : handleAdd,
+                            child: const Text('추가'),
+                          ),
+                        ],
+                      ),
+                      if (errorText != null) ...[
+                        const SizedBox(height: 8),
+                        StatusBanner(message: errorText!, isError: true),
+                      ],
+                      const SizedBox(height: 10),
+                      Flexible(
+                        child: loading
+                            ? const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 32),
+                                child: Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                              )
+                            : ListView.separated(
+                                shrinkWrap: true,
+                                itemCount: items.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: 6),
+                                itemBuilder: (_, idx) {
+                                  final cat = items[idx];
+                                  final dotColor = finCategoryColor(cat.name);
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: cs.surfaceContainerLow,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 10,
+                                          height: 10,
+                                          decoration: BoxDecoration(
+                                            color: dotColor,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  cat.name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: theme
+                                                      .textTheme.bodyMedium
+                                                      ?.copyWith(
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                '${cat.txCount}건',
+                                                style: theme
+                                                    .textTheme.labelSmall
+                                                    ?.copyWith(
+                                                  color: cs.onSurfaceVariant,
+                                                ),
+                                              ),
+                                              if (cat.isProtected) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: cs
+                                                        .surfaceContainerHighest,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                      6,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    '기본',
+                                                    style: theme
+                                                        .textTheme.labelSmall
+                                                        ?.copyWith(
+                                                      fontSize: 11,
+                                                      color:
+                                                          cs.onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                        if (!cat.isProtected) ...[
+                                          IconButton(
+                                            key: ValueKey<String>(
+                                              'fin_cat_rename_${cat.id}',
+                                            ),
+                                            tooltip: '이름 변경',
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            onPressed: busy
+                                                ? null
+                                                : () => handleRename(cat),
+                                            icon: const Icon(
+                                              Icons.edit_outlined,
+                                              size: 19,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            key: ValueKey<String>(
+                                              'fin_cat_delete_${cat.id}',
+                                            ),
+                                            tooltip: '삭제',
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            color: const Color(0xFFDC2626),
+                                            onPressed: busy
+                                                ? null
+                                                : () => handleDelete(cat),
+                                            icon: const Icon(
+                                              Icons.delete_outline_rounded,
+                                              size: 20,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    newCatCtrl.dispose();
+    if (mutated && mounted) {
+      widget.onDataMutated();
+      await _reloadActiveMode();
+    }
+  }
+
+  Future<void> _openQuickCategoryPicker(FinTransactionItem item) async {
+    final categories = _effectiveCategories;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final cs = theme.colorScheme;
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '카테고리 변경',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            '${item.merchant} · ${formatKrw(item.amount.abs())}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: () => Navigator.of(ctx).pop('__MANAGE__'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text('수정'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final cat in categories)
+                      ChoiceChip(
+                        avatar: Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: finCategoryColor(cat),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        label: Text(cat),
+                        selected: item.category == cat,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => Navigator.of(ctx).pop(cat),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (!mounted || picked == null) return;
+    if (picked == '__MANAGE__') {
+      await _openCategoryManagerSheet();
+      return;
+    }
+    if (picked == item.category) return;
+
+    try {
+      await widget.api.updateFinTransaction(item.id, category: picked);
+      widget.onDataMutated();
+      await _reloadActiveMode();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("카테고리를 '$picked'(으)로 변경했습니다.")),
+        );
+      }
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
+    }
+  }
+
+  Future<void> _toggleExcludeTransaction(FinTransactionItem item) async {
+    final nextExcluded = !item.isExcluded;
+    try {
+      await widget.api.updateFinTransaction(
+        item.id,
+        isExcluded: nextExcluded,
+      );
+      widget.onDataMutated();
+      await _reloadActiveMode();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              nextExcluded ? '정산 합계에서 제외했습니다.' : '정산 합계에 다시 포함했습니다.',
+            ),
+          ),
+        );
+      }
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
+    }
+  }
+
+  Future<void> _confirmAndDeleteTransaction(FinTransactionItem item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('거래 내역 삭제'),
+        content: Text(
+          "'${item.merchant}' (${formatKrw(item.amount.abs())}) 내역을 삭제할까요?",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dCtx).pop(false),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(dCtx).pop(true),
+            child: const Text('삭제'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.api.deleteFinTransaction(item.id);
+      widget.onDataMutated();
+      await _reloadActiveMode();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${item.merchant} 내역을 삭제했습니다.')),
+        );
+      }
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
     }
   }
 
@@ -557,9 +1190,17 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
 
   Future<void> _openEditSheet(FinTransactionItem item) async {
     var selectedCat = item.category;
+    var txType = item.txType;
     var isFixed = item.isFixed;
     var isExcluded = item.isExcluded;
+    final dateCtrl = TextEditingController(text: item.txDate);
+    final merchantCtrl = TextEditingController(text: item.merchant);
+    final amountCtrl = TextEditingController(text: '${item.amount.abs()}');
+    final methodCtrl = TextEditingController(text: item.paymentMethodName);
     final memoCtrl = TextEditingController(text: item.memo);
+    final categories = _effectiveCategories.contains(item.category)
+        ? _effectiveCategories
+        : [item.category, ..._effectiveCategories];
 
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -570,93 +1211,142 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
           builder: (ctx, setModalState) {
             final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
             final theme = Theme.of(ctx);
-            final cs = theme.colorScheme;
             return SafeArea(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottomInset),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      item.merchant,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${item.txDate} · ${item.paymentMethodName.isEmpty ? '기타' : item.paymentMethodName} · ${formatKrw(item.amount.abs())}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      '카테고리',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final cat in kFinDefaultCategories)
-                          ChoiceChip(
-                            label: Text(cat, style: const TextStyle(fontSize: 12)),
-                            selected: selectedCat == cat,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) =>
-                                setModalState(() => selectedCat = cat),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    SwitchListTile.adaptive(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: const Text('고정비 · 구독 항목으로 표시'),
-                      value: isFixed,
-                      onChanged: (v) => setModalState(() => isFixed = v),
-                    ),
-                    SwitchListTile.adaptive(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: const Text('합계 정산에서 제외 (더치페이·환급 등)'),
-                      value: isExcluded,
-                      onChanged: (v) => setModalState(() => isExcluded = v),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: memoCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '메모',
-                        hintText: '예: 회식 더치페이 정산 완료',
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: () => Navigator.of(ctx).pop('delete'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFDC2626),
-                          ),
-                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                          label: const Text('삭제'),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.88,
+                ),
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottomInset),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '거래 내역 수정',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: () => Navigator.of(ctx).pop('save'),
-                            child: const Text('변경 저장'),
+                      ),
+                      const SizedBox(height: 10),
+                      SegmentedButton<String>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: 'expense', label: Text('지출')),
+                          ButtonSegment(value: 'income', label: Text('수입')),
+                          ButtonSegment(value: 'transfer', label: Text('이체')),
+                        ],
+                        selected: {txType},
+                        onSelectionChanged: (s) =>
+                            setModalState(() => txType = s.first),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: dateCtrl,
+                              decoration: const InputDecoration(
+                                labelText: '일자 (YYYY-MM-DD)',
+                              ),
+                            ),
                           ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: amountCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: '금액 (원)',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: merchantCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '가맹점 / 내용',
                         ),
-                      ],
-                    ),
-                  ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: methodCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '결제수단',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '카테고리',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final cat in categories)
+                            ChoiceChip(
+                              label: Text(cat),
+                              selected: selectedCat == cat,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) =>
+                                  setModalState(() => selectedCat = cat),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('고정비 · 구독 항목으로 표시'),
+                        value: isFixed,
+                        onChanged: (v) => setModalState(() => isFixed = v),
+                      ),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('합계 정산에서 제외 (더치페이·환급 등)'),
+                        value: isExcluded,
+                        onChanged: (v) => setModalState(() => isExcluded = v),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: memoCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '메모',
+                          hintText: '예: 회식 더치페이 정산 완료',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.of(ctx).pop('delete'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFDC2626),
+                            ),
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('삭제'),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () => Navigator.of(ctx).pop('save'),
+                              child: const Text('변경 저장'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -665,7 +1355,17 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
       },
     );
 
+    final nextDate = dateCtrl.text.trim();
+    final nextMerchant = merchantCtrl.text.trim();
+    final nextAmountAbs =
+        int.tryParse(amountCtrl.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    final nextMethod = methodCtrl.text.trim();
     final nextMemo = memoCtrl.text.trim();
+
+    dateCtrl.dispose();
+    merchantCtrl.dispose();
+    amountCtrl.dispose();
+    methodCtrl.dispose();
     memoCtrl.dispose();
     if (action == null || !mounted) return;
 
@@ -680,8 +1380,18 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
           );
         }
       } else if (action == 'save') {
+        final signedAmount = nextAmountAbs > 0
+            ? (txType == 'expense' ? -nextAmountAbs : nextAmountAbs)
+            : item.amount;
         await widget.api.updateFinTransaction(
           item.id,
+          txDate: RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(nextDate)
+              ? nextDate
+              : null,
+          txType: txType,
+          merchant: nextMerchant.isNotEmpty ? nextMerchant : null,
+          paymentMethodName: nextMethod.isNotEmpty ? nextMethod : null,
+          amount: signedAmount,
           category: selectedCat,
           isFixed: isFixed,
           isExcluded: isExcluded,
@@ -689,6 +1399,11 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         );
         widget.onDataMutated();
         await _reloadActiveMode();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('거래 내역을 수정했습니다.')),
+          );
+        }
       }
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
@@ -799,7 +1514,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                                 value: '자동',
                                 child: Text('자동 분류'),
                               ),
-                              for (final c in kFinDefaultCategories)
+                              for (final c in _effectiveCategories)
                                 DropdownMenuItem(value: c, child: Text(c)),
                             ],
                             onChanged: (v) {
@@ -985,7 +1700,10 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                   ? () => _openMonthPicker(includeAllOption: false)
                   : null,
               onJumpToday: _jumpCalendarToday,
-              onTapTransaction: _openEditSheet,
+              onChangeCategory: _openQuickCategoryPicker,
+              onToggleExclude: _toggleExcludeTransaction,
+              onEditTransaction: _openEditSheet,
+              onDeleteTransaction: _confirmAndDeleteTransaction,
               onAddForDate: (dateStr) => _openAddSheet(initialDate: dateStr),
               onRefresh: _loadCalendar,
             ),
@@ -1197,159 +1915,22 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                             );
                           }
                           final tx = items[idx];
-                          final catColor = finCategoryColor(tx.category);
-                          final isExpense = tx.amount < 0;
-                          return Card(
-                            margin: EdgeInsets.zero,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(14),
-                              onTap: () => _openEditSheet(tx),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 8,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        color: tx.isExcluded
-                                            ? cs.outlineVariant
-                                            : catColor,
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Flexible(
-                                                child: Text(
-                                                  tx.merchant,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: theme
-                                                      .textTheme.titleSmall
-                                                      ?.copyWith(
-                                                    fontWeight: FontWeight.w700,
-                                                    decoration: tx.isExcluded
-                                                        ? TextDecoration
-                                                            .lineThrough
-                                                        : null,
-                                                    color: tx.isExcluded
-                                                        ? cs.onSurfaceVariant
-                                                        : null,
-                                                  ),
-                                                ),
-                                              ),
-                                              if (tx.isFixed)
-                                                _SmallTag(
-                                                  label: '고정',
-                                                  color: cs.primary,
-                                                ),
-                                              if (tx.installmentMonths > 1)
-                                                _SmallTag(
-                                                  label:
-                                                      '${tx.installmentCurrent}/${tx.installmentMonths}할부',
-                                                  color:
-                                                      const Color(0xFFD97706),
-                                                ),
-                                              if (tx.isExcluded)
-                                                _SmallTag(
-                                                  label: '제외',
-                                                  color: cs.onSurfaceVariant,
-                                                ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            '${tx.txDate} · ${tx.category}${tx.paymentMethodName.isNotEmpty ? ' · ${tx.paymentMethodName}' : ''}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.labelSmall
-                                                ?.copyWith(
-                                              color: cs.onSurfaceVariant,
-                                            ),
-                                          ),
-                                          if (tx.memo.isNotEmpty)
-                                            Text(
-                                              tx.memo,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                fontSize: 12.5,
-                                                color: cs.primary,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      isExpense
-                                          ? '-${formatKrw(tx.amount.abs())}'
-                                          : '+${formatKrw(tx.amount.abs())}',
-                                      style:
-                                          theme.textTheme.titleSmall?.copyWith(
-                                        fontWeight: FontWeight.w800,
-                                        decoration: tx.isExcluded
-                                            ? TextDecoration.lineThrough
-                                            : null,
-                                        color: tx.isExcluded
-                                            ? cs.onSurfaceVariant
-                                            : isExpense
-                                                ? cs.onSurface
-                                                : const Color(0xFF16A34A),
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                          return FinTransactionActionCard(
+                            tx: tx,
+                            showDate: true,
+                            showTime: false,
+                            onChangeCategory: () =>
+                                _openQuickCategoryPicker(tx),
+                            onToggleExclude: () =>
+                                _toggleExcludeTransaction(tx),
+                            onEdit: () => _openEditSheet(tx),
+                            onDelete: () => _confirmAndDeleteTransaction(tx),
                           );
                         },
                       ),
           ),
         ),
       ],
-    );
-  }
-}
-
-class _SmallTag extends StatelessWidget {
-  const _SmallTag({required this.label, required this.color});
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(left: 5),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.13),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w700,
-          color: color,
-        ),
-      ),
     );
   }
 }

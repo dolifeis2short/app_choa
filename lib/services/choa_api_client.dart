@@ -956,16 +956,24 @@ class ChoaApiClient {
 
   Future<FinTransactionItem> updateFinTransaction(
     int id, {
+    String? txDate,
+    String? txType,
     String? category,
     String? merchant,
+    String? paymentMethodName,
     String? memo,
     bool? isFixed,
     bool? isExcluded,
     int? amount,
   }) async {
     final body = <String, Object?>{};
+    if (txDate != null) body['txDate'] = txDate;
+    if (txType != null) body['txType'] = txType;
     if (category != null) body['category'] = category;
     if (merchant != null) body['merchant'] = merchant;
+    if (paymentMethodName != null) {
+      body['paymentMethodName'] = paymentMethodName;
+    }
     if (memo != null) body['memo'] = memo;
     if (isFixed != null) body['isFixed'] = isFixed;
     if (isExcluded != null) body['isExcluded'] = isExcluded;
@@ -993,6 +1001,55 @@ class ChoaApiClient {
       '/api/fin/transactions/$id',
       useFinHost: true,
     );
+  }
+
+  Future<List<FinCategoryItem>> getFinCategories() async {
+    final json = await _requestJson(
+      'GET',
+      '/api/fin/categories',
+      useFinHost: true,
+    );
+    final raw = (json['items'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(FinCategoryItem.fromJson)
+        .toList();
+  }
+
+  Future<FinCategoryItem> createFinCategory(String name) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/fin/categories',
+      body: {'name': name.trim()},
+      useFinHost: true,
+    );
+    final item = json['item'];
+    if (item is Map<String, dynamic>) {
+      return FinCategoryItem.fromJson(item);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '카테고리 추가 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<FinCategoryRenameResult> renameFinCategory(int id, String name) async {
+    final json = await _requestJson(
+      'PATCH',
+      '/api/fin/categories/$id',
+      body: {'name': name.trim()},
+      useFinHost: true,
+    );
+    return FinCategoryRenameResult.fromJson(json);
+  }
+
+  Future<FinCategoryDeleteResult> deleteFinCategory(int id) async {
+    final json = await _requestJson(
+      'DELETE',
+      '/api/fin/categories/$id',
+      useFinHost: true,
+    );
+    return FinCategoryDeleteResult.fromJson(json);
   }
 
   Future<FinBudgetInfo> updateFinBudget({

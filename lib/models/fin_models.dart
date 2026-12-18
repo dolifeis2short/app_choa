@@ -904,3 +904,79 @@ class FinNotificationIngestResult {
   }
 }
 
+class FinCategoryItem {
+  const FinCategoryItem({
+    required this.id,
+    required this.name,
+    this.sortOrder = 100,
+    this.txCount = 0,
+    this.isProtected = false,
+  });
+
+  final int id;
+  final String name;
+  final int sortOrder;
+  final int txCount;
+  final bool isProtected;
+
+  factory FinCategoryItem.fromJson(Map<String, dynamic> json) {
+    final name = (json['name'] ?? '').toString();
+    return FinCategoryItem(
+      id: _toInt(json['id']),
+      name: name,
+      sortOrder: _toInt(json['sortOrder'] ?? json['sort_order'], 100),
+      txCount: _toInt(json['txCount'] ?? json['tx_count']),
+      isProtected: json['isProtected'] == true || name == '미분류',
+    );
+  }
+}
+
+class FinCategoryRenameResult {
+  const FinCategoryRenameResult({
+    required this.item,
+    required this.previousName,
+    required this.updatedTransactions,
+    required this.updatedRules,
+  });
+
+  final FinCategoryItem item;
+  final String previousName;
+  final int updatedTransactions;
+  final int updatedRules;
+
+  factory FinCategoryRenameResult.fromJson(Map<String, dynamic> json) {
+    return FinCategoryRenameResult(
+      item: FinCategoryItem.fromJson(
+        (json['item'] as Map<String, dynamic>?) ?? const {},
+      ),
+      previousName: (json['previousName'] ?? '').toString(),
+      updatedTransactions: _toInt(json['updatedTransactions']),
+      updatedRules: _toInt(json['updatedRules']),
+    );
+  }
+}
+
+class FinCategoryDeleteResult {
+  const FinCategoryDeleteResult({
+    required this.deletedId,
+    required this.deletedName,
+    required this.reassignedTransactions,
+    required this.reassignedRules,
+  });
+
+  final int deletedId;
+  final String deletedName;
+  final int reassignedTransactions;
+  final int reassignedRules;
+
+  factory FinCategoryDeleteResult.fromJson(Map<String, dynamic> json) {
+    return FinCategoryDeleteResult(
+      deletedId: _toInt(json['deletedId']),
+      deletedName: (json['deletedName'] ?? '').toString(),
+      reassignedTransactions: _toInt(json['reassignedTransactions']),
+      reassignedRules: _toInt(json['reassignedRules']),
+    );
+  }
+}
+
+
