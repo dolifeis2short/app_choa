@@ -1,0 +1,1034 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../models/fin_models.dart';
+import '../services/choa_api_client.dart';
+import '../utils/fin_formatters.dart';
+import '../widgets/common_widgets.dart';
+
+/// Native Fin Tab 1 ("요약"): Monthly budget KPIs, category donut breakdown,
+/// 6-month spending trend, card/method breakdown, and BankSalad net-worth snapshot.
+class FinSummaryTab extends StatefulWidget {
+  const FinSummaryTab({
+    super.key,
+    required this.api,
+    required this.isActive,
+    required this.selectedMonth,
+    required this.refreshToken,
+    required this.onMonthChanged,
+    required this.onFilterTransactions,
+    required this.onOpenUpload,
+    required this.onDataMutated,
+  });
+
+  final ChoaApiClient api;
+  final bool isActive;
+  final String? selectedMonth;
+  final int refreshToken;
+  final ValueChanged<String> onMonthChanged;
+  final void Function({String? category, String? method}) onFilterTransactions;
+  final VoidCallback onOpenUpload;
+  final VoidCallback onDataMutated;
+
+  @override
+  State<FinSummaryTab> createState() => _FinSummaryTabState();
+}
+
+class _FinSummaryTabState extends State<FinSummaryTab> {
+  FinDashboardData? _dashboard;
+  FinAssetsData? _assets;
+  bool _loading = false;
+  bool _loadedOnce = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isActive) {
+      _load();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant FinSummaryTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((!oldWidget.isActive && widget.isActive && !_loadedOnce) ||
+        oldWidget.selectedMonth != widget.selectedMonth ||
+        oldWidget.refreshToken != widget.refreshToken) {
+      if (widget.isActive) {
+        _load();
+      }
+    }
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await Future.wait<Object?>([
+        widget.api.getFinDashboard(month: widget.selectedMonth),
+        widget.api.getFinAssets().catchError((_) => const FinAssetsData(
+              assetsTotal: 0,
+              investmentsTotal: 0,
+              debtsTotal: 0,
+              netWorth: 0,
+              assets: [],
+              investments: [],
+              debts: [],
+              loans: [],
+            )),
+      ]);
+      if (!mounted) return;
+      final dash = results[0] as FinDashboardData;
+      final assets = results[1] as FinAssetsData;
+      setState(() {
+        _dashboard = dash;
+        _assets = assets;
+        _loadedOnce = true;
+      });
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _error = ex.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _editBudgetDialog() async {
+    final dash = _dashboard;
+    if (dash == null) return;
+    final ctrl = TextEditingController(text: '${dash.budget.monthlyBudget}');
+    final targetMonth = dash.month == 'ALL' ? 'DEFAULT' : dash.month;
+
+    final saved = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottomInset),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '월 목표 예산 설정 (${targetMonth == 'DEFAULT' ? '기본' : targetMonth})',
+                style: Theme.of(ctx)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: '목표 예산 (원)',
+                  hintText: '예: 2500000',
+                  suffixText: '원',
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: () {
+                  final parsed = int.tryParse(
+                    ctrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                  );
+                  if (parsed != null && parsed > 0) {
+                    Navigator.of(ctx).pop(parsed);
+                  }
+                },
+                child: const Text('예산 저장'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    ctrl.dispose();
+
+    if (saved == null || !mounted) return;
+    try {
+      await widget.api.updateFinBudget(
+        yearMonth: targetMonth,
+        monthlyBudget: saved,
+      );
+      widget.onDataMutated();
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('목표 예산을 ${formatKrw(saved)}으로 저장했습니다.')),
+        );
+      }
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final dash = _dashboard;
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+        children: [
+          // Month selector chips
+          if (dash != null) _buildMonthBar(dash, theme, cs),
+
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            StatusBanner(message: _error!, isError: true),
+          ],
+
+          if (_loading && dash == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 80),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (dash != null &&
+              dash.kpi.expenseCount == 0 &&
+              dash.months.isEmpty)
+            _buildEmptyState(theme, cs)
+          else if (dash != null) ...[
+            const SizedBox(height: 10),
+            _buildHeroBudgetCard(dash, theme, cs),
+            const SizedBox(height: 12),
+            _buildKpiGrid(dash, theme, cs),
+            const SizedBox(height: 12),
+            _buildCategoryCard(dash, theme, cs),
+            const SizedBox(height: 12),
+            _buildTrendCard(dash, theme, cs),
+            const SizedBox(height: 12),
+            _buildMethodsCard(dash, theme, cs),
+            if (_assets != null && _assets!.snapshotDate != null) ...[
+              const SizedBox(height: 12),
+              _buildAssetsCard(_assets!, theme, cs),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMonthBar(
+    FinDashboardData dash,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    final activeMonth = dash.month;
+    return SizedBox(
+      height: 36,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ChoiceChip(
+              label: const Text('전체'),
+              selected: activeMonth == 'ALL',
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) => widget.onMonthChanged('ALL'),
+            ),
+          ),
+          for (final m in dash.months)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                label: Text(formatMonthLabel(m.month)),
+                selected: activeMonth == m.month,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => widget.onMonthChanged(m.month),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(ThemeData theme, ColorScheme cs) {
+    return Card(
+      margin: const EdgeInsets.only(top: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Icon(
+              Icons.upload_file_rounded,
+              size: 44,
+              color: cs.primary,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '아직 등록된 가계부 내역이 없습니다',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '뱅크샐러드 엑셀(.xlsx) 또는 카드 명세서(.csv)를 업로드하면 월별 지출·카테고리·고정비를 자동으로 분석합니다.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: widget.onOpenUpload,
+              icon: const Icon(Icons.file_upload_outlined, size: 18),
+              label: const Text('명세서 업로드하기'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeroBudgetCard(
+    FinDashboardData dash,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    final kpi = dash.kpi;
+    final budget = dash.budget.monthlyBudget;
+    final ratio = budget > 0 ? kpi.totalExpense / budget : 0.0;
+    final clampedRatio = ratio.clamp(0.0, 1.0);
+    final remaining = budget - kpi.totalExpense;
+    final barColor = ratio >= 1.0
+        ? const Color(0xFFDC2626)
+        : ratio >= 0.8
+            ? const Color(0xFFD97706)
+            : const Color(0xFF16A34A);
+
+    final deltaPct = kpi.deltaPct;
+    final deltaColor = deltaPct == null
+        ? cs.onSurfaceVariant
+        : deltaPct > 0
+            ? const Color(0xFFDC2626)
+            : const Color(0xFF2563EB);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  dash.month == 'ALL' ? '누적 총 지출' : '${dash.month} 총 지출',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _editBudgetDialog,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: const Icon(Icons.tune_rounded, size: 15),
+                  label: const Text('예산 설정', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: Text(
+                    formatKrw(kpi.totalExpense),
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                if (deltaPct != null) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: deltaColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '전월 ${deltaPct >= 0 ? '+' : ''}${deltaPct.toStringAsFixed(1)}%',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: deltaColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (dash.month != 'ALL' && budget > 0) ...[
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: clampedRatio,
+                  minHeight: 8,
+                  backgroundColor: cs.surfaceContainerHighest,
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                ),
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 2,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '예산 ${formatKrw(budget)} (${(ratio * 100).toStringAsFixed(0)}%)',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Text(
+                      remaining >= 0
+                          ? '남은 예산 ${formatKrw(remaining)}'
+                          : '초과 ${formatKrw(remaining.abs())}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: barColor,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKpiGrid(
+    FinDashboardData dash,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    final kpi = dash.kpi;
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _MiniKpiCard(
+                label: '수입',
+                value: formatKrw(kpi.totalIncome),
+                accent: const Color(0xFF16A34A),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _MiniKpiCard(
+                label: '순현금흐름',
+                value: formatSignedKrw(kpi.netCashflow),
+                accent: kpi.netCashflow >= 0
+                    ? const Color(0xFF16A34A)
+                    : const Color(0xFFDC2626),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _MiniKpiCard(
+                label: '고정비 · 할부',
+                value: formatKrw(kpi.fixedExpense),
+                sub: '비중 ${kpi.fixedSharePct.toStringAsFixed(1)}%',
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _MiniKpiCard(
+                label: '지출 건수',
+                value: '${kpi.expenseCount}건',
+                sub: kpi.uncategorizedCount > 0
+                    ? '미분류 ${kpi.uncategorizedCount}건'
+                    : '모두 분류됨',
+                accent: kpi.uncategorizedCount > 0
+                    ? const Color(0xFFD97706)
+                    : null,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCategoryCard(
+    FinDashboardData dash,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    final cats = dash.categories;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  '카테고리별 지출',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '항목 탭 시 내역 필터',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (cats.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Center(
+                  child: Text(
+                    '지출 내역이 없습니다.',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+              )
+            else ...[
+              Center(
+                child: SizedBox(
+                  width: 156,
+                  height: 156,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      CustomPaint(
+                        size: const Size(156, 156),
+                        painter: _DonutChartPainter(
+                          segments: [
+                            for (var i = 0; i < cats.length; i++)
+                              (
+                                value: cats[i].amount.toDouble(),
+                                color: finCategoryColor(cats[i].category, i),
+                              ),
+                          ],
+                          trackColor: cs.surfaceContainerHighest,
+                        ),
+                      ),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            cats.first.category,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            '${cats.first.sharePct.toStringAsFixed(1)}%',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w900,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              for (var i = 0; i < math.min(cats.length, 8); i++)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => widget.onFilterTransactions(
+                    category: cats[i].category,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 6,
+                      horizontal: 4,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: finCategoryColor(cats[i].category, i),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${cats[i].category} (${cats[i].count})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${cats[i].sharePct.toStringAsFixed(1)}%',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          formatKrw(cats[i].amount),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrendCard(
+    FinDashboardData dash,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    final trend = dash.trend;
+    if (trend.isEmpty) return const SizedBox.shrink();
+    final maxVal = trend.fold<int>(
+      1,
+      (m, p) => math.max(m, math.max(p.expense, p.income)),
+    );
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  '최근 6개월 지출 추이',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const Spacer(),
+                _LegendDot(color: cs.primary, label: '지출'),
+                const SizedBox(width: 10),
+                const _LegendDot(color: Color(0xFF16A34A), label: '수입'),
+              ],
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 128,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final p in trend)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Text(
+                              p.expense > 0 ? formatCompactKrw(p.expense) : '-',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 9.5,
+                                color: cs.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Expanded(
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Flexible(
+                                    child: FractionallySizedBox(
+                                      heightFactor:
+                                          (p.expense / maxVal).clamp(0.04, 1.0),
+                                      child: Container(
+                                        width: 12,
+                                        decoration: BoxDecoration(
+                                          color: p.month == dash.month
+                                              ? cs.primary
+                                              : cs.primary
+                                                  .withValues(alpha: 0.55),
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Flexible(
+                                    child: FractionallySizedBox(
+                                      heightFactor:
+                                          (p.income / maxVal).clamp(0.02, 1.0),
+                                      child: Container(
+                                        width: 8,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF16A34A)
+                                              .withValues(alpha: 0.6),
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              p.month.length >= 7
+                                  ? '${int.tryParse(p.month.substring(5, 7)) ?? p.month}월'
+                                  : p.month,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: p.month == dash.month
+                                    ? FontWeight.w800
+                                    : FontWeight.w500,
+                                color: p.month == dash.month
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMethodsCard(
+    FinDashboardData dash,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    final methods = dash.methods;
+    if (methods.isEmpty) return const SizedBox.shrink();
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '카드 · 결제수단별 지출',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (final m in methods.take(8))
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => widget.onFilterTransactions(method: m.name),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${m.name} (${m.count}건)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            formatKrw(m.amount),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: (m.sharePct / 100).clamp(0.02, 1.0),
+                          minHeight: 5,
+                          backgroundColor: cs.surfaceContainerHighest,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            parseHexColor(m.colorHex, cs.primary),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAssetsCard(
+    FinAssetsData assets,
+    ThemeData theme,
+    ColorScheme cs,
+  ) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  '순자산 스냅샷',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  assets.snapshotDate ?? '',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              formatKrw(assets.netWorth),
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w900,
+                color: cs.primary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Text(
+                  '현금·예금 ${formatCompactKrw(assets.assetsTotal)}',
+                  style: theme.textTheme.labelSmall,
+                ),
+                Text(
+                  '투자 ${formatCompactKrw(assets.investmentsTotal)}',
+                  style: theme.textTheme.labelSmall,
+                ),
+                Text(
+                  '대출·부채 ${formatCompactKrw(assets.debtsTotal)}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: const Color(0xFFDC2626),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniKpiCard extends StatelessWidget {
+  const _MiniKpiCard({
+    required this.label,
+    required this.value,
+    this.sub,
+    this.accent,
+  });
+
+  final String label;
+  final String value;
+  final String? sub;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: cs.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: accent,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            if (sub != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                sub!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10.5,
+                  color: accent ?? cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall,
+        ),
+      ],
+    );
+  }
+}
+
+class _DonutChartPainter extends CustomPainter {
+  const _DonutChartPainter({
+    required this.segments,
+    required this.trackColor,
+  });
+
+  final List<({double value, Color color})> segments;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) / 2) - 12;
+    const strokeWidth = 22.0;
+
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    final total = segments.fold<double>(0, (s, e) => s + e.value);
+    if (total <= 0) return;
+
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    var startAngle = -math.pi / 2;
+    for (final seg in segments) {
+      if (seg.value <= 0) continue;
+      final sweep = (seg.value / total) * 2 * math.pi;
+      final paint = Paint()
+        ..color = seg.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.butt;
+      canvas.drawArc(rect, startAngle, sweep, false, paint);
+      startAngle += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DonutChartPainter oldDelegate) {
+    return oldDelegate.segments != segments ||
+        oldDelegate.trackColor != trackColor;
+  }
+}

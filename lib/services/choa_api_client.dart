@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_config.dart';
 import '../models/choa_models.dart';
+import '../models/fin_models.dart';
 
 class ChoaApiException implements Exception {
   const ChoaApiException({
@@ -26,19 +27,22 @@ class ChoaApiException implements Exception {
   String toString() => message;
 }
 
-/// REST API client for choa.info (portal auth) and stock.choa.info (stock APIs)
-/// with shared CHOA_SESSION_TOKEN cookie management.
+/// REST API client for choa.info (portal auth), stock.choa.info (stock APIs),
+/// and fin.choa.info (personal ledger APIs) with shared CHOA_SESSION_TOKEN cookie.
 class ChoaApiClient {
   ChoaApiClient({
     String? baseUrl,
     String? portalBaseUrl,
     String? stockBaseUrl,
+    String? finBaseUrl,
     http.Client? httpClient,
     this.streamClientFactory,
   })  : _portalBaseUrl = _stripTrailingSlash(
             portalBaseUrl ?? baseUrl ?? AppConfig.portalBaseUrl),
         _stockBaseUrl = _stripTrailingSlash(
             stockBaseUrl ?? baseUrl ?? AppConfig.stockBaseUrl),
+        _finBaseUrl = _stripTrailingSlash(
+            finBaseUrl ?? baseUrl ?? AppConfig.finBaseUrl),
         _http = httpClient ?? http.Client();
 
   static String _stripTrailingSlash(String url) =>
@@ -49,6 +53,7 @@ class ChoaApiClient {
 
   final String _portalBaseUrl;
   final String _stockBaseUrl;
+  final String _finBaseUrl;
   final http.Client _http;
   final http.Client Function()? streamClientFactory;
 
@@ -115,8 +120,11 @@ class ChoaApiClient {
     String path, [
     Map<String, String>? queryParameters,
     bool usePortalHost = false,
+    bool useFinHost = false,
   ]) {
-    final hostBase = usePortalHost ? _portalBaseUrl : _stockBaseUrl;
+    final hostBase = useFinHost
+        ? _finBaseUrl
+        : (usePortalHost ? _portalBaseUrl : _stockBaseUrl);
     final parsed = Uri.parse('$hostBase$path');
     if (queryParameters == null || queryParameters.isEmpty) return parsed;
     return parsed.replace(queryParameters: queryParameters);
@@ -129,10 +137,13 @@ class ChoaApiClient {
     Map<String, Object?>? body,
     bool skipAuthRedirect = false,
     bool usePortalHost = false,
+    bool useFinHost = false,
+    Duration? timeout,
   }) async {
     await init();
-    final uri = _uri(path, query, usePortalHost);
+    final uri = _uri(path, query, usePortalHost, useFinHost);
     final headers = _buildHeaders(jsonBody: body != null);
+    final effectiveTimeout = timeout ?? AppConfig.requestTimeout;
 
     late http.Response response;
     try {
@@ -140,7 +151,7 @@ class ChoaApiClient {
         case 'GET':
           response = await _http
               .get(uri, headers: headers)
-              .timeout(AppConfig.requestTimeout);
+              .timeout(effectiveTimeout);
           break;
         case 'POST':
           response = await _http
@@ -149,7 +160,7 @@ class ChoaApiClient {
                 headers: headers,
                 body: body != null ? jsonEncode(body) : null,
               )
-              .timeout(AppConfig.requestTimeout);
+              .timeout(effectiveTimeout);
           break;
         case 'PUT':
           response = await _http
@@ -158,12 +169,21 @@ class ChoaApiClient {
                 headers: headers,
                 body: body != null ? jsonEncode(body) : null,
               )
-              .timeout(AppConfig.requestTimeout);
+              .timeout(effectiveTimeout);
+          break;
+        case 'PATCH':
+          response = await _http
+              .patch(
+                uri,
+                headers: headers,
+                body: body != null ? jsonEncode(body) : null,
+              )
+              .timeout(effectiveTimeout);
           break;
         case 'DELETE':
           response = await _http
               .delete(uri, headers: headers)
-              .timeout(AppConfig.requestTimeout);
+              .timeout(effectiveTimeout);
           break;
         default:
           throw UnsupportedError('Unsupported HTTP method: $method');
@@ -806,6 +826,246 @@ class ChoaApiClient {
     } catch (_) {
       return null;
     }
+  }
+
+  // --- Personal Ledger / Finance (fin.choa.info /api/fin/*) ---
+
+  Future<FinDashboardData> getFinDashboard({String? month}) async {
+    final query = <String, String>{};
+    if (month != null && month.trim().isNotEmpty) {
+      query['month'] = month.trim();
+    }
+    final json = await _requestJson(
+      'GET',
+      '/api/fin/dashboard',
+      query: query,
+      useFinHost: true,
+    );
+    return FinDashboardData.fromJson(json);
+  }
+
+  Future<FinTransactionsResponse> getFinTransactions({
+    String? month,
+    String type = 'expense',
+    String category = 'ALL',
+    String method = 'ALL',
+    String query = '',
+    int limit = 100,
+    int offset = 0,
+  }) async {
+    final q = <String, String>{
+      'type': type,
+      'category': category,
+      'method': method,
+      'limit': '$limit',
+      'offset': '$offset',
+    };
+    if (month != null && month.trim().isNotEmpty) {
+      q['month'] = month.trim();
+    }
+    if (query.trim().isNotEmpty) {
+      q['q'] = query.trim();
+    }
+    final json = await _requestJson(
+      'GET',
+      '/api/fin/transactions',
+      query: q,
+      useFinHost: true,
+    );
+    return FinTransactionsResponse.fromJson(json);
+  }
+
+  Future<FinTransactionItem> createFinTransaction({
+    required String txDate,
+    required String merchant,
+    required int amount,
+    String txType = 'expense',
+    String category = '자동',
+    String paymentMethodName = '카드',
+    String memo = '',
+    bool isFixed = false,
+    int installmentMonths = 1,
+    int installmentCurrent = 1,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/fin/transactions',
+      body: {
+        'txDate': txDate,
+        'merchant': merchant,
+        'amount': amount,
+        'txType': txType,
+        'category': category,
+        'paymentMethodName': paymentMethodName,
+        'memo': memo,
+        'isFixed': isFixed,
+        'installmentMonths': installmentMonths,
+        'installmentCurrent': installmentCurrent,
+      },
+      useFinHost: true,
+    );
+    final item = json['item'];
+    if (item is Map<String, dynamic>) {
+      return FinTransactionItem.fromJson(item);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '등록된 거래 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<FinTransactionItem> updateFinTransaction(
+    int id, {
+    String? category,
+    String? merchant,
+    String? memo,
+    bool? isFixed,
+    bool? isExcluded,
+    int? amount,
+  }) async {
+    final body = <String, Object?>{};
+    if (category != null) body['category'] = category;
+    if (merchant != null) body['merchant'] = merchant;
+    if (memo != null) body['memo'] = memo;
+    if (isFixed != null) body['isFixed'] = isFixed;
+    if (isExcluded != null) body['isExcluded'] = isExcluded;
+    if (amount != null) body['amount'] = amount;
+
+    final json = await _requestJson(
+      'PATCH',
+      '/api/fin/transactions/$id',
+      body: body,
+      useFinHost: true,
+    );
+    final item = json['item'];
+    if (item is Map<String, dynamic>) {
+      return FinTransactionItem.fromJson(item);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '수정된 거래 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<void> deleteFinTransaction(int id) async {
+    await _requestJson(
+      'DELETE',
+      '/api/fin/transactions/$id',
+      useFinHost: true,
+    );
+  }
+
+  Future<FinBudgetInfo> updateFinBudget({
+    required String yearMonth,
+    required int monthlyBudget,
+  }) async {
+    final json = await _requestJson(
+      'PUT',
+      '/api/fin/budget',
+      body: {
+        'yearMonth': yearMonth,
+        'monthlyBudget': monthlyBudget,
+      },
+      useFinHost: true,
+    );
+    return FinBudgetInfo.fromJson(json);
+  }
+
+  Future<List<FinCategoryRule>> getFinRules() async {
+    final json = await _requestJson(
+      'GET',
+      '/api/fin/rules',
+      useFinHost: true,
+    );
+    final raw = (json['items'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(FinCategoryRule.fromJson)
+        .toList();
+  }
+
+  Future<FinCategoryRule> createFinRule({
+    required String keyword,
+    required String category,
+    String txType = 'expense',
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/fin/rules',
+      body: {
+        'keyword': keyword.trim(),
+        'category': category.trim(),
+        'txType': txType,
+      },
+      useFinHost: true,
+    );
+    final item = json['item'];
+    if (item is Map<String, dynamic>) {
+      return FinCategoryRule.fromJson(item);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '규칙 저장 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<void> deleteFinRule(int id) async {
+    await _requestJson(
+      'DELETE',
+      '/api/fin/rules/$id',
+      useFinHost: true,
+    );
+  }
+
+  Future<({int scanned, int updated})> applyFinRules() async {
+    final json = await _requestJson(
+      'POST',
+      '/api/fin/rules/apply',
+      useFinHost: true,
+    );
+    return (
+      scanned: (json['scanned'] as num?)?.toInt() ?? 0,
+      updated: (json['updated'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<FinImportResult> importFinStatement({
+    required String filename,
+    required String contentBase64,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/fin/import',
+      body: {
+        'filename': filename,
+        'contentBase64': contentBase64,
+      },
+      useFinHost: true,
+      timeout: const Duration(seconds: 120),
+    );
+    return FinImportResult.fromJson(json);
+  }
+
+  Future<List<FinImportLogItem>> getFinImports() async {
+    final json = await _requestJson(
+      'GET',
+      '/api/fin/imports',
+      useFinHost: true,
+    );
+    final raw = (json['items'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(FinImportLogItem.fromJson)
+        .toList();
+  }
+
+  Future<FinAssetsData> getFinAssets() async {
+    final json = await _requestJson(
+      'GET',
+      '/api/fin/assets',
+      useFinHost: true,
+    );
+    return FinAssetsData.fromJson(json);
   }
 }
 

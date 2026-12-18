@@ -8,6 +8,10 @@ import '../services/choa_api_client.dart';
 import '../widgets/common_widgets.dart';
 import 'chart_tab.dart';
 import 'etf_tab.dart';
+import 'fin_fixed_tab.dart';
+import 'fin_summary_tab.dart';
+import 'fin_transactions_tab.dart';
+import 'fin_upload_rules_tab.dart';
 import 'home_tab.dart';
 import 'orderbook_tab.dart';
 import 'portfolio_tab.dart';
@@ -22,7 +26,7 @@ enum ChoaService {
 }
 
 /// Unified choa.info main shell with top service switcher (Home / Stock / Fin / Doc)
-/// and Galaxy S24 thumb-friendly 5-tab Stock bottom NavigationBar.
+/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (5 tabs) & Fin (4 tabs).
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({
     super.key,
@@ -50,11 +54,15 @@ class MainShellScreen extends StatefulWidget {
 class _MainShellScreenState extends State<MainShellScreen> {
   ChoaService _service = ChoaService.home;
   int _stockTabIndex = 0;
+  int _finTabIndex = 0;
+  String? _finSelectedMonth;
+  String? _finFilterCategory;
+  String? _finFilterMethod;
+  int _finRefreshToken = 0;
   String _activeSymbol = 'AAPL';
   UserProfile? _profile;
   DateTime? _lastBackPressedAt;
 
-  final ServiceWebViewController _finController = ServiceWebViewController();
   final ServiceWebViewController _docController = ServiceWebViewController();
 
   @override
@@ -138,9 +146,25 @@ class _MainShellScreenState extends State<MainShellScreen> {
     );
   }
 
+  void _openFinTransactions({String? category, String? method}) {
+    setState(() {
+      _service = ChoaService.fin;
+      _finFilterCategory = category;
+      _finFilterMethod = method;
+      _finTabIndex = 1;
+    });
+  }
+
+  void _bumpFinRefresh() {
+    setState(() => _finRefreshToken += 1);
+  }
+
   Future<void> _handleBackPress() async {
     if (_service == ChoaService.fin) {
-      if (await _finController.goBackIfPossible()) return;
+      if (_finTabIndex != 0) {
+        setState(() => _finTabIndex = 0);
+        return;
+      }
       setState(() => _service = ChoaService.home);
       return;
     }
@@ -202,8 +226,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final accent = _serviceAccentColor(cs);
-    final isWebService =
-        _service == ChoaService.fin || _service == ChoaService.doc;
+    final isWebService = _service == ChoaService.doc;
 
     return PopScope(
       canPop: false,
@@ -283,13 +306,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
               IconButton(
                 tooltip: '페이지 새로고침',
                 visualDensity: VisualDensity.compact,
-                onPressed: () {
-                  if (_service == ChoaService.fin) {
-                    _finController.reload();
-                  } else if (_service == ChoaService.doc) {
-                    _docController.reload();
-                  }
-                },
+                onPressed: () => _docController.reload(),
                 icon: const Icon(Icons.refresh_rounded, size: 20),
               ),
             IconButton(
@@ -368,17 +385,47 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 ),
               ],
             ),
-            ServiceWebViewTab(
-              serviceName: 'Fin',
-              hostLabel: 'fin.choa.info',
-              baseUrl: AppConfig.finBaseUrl,
-              api: widget.api,
-              isActive: _service == ChoaService.fin,
-              isDark: isDark,
-              controller: _finController,
-              onUnauthorized: _handleWebViewUnauthorized,
-              onSwitchServiceHost: _switchByHost,
-              webviewOverrideBuilder: widget.serviceWebViewBuilder,
+            IndexedStack(
+              index: _finTabIndex,
+              children: [
+                FinSummaryTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.fin && _finTabIndex == 0,
+                  selectedMonth: _finSelectedMonth,
+                  refreshToken: _finRefreshToken,
+                  onMonthChanged: (m) =>
+                      setState(() => _finSelectedMonth = m),
+                  onFilterTransactions: _openFinTransactions,
+                  onOpenUpload: () => setState(() => _finTabIndex = 3),
+                  onDataMutated: _bumpFinRefresh,
+                ),
+                FinTransactionsTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.fin && _finTabIndex == 1,
+                  selectedMonth: _finSelectedMonth,
+                  initialCategory: _finFilterCategory,
+                  initialMethod: _finFilterMethod,
+                  refreshToken: _finRefreshToken,
+                  onClearExternalFilters: () => setState(() {
+                    _finFilterCategory = null;
+                    _finFilterMethod = null;
+                  }),
+                  onDataMutated: _bumpFinRefresh,
+                ),
+                FinFixedTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.fin && _finTabIndex == 2,
+                  selectedMonth: _finSelectedMonth,
+                  refreshToken: _finRefreshToken,
+                  onDataMutated: _bumpFinRefresh,
+                ),
+                FinUploadRulesTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.fin && _finTabIndex == 3,
+                  refreshToken: _finRefreshToken,
+                  onDataMutated: _bumpFinRefresh,
+                ),
+              ],
             ),
             ServiceWebViewTab(
               serviceName: 'Doc',
@@ -427,7 +474,35 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   ),
                 ],
               )
-            : null,
+            : _service == ChoaService.fin
+                ? NavigationBar(
+                    selectedIndex: _finTabIndex,
+                    onDestinationSelected: (idx) =>
+                        setState(() => _finTabIndex = idx),
+                    destinations: const [
+                      NavigationDestination(
+                        icon: Icon(Icons.pie_chart_outline_rounded),
+                        selectedIcon: Icon(Icons.pie_chart_rounded),
+                        label: '요약',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.receipt_long_outlined),
+                        selectedIcon: Icon(Icons.receipt_long_rounded),
+                        label: '내역',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.event_repeat_outlined),
+                        selectedIcon: Icon(Icons.event_repeat_rounded),
+                        label: '고정비·할부',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.upload_file_outlined),
+                        selectedIcon: Icon(Icons.upload_file_rounded),
+                        label: '업로드·규칙',
+                      ),
+                    ],
+                  )
+                : null,
       ),
     );
   }

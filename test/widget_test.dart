@@ -240,6 +240,189 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
       );
     }
 
+    if (path == '/api/fin/dashboard') {
+      return http.Response(
+        jsonEncode({
+          'month': '2026-12',
+          'months': [
+            {'month': '2026-12', 'count': 12},
+            {'month': '2026-11', 'count': 18},
+          ],
+          'budget': {'yearMonth': '2026-12', 'monthlyBudget': 2500000},
+          'kpi': {
+            'totalExpense': 1320000,
+            'totalIncome': 4500000,
+            'netCashflow': 3180000,
+            'totalTransferOut': 500000,
+            'fixedExpense': 420000,
+            'fixedSharePct': 31.8,
+            'prevExpense': 1200000,
+            'deltaPct': 10.0,
+            'expenseCount': 12,
+            'uncategorizedCount': 1,
+            'topCategory': {
+              'category': '식사',
+              'amount': 520000,
+              'count': 5,
+              'sharePct': 39.4,
+            },
+          },
+          'categories': [
+            {
+              'category': '식사',
+              'amount': 520000,
+              'count': 5,
+              'sharePct': 39.4,
+            },
+            {
+              'category': '주거/통신',
+              'amount': 420000,
+              'count': 2,
+              'sharePct': 31.8,
+            },
+          ],
+          'methods': [
+            {
+              'name': '신한카드',
+              'amount': 900000,
+              'count': 9,
+              'methodType': 'credit_card',
+              'color': '#3182f6',
+              'sharePct': 68.2,
+            },
+          ],
+          'trend': [
+            {'month': '2026-11', 'expense': 1200000, 'income': 4400000},
+            {'month': '2026-12', 'expense': 1320000, 'income': 4500000},
+          ],
+          'fixedItems': [
+            {
+              'id': 101,
+              'tx_date': '2026-12-05',
+              'merchant': '넷플릭스',
+              'category': '구독/고정비',
+              'amount': 17000,
+              'payment_method_name': '신한카드',
+              'is_fixed': true,
+              'installment_months': 1,
+              'installment_current': 1,
+            },
+          ],
+          'recurringMerchants': [
+            {
+              'merchant': '넷플릭스',
+              'category': '구독/고정비',
+              'payment_method_name': '신한카드',
+              'active_months': 4,
+              'total_count': 4,
+              'avgAmount': 17000,
+              'last_date': '2026-12-05',
+            },
+          ],
+          'allPaymentMethods': [
+            {'name': '신한카드', 'method_type': 'credit_card', 'color': '#3182f6'},
+          ],
+          'availableCategories': ['식사', '카페/간식', '주거/통신', '구독/고정비', '미분류'],
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
+    if (path == '/api/fin/assets') {
+      return http.Response(
+        jsonEncode({
+          'snapshotDate': '2026-12-15',
+          'totals': {
+            'assets': 25000000,
+            'investments': 45000000,
+            'debts': 10000000,
+            'loans': 10000000,
+            'netWorth': 60000000,
+          },
+          'assets': const [],
+          'investments': const [],
+          'debts': const [],
+          'loans': const [],
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
+    if (path == '/api/fin/transactions') {
+      return http.Response(
+        jsonEncode({
+          'total': 1,
+          'signedSum': -15000,
+          'limit': 150,
+          'offset': 0,
+          'items': [
+            {
+              'id': 201,
+              'tx_date': '2026-12-14',
+              'tx_time': '12:30:00',
+              'tx_type': 'expense',
+              'category': '식사',
+              'subcategory': '',
+              'merchant': '스타벅스 강남점',
+              'amount': -15000,
+              'currency': 'KRW',
+              'payment_method_name': '신한카드',
+              'memo': '',
+              'is_fixed': false,
+              'installment_months': 1,
+              'installment_current': 1,
+              'is_excluded': false,
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
+    if (path == '/api/fin/rules') {
+      return http.Response(
+        jsonEncode({
+          'items': [
+            {
+              'id': 1,
+              'keyword': '스타벅스',
+              'category': '카페/간식',
+              'subcategory': '',
+              'tx_type': 'expense',
+              'priority': 50,
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
+    if (path == '/api/fin/imports') {
+      return http.Response(
+        jsonEncode({
+          'items': [
+            {
+              'id': 10,
+              'filename': 'banksalad_202612.xlsx',
+              'source_type': 'banksalad_xlsx',
+              'total_rows': 120,
+              'inserted_rows': 118,
+              'skipped_rows': 2,
+              'period_start': '2026-11-01',
+              'period_end': '2026-12-15',
+              'created_at': '2026-12-15T06:00:00Z',
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
     return http.Response('{}', 200);
   });
 }
@@ -366,7 +549,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.0'), findsOneWidget);
+    expect(find.text('v1.0.1'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -378,9 +561,9 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.0 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows v1.0.1 in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.0')),
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.1')),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
@@ -416,16 +599,50 @@ void main() {
     expect(find.text('오늘 서울은 맑고 3도입니다. 따뜻하게 입으세요!'), findsOneWidget);
     expect(find.text('기상청 날씨'), findsOneWidget);
 
-    // Switch top menu -> Fin (WebView VM)
+    // Switch top menu -> Fin (Native 4-tab UI calling fin.choa.info)
     await tester.tap(
       find.descendant(of: find.byType(AppBar), matching: find.text('Fin')),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.text('MOCK_WEBVIEW:Fin:https://fin.choa.info?embed=1&theme=light'),
-      findsOneWidget,
+    expect(seenHosts['/api/fin/dashboard'], 'fin.choa.info');
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('1,320,000원'), findsOneWidget);
+    expect(find.text('카테고리별 지출'), findsOneWidget);
+
+    // Fin Tab 2: 내역
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('내역'),
+      ),
     );
-    expect(find.byType(NavigationBar), findsNothing);
+    await tester.pumpAndSettle();
+    expect(seenHosts['/api/fin/transactions'], 'fin.choa.info');
+    expect(find.text('스타벅스 강남점'), findsOneWidget);
+
+    // Fin Tab 3: 고정비·할부
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('고정비·할부'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('넷플릭스'), findsAtLeastNWidgets(1));
+
+    // Fin Tab 4: 업로드·규칙
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('업로드·규칙'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(seenHosts['/api/fin/rules'], 'fin.choa.info');
+    expect(seenHosts['/api/fin/imports'], 'fin.choa.info');
+    expect(find.text('엑셀(.xlsx) / CSV 파일 선택'), findsOneWidget);
+    expect(find.text('banksalad_202612.xlsx'), findsOneWidget);
+    expect(find.text('스타벅스 → 카페/간식'), findsOneWidget);
 
     // Switch top menu -> Doc (WebView VM)
     await tester.tap(
@@ -436,6 +653,7 @@ void main() {
       find.text('MOCK_WEBVIEW:Doc:https://doc.choa.info?embed=1&theme=light'),
       findsOneWidget,
     );
+    expect(find.byType(NavigationBar), findsNothing);
 
     // Switch top menu -> Stock (Native 5-tab UI)
     await tester.tap(
