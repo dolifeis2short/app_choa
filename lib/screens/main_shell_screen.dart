@@ -214,29 +214,50 @@ class _MainShellScreenState extends State<MainShellScreen> {
       child: Scaffold(
         appBar: AppBar(
           toolbarHeight: 50,
-          titleSpacing: 16,
+          titleSpacing: 12,
           title: Row(
             children: [
               Container(
-                width: 9,
-                height: 9,
+                width: 8,
+                height: 8,
                 decoration: BoxDecoration(
                   color: accent,
                   shape: BoxShape.circle,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Text(
                 AppConfig.appTitle,
                 style: theme.textTheme.titleMedium?.copyWith(
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  AppConfig.appVersionLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: cs.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 5),
               Flexible(
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
+                    horizontal: 6,
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
@@ -248,6 +269,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 10.5,
                       color: accent,
                       fontWeight: FontWeight.w700,
                     ),

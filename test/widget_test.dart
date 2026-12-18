@@ -366,6 +366,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
+    expect(find.text('v1.0.0'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -377,7 +378,11 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login is pure Gemini AI chat window (no hub cards, no bottom bar)
+    // First screen after login shows v1.0.0 in top AppBar + pure Gemini AI chat window
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.0')),
+      findsOneWidget,
+    );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
     expect(find.text('서비스 바로가기'), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
