@@ -479,6 +479,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   isActive: _service == ChoaService.fin && _finTabIndex == 2,
                   selectedMonth: _finSelectedMonth ?? _finDefaultMonth,
                   refreshToken: _finRefreshToken,
+                  onMonthChanged: (m) =>
+                      setState(() => _finSelectedMonth = m),
                   onDataMutated: _bumpFinRefresh,
                 ),
                 FinAssetsTab(
@@ -486,6 +488,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   isActive: _service == ChoaService.fin && _finTabIndex == 3,
                   refreshToken: _finRefreshToken,
                   onOpenUpload: () => setState(() => _finTabIndex = 4),
+                  onDataMutated: _bumpFinRefresh,
                 ),
                 FinUploadRulesTab(
                   api: widget.api,

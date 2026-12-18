@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:app_choa/main.dart';
 import 'package:app_choa/models/choa_models.dart';
+import 'package:app_choa/screens/fin_assets_tab.dart';
+import 'package:app_choa/screens/fin_fixed_tab.dart';
 import 'package:app_choa/services/choa_api_client.dart';
 import 'package:app_choa/services/doc_share_bridge.dart';
 import 'package:app_choa/widgets/candlestick_chart.dart';
@@ -1200,4 +1202,419 @@ void main() {
     expect(imgDraft.imageFilename, 'chart.png');
     expect(imgDraft.tags, contains('이미지'));
   });
+
+  testWidgets('FinFixedTab supports month arrow switching and Add/Edit/Delete on S24 (360dp)', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'choa_session_token': 'mock_token_123',
+      'choa_session_username': 'choadev',
+      'choa_session_display_name': '초아',
+    });
+
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final seenDashboardMonths = <String>[];
+    final fixedItems = <Map<String, Object?>>[
+      {
+        'id': 101,
+        'tx_date': '2026-12-05',
+        'merchant': '넷플릭스',
+        'category': '구독/고정비',
+        'amount': 17000,
+        'payment_method_name': '신한카드',
+        'memo': '스탠다드',
+        'is_fixed': true,
+        'installment_months': 1,
+        'installment_current': 1,
+      },
+    ];
+    Map<String, dynamic>? lastPostBody;
+    Map<String, dynamic>? lastPatchBody;
+    int? deletedTxId;
+
+    final mockClient = MockClient((http.Request req) async {
+      final path = req.url.path;
+      if (path == '/api/fin/dashboard' && req.method == 'GET') {
+        final m = req.url.queryParameters['month'] ?? '2026-12';
+        seenDashboardMonths.add(m);
+        return http.Response(
+          jsonEncode({
+            'month': m,
+            'months': [
+              {'month': '2026-12', 'count': 12},
+              {'month': '2026-11', 'count': 8},
+            ],
+            'budget': {'yearMonth': m, 'monthlyBudget': 2500000},
+            'kpi': {
+              'totalExpense': 1000000,
+              'totalIncome': 4000000,
+              'netCashflow': 3000000,
+              'totalTransferOut': 0,
+              'fixedExpense': fixedItems.fold<int>(
+                0,
+                (s, e) => s + ((e['amount'] as int?) ?? 0),
+              ),
+              'fixedSharePct': 10.0,
+              'prevExpense': 900000,
+              'expenseCount': 10,
+              'uncategorizedCount': 0,
+            },
+            'categories': const [],
+            'methods': const [],
+            'trend': const [],
+            'fixedItems': fixedItems,
+            'recurringMerchants': const [],
+            'allPaymentMethods': [
+              {'name': '신한카드', 'method_type': 'credit_card', 'color': '#3182f6'},
+            ],
+            'availableCategories': ['구독/고정비', '주거/통신', '식사', '미분류'],
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path == '/api/fin/transactions' && req.method == 'POST') {
+        lastPostBody = jsonDecode(req.body) as Map<String, dynamic>;
+        final created = {
+          'id': 102,
+          'tx_date': lastPostBody!['txDate'],
+          'tx_time': '12:00:00',
+          'tx_type': 'expense',
+          'category': lastPostBody!['category'],
+          'subcategory': '',
+          'merchant': lastPostBody!['merchant'],
+          'amount': -(lastPostBody!['amount'] as int),
+          'currency': 'KRW',
+          'payment_method_name': lastPostBody!['paymentMethodName'],
+          'memo': lastPostBody!['memo'] ?? '',
+          'is_fixed': lastPostBody!['isFixed'] == true,
+          'installment_months': lastPostBody!['installmentMonths'] ?? 1,
+          'installment_current': lastPostBody!['installmentCurrent'] ?? 1,
+          'is_excluded': false,
+        };
+        fixedItems.add({
+          'id': 102,
+          'tx_date': created['tx_date'],
+          'merchant': created['merchant'],
+          'category': created['category'],
+          'amount': lastPostBody!['amount'],
+          'payment_method_name': created['payment_method_name'],
+          'memo': created['memo'],
+          'is_fixed': true,
+          'installment_months': created['installment_months'],
+          'installment_current': created['installment_current'],
+        });
+        return http.Response(
+          jsonEncode({'item': created}),
+          201,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path == '/api/fin/transactions/101' && req.method == 'PATCH') {
+        lastPatchBody = jsonDecode(req.body) as Map<String, dynamic>;
+        fixedItems[0]['merchant'] = lastPatchBody!['merchant'] ?? fixedItems[0]['merchant'];
+        fixedItems[0]['amount'] = (lastPatchBody!['amount'] as int).abs();
+        return http.Response(
+          jsonEncode({
+            'item': {
+              'id': 101,
+              'tx_date': lastPatchBody!['txDate'] ?? '2026-12-05',
+              'tx_time': '12:00:00',
+              'tx_type': 'expense',
+              'category': lastPatchBody!['category'] ?? '구독/고정비',
+              'subcategory': '',
+              'merchant': fixedItems[0]['merchant'],
+              'amount': lastPatchBody!['amount'],
+              'currency': 'KRW',
+              'payment_method_name': lastPatchBody!['paymentMethodName'] ?? '신한카드',
+              'memo': lastPatchBody!['memo'] ?? '',
+              'is_fixed': true,
+              'installment_months': 1,
+              'installment_current': 1,
+              'is_excluded': false,
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path == '/api/fin/transactions/101' && req.method == 'DELETE') {
+        deletedTxId = 101;
+        fixedItems.removeWhere((e) => e['id'] == 101);
+        return http.Response(
+          jsonEncode({'deletedId': 101}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final api = ChoaApiClient(httpClient: mockClient);
+
+    String selectedMonth = '2026-12';
+    int refreshToken = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setHostState) {
+            return Scaffold(
+              body: FinFixedTab(
+                api: api,
+                isActive: true,
+                selectedMonth: selectedMonth,
+                refreshToken: refreshToken,
+                onMonthChanged: (m) => setHostState(() => selectedMonth = m),
+                onDataMutated: () => setHostState(() => refreshToken += 1),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('2026년 12월'), findsOneWidget);
+    expect(find.text('넷플릭스'), findsOneWidget);
+
+    // 1. Tap previous month arrow -> 2026-11, then next month arrow -> 2026-12
+    await tester.tap(find.byTooltip('이전 달'));
+    await tester.pumpAndSettle();
+    expect(selectedMonth, '2026-11');
+    expect(find.text('2026년 11월'), findsOneWidget);
+    expect(seenDashboardMonths, contains('2026-11'));
+
+    await tester.tap(find.byTooltip('다음 달'));
+    await tester.pumpAndSettle();
+    expect(selectedMonth, '2026-12');
+    expect(find.text('2026년 12월'), findsOneWidget);
+
+    // 2. Add new fixed item
+    await tester.tap(find.text('추가'));
+    await tester.pumpAndSettle();
+    expect(find.text('고정비 · 할부 추가'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, '가맹점 / 고정비 항목명'),
+      'SKT 통신비',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, '금액 (원)'),
+      '65000',
+    );
+    await tester.tap(find.text('고정비 추가'));
+    await tester.pumpAndSettle();
+
+    expect(lastPostBody?['merchant'], 'SKT 통신비');
+    expect(lastPostBody?['amount'], 65000);
+    expect(lastPostBody?['isFixed'], true);
+    expect(find.text('SKT 통신비'), findsOneWidget);
+
+    // 3. Edit existing fixed item (넷플릭스)
+    await tester.tap(find.text('넷플릭스'));
+    await tester.pumpAndSettle();
+    expect(find.text('고정비 · 할부 수정'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, '금액 (원)'),
+      '19000',
+    );
+    await tester.tap(find.text('변경 저장'));
+    await tester.pumpAndSettle();
+    expect(lastPatchBody?['amount'], -19000);
+
+    // 4. Delete existing fixed item (넷플릭스)
+    await tester.tap(find.text('넷플릭스'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('삭제'));
+    await tester.pumpAndSettle();
+    expect(find.text('고정비 삭제'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+    await tester.pumpAndSettle();
+    expect(deletedTxId, 101);
+    expect(find.text('넷플릭스'), findsNothing);
+  });
+
+  testWidgets('FinAssetsTab supports Add/Edit/Delete for assets and loans on S24 (360dp)', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'choa_session_token': 'mock_token_123',
+      'choa_session_username': 'choadev',
+      'choa_session_display_name': '초아',
+    });
+
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final assets = <Map<String, Object?>>[
+      {
+        'id': 1,
+        'section': 'asset',
+        'category': '자유입출금',
+        'institution': '국민은행',
+        'product_name': 'KB국민ONE통장',
+        'principal': 0,
+        'balance': 25000000,
+        'interestRate': null,
+      },
+    ];
+    final loans = <Map<String, Object?>>[
+      {
+        'id': 3,
+        'section': 'loan',
+        'category': '주택담보대출',
+        'institution': '신한은행',
+        'product_name': '신한 주택담보대출',
+        'principal': 15000000,
+        'balance': 10000000,
+        'interestRate': 3.85,
+      },
+    ];
+    Map<String, dynamic>? lastAssetPost;
+    Map<String, dynamic>? lastLoanPatch;
+    int? deletedAssetId;
+
+    final mockClient = MockClient((http.Request req) async {
+      final path = req.url.path;
+      if (path == '/api/fin/assets' && req.method == 'GET') {
+        final assetSum = assets.fold<int>(0, (s, e) => s + (e['balance'] as int));
+        final loanSum = loans.fold<int>(0, (s, e) => s + (e['balance'] as int));
+        return http.Response(
+          jsonEncode({
+            'snapshotDate': '2026-12-15',
+            'totals': {
+              'assets': assetSum,
+              'investments': 0,
+              'totalAssets': assetSum,
+              'debts': loanSum,
+              'loans': loanSum,
+              'netWorth': assetSum - loanSum,
+            },
+            'assets': assets,
+            'investments': const [],
+            'debts': const [],
+            'loans': loans,
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path == '/api/fin/assets' && req.method == 'POST') {
+        lastAssetPost = jsonDecode(req.body) as Map<String, dynamic>;
+        final created = {
+          'id': 9,
+          'section': lastAssetPost!['section'],
+          'category': lastAssetPost!['category'] ?? '',
+          'institution': lastAssetPost!['institution'] ?? '',
+          'product_name': lastAssetPost!['productName'],
+          'principal': lastAssetPost!['principal'] ?? 0,
+          'balance': lastAssetPost!['balance'],
+          'interestRate': lastAssetPost!['interestRate'],
+        };
+        if (created['section'] == 'loan') {
+          loans.add(created);
+        } else {
+          assets.add(created);
+        }
+        return http.Response(
+          jsonEncode({'item': created}),
+          201,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path == '/api/fin/assets/3' && req.method == 'PATCH') {
+        lastLoanPatch = jsonDecode(req.body) as Map<String, dynamic>;
+        loans[0]['balance'] = lastLoanPatch!['balance'];
+        loans[0]['interestRate'] = lastLoanPatch!['interestRate'];
+        return http.Response(
+          jsonEncode({'item': loans[0]}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path == '/api/fin/assets/3' && req.method == 'DELETE') {
+        deletedAssetId = 3;
+        loans.removeWhere((e) => e['id'] == 3);
+        return http.Response(
+          jsonEncode({'deletedId': 3}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final api = ChoaApiClient(httpClient: mockClient);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FinAssetsTab(
+            api: api,
+            isActive: true,
+            refreshToken: 0,
+            onOpenUpload: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('KB국민ONE통장'), findsOneWidget);
+    expect(find.text('신한 주택담보대출'), findsOneWidget);
+
+    // 1. Add new asset via first [추가] button
+    await tester.tap(find.text('추가').first);
+    await tester.pumpAndSettle();
+    expect(find.text('자산 추가'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, '상품명 / 계좌명'),
+      '토스뱅크 비상금',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, '현재 잔액 / 평가액 (원)'),
+      '5000000',
+    );
+    await tester.tap(find.text('추가하기'));
+    await tester.pumpAndSettle();
+    expect(lastAssetPost?['productName'], '토스뱅크 비상금');
+    expect(lastAssetPost?['balance'], 5000000);
+    expect(find.text('토스뱅크 비상금'), findsOneWidget);
+
+    // 2. Edit existing loan (신한 주택담보대출)
+    await tester.tap(find.text('신한 주택담보대출'));
+    await tester.pumpAndSettle();
+    expect(find.text('대출 · 부채 수정'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, '남은 대출 잔액 (원)'),
+      '9000000',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, '연 금리 (%, 선택)'),
+      '3.5',
+    );
+    await tester.tap(find.text('변경 저장'));
+    await tester.pumpAndSettle();
+    expect(lastLoanPatch?['balance'], 9000000);
+    expect(lastLoanPatch?['interestRate'], 3.5);
+
+    // 3. Delete existing loan (신한 주택담보대출)
+    await tester.tap(find.text('신한 주택담보대출'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('삭제'));
+    await tester.pumpAndSettle();
+    expect(find.text('항목 삭제'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+    await tester.pumpAndSettle();
+    expect(deletedAssetId, 3);
+    expect(find.text('신한 주택담보대출'), findsNothing);
+  });
 }
+

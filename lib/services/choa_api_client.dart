@@ -956,19 +956,27 @@ class ChoaApiClient {
 
   Future<FinTransactionItem> updateFinTransaction(
     int id, {
+    String? txDate,
     String? category,
     String? merchant,
+    String? paymentMethodName,
     String? memo,
     bool? isFixed,
     bool? isExcluded,
+    int? installmentMonths,
+    int? installmentCurrent,
     int? amount,
   }) async {
     final body = <String, Object?>{};
+    if (txDate != null) body['txDate'] = txDate;
     if (category != null) body['category'] = category;
     if (merchant != null) body['merchant'] = merchant;
+    if (paymentMethodName != null) body['paymentMethodName'] = paymentMethodName;
     if (memo != null) body['memo'] = memo;
     if (isFixed != null) body['isFixed'] = isFixed;
     if (isExcluded != null) body['isExcluded'] = isExcluded;
+    if (installmentMonths != null) body['installmentMonths'] = installmentMonths;
+    if (installmentCurrent != null) body['installmentCurrent'] = installmentCurrent;
     if (amount != null) body['amount'] = amount;
 
     final json = await _requestJson(
@@ -1108,6 +1116,90 @@ class ChoaApiClient {
       useFinHost: true,
     );
     return FinAssetsData.fromJson(json);
+  }
+
+  Future<FinAssetEntry> createFinAsset({
+    required String section,
+    required String productName,
+    required int balance,
+    String category = '',
+    String institution = '',
+    int principal = 0,
+    double? interestRate,
+    String? snapshotDate,
+  }) async {
+    final body = <String, Object?>{
+      'section': section,
+      'productName': productName.trim(),
+      'balance': balance,
+      'category': category.trim(),
+      'institution': institution.trim(),
+      'principal': principal,
+      'interestRate': ?interestRate,
+      if (snapshotDate != null && snapshotDate.trim().isNotEmpty)
+        'snapshotDate': snapshotDate.trim(),
+    };
+    final json = await _requestJson(
+      'POST',
+      '/api/fin/assets',
+      body: body,
+      useFinHost: true,
+    );
+    final item = json['item'];
+    if (item is Map<String, dynamic>) {
+      return FinAssetEntry.fromJson(item);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '등록된 자산·대출 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<FinAssetEntry> updateFinAsset(
+    int id, {
+    String? section,
+    String? category,
+    String? institution,
+    String? productName,
+    int? principal,
+    int? balance,
+    double? interestRate,
+    bool clearInterestRate = false,
+  }) async {
+    final body = <String, Object?>{};
+    if (section != null) body['section'] = section;
+    if (category != null) body['category'] = category.trim();
+    if (institution != null) body['institution'] = institution.trim();
+    if (productName != null) body['productName'] = productName.trim();
+    if (principal != null) body['principal'] = principal;
+    if (balance != null) body['balance'] = balance;
+    if (clearInterestRate) {
+      body['interestRate'] = null;
+    } else if (interestRate != null) {
+      body['interestRate'] = interestRate;
+    }
+    final json = await _requestJson(
+      'PATCH',
+      '/api/fin/assets/$id',
+      body: body,
+      useFinHost: true,
+    );
+    final item = json['item'];
+    if (item is Map<String, dynamic>) {
+      return FinAssetEntry.fromJson(item);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '수정된 자산·대출 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<void> deleteFinAsset(int id) async {
+    await _requestJson(
+      'DELETE',
+      '/api/fin/assets/$id',
+      useFinHost: true,
+    );
   }
 
   Future<FinNotificationTokenInfo> issueFinNotificationToken({

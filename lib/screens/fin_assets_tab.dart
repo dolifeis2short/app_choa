@@ -5,8 +5,8 @@ import '../services/choa_api_client.dart';
 import '../utils/fin_formatters.dart';
 import '../widgets/common_widgets.dart';
 
-/// Native Fin Tab 4 ("자산·대출"): Full BankSalad (뱅샐현황) assets, investments,
-/// debts, and loans breakdown with net worth KPIs.
+/// Native Fin Tab 4 ("자산·대출"): Full BankSalad (뱅샐현황) & manual assets,
+/// investments, debts, and loans breakdown with net worth KPIs and CRUD.
 class FinAssetsTab extends StatefulWidget {
   const FinAssetsTab({
     super.key,
@@ -14,12 +14,14 @@ class FinAssetsTab extends StatefulWidget {
     required this.isActive,
     required this.refreshToken,
     required this.onOpenUpload,
+    this.onDataMutated,
   });
 
   final ChoaApiClient api;
   final bool isActive;
   final int refreshToken;
   final VoidCallback onOpenUpload;
+  final VoidCallback? onDataMutated;
 
   @override
   State<FinAssetsTab> createState() => _FinAssetsTabState();
@@ -40,9 +42,13 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
   @override
   void didUpdateWidget(covariant FinAssetsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((!oldWidget.isActive && widget.isActive && !_loadedOnce) ||
-        oldWidget.refreshToken != widget.refreshToken) {
-      if (widget.isActive) _load();
+    final changed = oldWidget.refreshToken != widget.refreshToken;
+    if (widget.isActive) {
+      if ((!oldWidget.isActive && !_loadedOnce) || changed) {
+        _load();
+      }
+    } else if (changed) {
+      _loadedOnce = false;
     }
   }
 
@@ -64,6 +70,128 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
       setState(() => _error = ex.message);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  String _resolveLoanWriteSection({FinAssetEntry? existing}) {
+    if (existing != null &&
+        (existing.section == 'debt' || existing.section == 'loan')) {
+      return existing.section;
+    }
+    final data = _data;
+    if (data != null && data.loans.isEmpty && data.debts.isNotEmpty) {
+      return 'debt';
+    }
+    return 'loan';
+  }
+
+  Future<void> _openAssetEditorSheet({
+    FinAssetEntry? existing,
+    String initialGroup = 'asset', // 'asset' | 'investment' | 'loan'
+  }) async {
+    final result = await showModalBottomSheet<_AssetEditorResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _AssetEditorSheet(
+        existing: existing,
+        initialGroup: initialGroup,
+      ),
+    );
+
+    if (result == null || !mounted) return;
+
+    if (result.delete && existing != null) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('항목 삭제'),
+          content: Text(
+            '${existing.productName} (${formatKrw(existing.balance)}) 항목을 삭제할까요?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('취소'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('삭제'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      try {
+        await widget.api.deleteFinAsset(existing.id);
+        widget.onDataMutated?.call();
+        await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${existing.productName} 항목을 삭제했습니다.')),
+          );
+        }
+      } on ChoaApiException catch (ex) {
+        if (!mounted || ex.isUnauthorized) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ex.message)),
+        );
+      }
+      return;
+    }
+
+    if (!result.delete) {
+      final isLoanGroup = result.group == 'loan';
+      final section = isLoanGroup
+          ? _resolveLoanWriteSection(existing: existing)
+          : result.group;
+      try {
+        if (existing != null) {
+          await widget.api.updateFinAsset(
+            existing.id,
+            section: section,
+            productName: result.productName,
+            institution: result.institution,
+            category: result.category,
+            balance: result.balance,
+            principal: isLoanGroup ? result.principal : 0,
+            interestRate: isLoanGroup ? result.interestRate : null,
+            clearInterestRate: !isLoanGroup || result.interestRate == null,
+          );
+          widget.onDataMutated?.call();
+          await _load();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${result.productName} 항목을 수정했습니다.')),
+            );
+          }
+        } else {
+          await widget.api.createFinAsset(
+            section: section,
+            productName: result.productName,
+            institution: result.institution,
+            category: result.category,
+            balance: result.balance,
+            principal: isLoanGroup ? result.principal : 0,
+            interestRate: isLoanGroup ? result.interestRate : null,
+          );
+          widget.onDataMutated?.call();
+          await _load();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${result.productName} 항목을 추가했습니다.')),
+            );
+          }
+        }
+      } on ChoaApiException catch (ex) {
+        if (!mounted || ex.isUnauthorized) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ex.message)),
+        );
+      }
     }
   }
 
@@ -107,17 +235,36 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '뱅크샐러드 엑셀(.xlsx)을 업로드하면 뱅샐현황 시트의 입출금·예적금·투자·대출 내역이 자동 반영됩니다.',
+                      '자산·대출 항목을 직접 추가하거나 뱅크샐러드 엑셀(.xlsx)을 업로드해 현황을 관리할 수 있습니다.',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: widget.onOpenUpload,
-                      icon: const Icon(Icons.upload_file_rounded, size: 18),
-                      label: const Text('엑셀 명세서 업로드'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () =>
+                              _openAssetEditorSheet(initialGroup: 'asset'),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('자산 추가'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: () =>
+                              _openAssetEditorSheet(initialGroup: 'loan'),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('대출 추가'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: widget.onOpenUpload,
+                          icon: const Icon(Icons.upload_file_rounded, size: 18),
+                          label: const Text('엑셀 업로드'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -302,23 +449,41 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    '입출금 · 저축 · 투자 자산 (${combined.length})',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '입출금 · 저축 · 투자 자산 (${combined.length})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        formatKrw(totalAssets),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: cs.primary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  formatKrw(totalAssets),
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: cs.primary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                FilledButton.tonalIcon(
+                  onPressed: () => _openAssetEditorSheet(initialGroup: 'asset'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                   ),
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: const Text('추가', style: TextStyle(fontSize: 12.5)),
                 ),
               ],
             ),
@@ -327,7 +492,7 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
-                  '등록된 자산 항목이 없습니다.',
+                  '등록된 자산 항목이 없습니다. 위 [추가] 버튼으로 등록하세요.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: cs.onSurfaceVariant,
                   ),
@@ -335,57 +500,70 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
               )
             else
               for (final a in combined)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 7),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: a.section == 'investment'
-                              ? const Color(0xFF2563EB)
-                              : const Color(0xFF16A34A),
-                          shape: BoxShape.circle,
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => _openAssetEditorSheet(existing: a),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 8,
+                      horizontal: 2,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: a.section == 'investment'
+                                ? const Color(0xFF2563EB)
+                                : const Color(0xFF16A34A),
+                            shape: BoxShape.circle,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              a.productName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                a.productName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
-                            Text(
-                              [
-                                if (a.institution.isNotEmpty) a.institution,
-                                if (a.category.isNotEmpty) a.category,
-                                a.section == 'investment' ? '투자' : '현금·예금',
-                              ].join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: cs.onSurfaceVariant,
+                              Text(
+                                [
+                                  if (a.institution.isNotEmpty) a.institution,
+                                  if (a.category.isNotEmpty) a.category,
+                                  a.section == 'investment' ? '투자' : '현금·예금',
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        formatKrw(a.balance),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                        const SizedBox(width: 6),
+                        Text(
+                          formatKrw(a.balance),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
           ],
@@ -412,86 +590,21 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    '보유 대출 · 부채 현황 (${items.length})',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  formatKrw(data.debtsTotal),
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: const Color(0xFFDC2626),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (items.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  '등록된 대출·부채 내역이 없습니다.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-              )
-            else
-              for (final loan in items)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 7),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFDC2626),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              loan.productName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              [
-                                if (loan.institution.isNotEmpty)
-                                  loan.institution,
-                                if (loan.principal > 0)
-                                  '원금 ${formatCompactKrw(loan.principal)}',
-                                if (loan.interestRate != null)
-                                  '금리 ${loan.interestRate!.toStringAsFixed(2)}%',
-                              ].join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
                       Text(
-                        formatKrw(loan.balance),
-                        style: theme.textTheme.bodyMedium?.copyWith(
+                        '보유 대출 · 부채 현황 (${items.length})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        formatKrw(data.debtsTotal),
+                        style: theme.textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.w800,
                           color: const Color(0xFFDC2626),
                           fontFeatures: const [FontFeature.tabularFigures()],
@@ -500,6 +613,420 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () => _openAssetEditorSheet(initialGroup: 'loan'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: const Text('추가', style: TextStyle(fontSize: 12.5)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (items.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  '등록된 대출·부채 내역이 없습니다. 위 [추가] 버튼으로 등록하세요.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              )
+            else
+              for (final loan in items)
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => _openAssetEditorSheet(existing: loan),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 8,
+                      horizontal: 2,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFDC2626),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                loan.productName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                [
+                                  if (loan.institution.isNotEmpty)
+                                    loan.institution,
+                                  if (loan.principal > 0)
+                                    '원금 ${formatCompactKrw(loan.principal)}',
+                                  if (loan.interestRate != null)
+                                    '금리 ${loan.interestRate!.toStringAsFixed(2)}%',
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          formatKrw(loan.balance),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFFDC2626),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AssetEditorResult {
+  const _AssetEditorResult({
+    required this.delete,
+    this.group = 'asset',
+    this.productName = '',
+    this.institution = '',
+    this.category = '',
+    this.balance = 0,
+    this.principal = 0,
+    this.interestRate,
+  });
+
+  final bool delete;
+  final String group;
+  final String productName;
+  final String institution;
+  final String category;
+  final int balance;
+  final int principal;
+  final double? interestRate;
+}
+
+class _AssetEditorSheet extends StatefulWidget {
+  const _AssetEditorSheet({
+    required this.existing,
+    required this.initialGroup,
+  });
+
+  final FinAssetEntry? existing;
+  final String initialGroup;
+
+  @override
+  State<_AssetEditorSheet> createState() => _AssetEditorSheetState();
+}
+
+class _AssetEditorSheetState extends State<_AssetEditorSheet> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _instCtrl;
+  late final TextEditingController _catCtrl;
+  late final TextEditingController _balanceCtrl;
+  late final TextEditingController _principalCtrl;
+  late final TextEditingController _rateCtrl;
+  late String _selectedGroup;
+  String? _formError;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _selectedGroup = existing != null
+        ? (existing.section == 'investment'
+            ? 'investment'
+            : (existing.section == 'loan' || existing.section == 'debt'
+                ? 'loan'
+                : 'asset'))
+        : widget.initialGroup;
+
+    _nameCtrl = TextEditingController(text: existing?.productName ?? '');
+    _instCtrl = TextEditingController(text: existing?.institution ?? '');
+    _catCtrl = TextEditingController(text: existing?.category ?? '');
+    _balanceCtrl = TextEditingController(
+      text: existing != null ? existing.balance.toString() : '',
+    );
+    _principalCtrl = TextEditingController(
+      text: existing != null && existing.principal > 0
+          ? existing.principal.toString()
+          : '',
+    );
+    _rateCtrl = TextEditingController(
+      text: existing?.interestRate != null
+          ? existing!.interestRate!.toString()
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _instCtrl.dispose();
+    _catCtrl.dispose();
+    _balanceCtrl.dispose();
+    _principalCtrl.dispose();
+    _rateCtrl.dispose();
+    super.dispose();
+  }
+
+  void _validateAndSubmit() {
+    final isLoanGroup = _selectedGroup == 'loan';
+    final name = _nameCtrl.text.trim();
+    final bal = int.tryParse(
+      _balanceCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+    );
+    final prinText = _principalCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+    final prin = prinText.isEmpty ? 0 : (int.tryParse(prinText) ?? -1);
+    final rateText = _rateCtrl.text.trim();
+    final parsedRate = rateText.isEmpty ? null : double.tryParse(rateText);
+
+    if (name.isEmpty) {
+      setState(() => _formError = '상품명 또는 항목명을 입력해 주세요.');
+      return;
+    }
+    if (bal == null || bal < 0) {
+      setState(() => _formError = '잔액은 0원 이상의 숫자로 입력해 주세요.');
+      return;
+    }
+    if (isLoanGroup) {
+      if (prin < 0) {
+        setState(() => _formError = '원금은 0원 이상의 숫자로 입력해 주세요.');
+        return;
+      }
+      if (bal == 0 && prin == 0) {
+        setState(() => _formError = '대출 잔액 또는 원금을 0원보다 크게 입력해 주세요.');
+        return;
+      }
+      if (rateText.isNotEmpty &&
+          (parsedRate == null || parsedRate < 0 || parsedRate > 100)) {
+        setState(() => _formError = '연 금리는 0~100 사이의 숫자로 입력해 주세요.');
+        return;
+      }
+    } else if (bal <= 0) {
+      setState(() => _formError = '자산 금액을 0원보다 크게 입력해 주세요.');
+      return;
+    }
+
+    Navigator.of(context).pop(
+      _AssetEditorResult(
+        delete: false,
+        group: _selectedGroup,
+        productName: name,
+        institution: _instCtrl.text.trim(),
+        category: _catCtrl.text.trim(),
+        balance: bal,
+        principal: prin,
+        interestRate: parsedRate,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEdit = widget.existing != null;
+    final isLoanGroup = _selectedGroup == 'loan';
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              isEdit
+                  ? (isLoanGroup ? '대출 · 부채 수정' : '자산 수정')
+                  : (isLoanGroup ? '대출 · 부채 추가' : '자산 추가'),
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (_formError != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: cs.errorContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  _formError!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onErrorContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: 'asset',
+                  label: Text('현금·예금', style: TextStyle(fontSize: 12.5)),
+                ),
+                ButtonSegment(
+                  value: 'investment',
+                  label: Text('투자', style: TextStyle(fontSize: 12.5)),
+                ),
+                ButtonSegment(
+                  value: 'loan',
+                  label: Text('대출·부채', style: TextStyle(fontSize: 12.5)),
+                ),
+              ],
+              selected: {_selectedGroup},
+              onSelectionChanged: (s) {
+                setState(() {
+                  _selectedGroup = s.first;
+                  _formError = null;
+                });
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _nameCtrl,
+              decoration: InputDecoration(
+                labelText: isLoanGroup ? '대출 상품명' : '상품명 / 계좌명',
+                hintText: isLoanGroup
+                    ? '예: 주택담보대출, 마이너스통장'
+                    : _selectedGroup == 'investment'
+                        ? '예: 미국주식 ISA, S&P500 ETF'
+                        : '예: 토스뱅크 통장, 비상금 적금',
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _instCtrl,
+                    decoration: InputDecoration(
+                      labelText: '금융기관',
+                      hintText: isLoanGroup ? '예: 국민은행' : '예: 토스뱅크',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _catCtrl,
+                    decoration: InputDecoration(
+                      labelText: '세부 분류 (선택)',
+                      hintText: isLoanGroup
+                          ? '예: 담보대출'
+                          : _selectedGroup == 'investment'
+                              ? '예: 해외주식'
+                              : '예: 입출금',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _balanceCtrl,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: isLoanGroup ? '남은 대출 잔액 (원)' : '현재 잔액 / 평가액 (원)',
+                hintText: '예: 15000000',
+              ),
+            ),
+            if (isLoanGroup) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _principalCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: '대출 원금 (원, 선택)',
+                        hintText: '예: 20000000',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _rateCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: '연 금리 (%, 선택)',
+                        hintText: '예: 4.25',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                if (isEdit) ...[
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context)
+                        .pop(const _AssetEditorResult(delete: true)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFDC2626),
+                    ),
+                    icon: const Icon(
+                      Icons.delete_outline_rounded,
+                      size: 18,
+                    ),
+                    label: const Text('삭제'),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _validateAndSubmit,
+                    child: Text(isEdit ? '변경 저장' : '추가하기'),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),

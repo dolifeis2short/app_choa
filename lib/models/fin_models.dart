@@ -195,6 +195,7 @@ class FinFixedItem {
     required this.category,
     required this.amount,
     required this.paymentMethodName,
+    this.memo = '',
     required this.isFixed,
     required this.installmentMonths,
     required this.installmentCurrent,
@@ -206,6 +207,7 @@ class FinFixedItem {
   final String category;
   final int amount;
   final String paymentMethodName;
+  final String memo;
   final bool isFixed;
   final int installmentMonths;
   final int installmentCurrent;
@@ -219,6 +221,7 @@ class FinFixedItem {
       amount: _toInt(json['amount']),
       paymentMethodName:
           (json['payment_method_name'] ?? json['paymentMethodName'] ?? '').toString(),
+      memo: (json['memo'] ?? '').toString(),
       isFixed: json['is_fixed'] == true || json['isFixed'] == true,
       installmentMonths: _toInt(json['installment_months'] ?? json['installmentMonths'], 1),
       installmentCurrent: _toInt(json['installment_current'] ?? json['installmentCurrent'], 1),
