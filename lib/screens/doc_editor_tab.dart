@@ -1,0 +1,454 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/doc_models.dart';
+import '../services/choa_api_client.dart';
+import '../widgets/doc_markdown_view.dart';
+
+/// Native Doc Tab 3 ("글쓰기"): Markdown post & memo editor with live preview,
+/// formatting toolbar, gallery image upload (/api/doc/images), draft & publish.
+class DocEditorTab extends StatefulWidget {
+  const DocEditorTab({
+    super.key,
+    required this.api,
+    required this.editingPost,
+    required this.onSaved,
+    required this.onCancelEdit,
+  });
+
+  final ChoaApiClient api;
+  final DocPostItem? editingPost;
+  final VoidCallback onSaved;
+  final VoidCallback onCancelEdit;
+
+  @override
+  State<DocEditorTab> createState() => _DocEditorTabState();
+}
+
+class _DocEditorTabState extends State<DocEditorTab> {
+  final _titleCtrl = TextEditingController();
+  final _categoryCtrl = TextEditingController(text: '일상 · 메모');
+  final _tagsCtrl = TextEditingController();
+  final _bodyCtrl = TextEditingController();
+
+  String _visibility = 'private'; // private | public
+  bool _isPinned = false;
+  bool _previewMode = false;
+  bool _saving = false;
+  bool _uploadingImage = false;
+  int? _loadedEditId;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncEditingPost(widget.editingPost);
+  }
+
+  @override
+  void didUpdateWidget(covariant DocEditorTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.editingPost?.id != widget.editingPost?.id) {
+      _syncEditingPost(widget.editingPost);
+    }
+  }
+
+  void _syncEditingPost(DocPostItem? post) {
+    if (post == null) {
+      if (_loadedEditId != null) {
+        _resetForm();
+      }
+      return;
+    }
+    _loadedEditId = post.id;
+    _titleCtrl.text = post.title;
+    _categoryCtrl.text = post.category;
+    _tagsCtrl.text = post.tags.join(', ');
+    _bodyCtrl.text = post.body;
+    _visibility = post.visibility == 'public' ? 'public' : 'private';
+    _isPinned = post.isPinned;
+    _previewMode = false;
+  }
+
+  void _resetForm() {
+    _loadedEditId = null;
+    _titleCtrl.clear();
+    _categoryCtrl.text = '일상 · 메모';
+    _tagsCtrl.clear();
+    _bodyCtrl.clear();
+    setState(() {
+      _visibility = 'private';
+      _isPinned = false;
+      _previewMode = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _categoryCtrl.dispose();
+    _tagsCtrl.dispose();
+    _bodyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _insertMarkdown(String snippet) {
+    final text = _bodyCtrl.text;
+    final sel = _bodyCtrl.selection;
+    final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+    final end = sel.isValid && sel.end >= 0 ? sel.end : text.length;
+    final updated = text.replaceRange(start, end, snippet);
+    _bodyCtrl.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start + snippet.length),
+    );
+    if (_previewMode) {
+      setState(() => _previewMode = false);
+    }
+  }
+
+  String _mimeFromFilename(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    return 'image/png';
+  }
+
+  Future<void> _pickAndUploadImage() async {
+    if (_uploadingImage) return;
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'gif'],
+      );
+      if (files.isEmpty) return;
+      final file = files.first;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) return;
+      if (bytes.length > 8 * 1024 * 1024) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('이미지는 최대 8MB까지 업로드할 수 있습니다.')),
+          );
+        }
+        return;
+      }
+
+      setState(() => _uploadingImage = true);
+      final uploaded = await widget.api.uploadDocImage(
+        filename: file.name,
+        mimeType: _mimeFromFilename(file.name),
+        dataBase64: base64Encode(bytes),
+        isPublic: _visibility == 'public',
+      );
+      if (!mounted) return;
+      _insertMarkdown('\n${uploaded.markdown}\n');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('이미지 첨부 완료 (${file.name})')),
+      );
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('이미지를 선택하거나 읽는 중 오류가 발생했습니다.')),
+      );
+    } finally {
+      if (mounted) setState(() => _uploadingImage = false);
+    }
+  }
+
+  List<String> _parseTags() {
+    return _tagsCtrl.text
+        .split(',')
+        .map((e) => e.trim().replaceFirst(RegExp(r'^#+'), ''))
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+  }
+
+  Future<void> _save({required String status}) async {
+    if (_saving) return;
+    final title = _titleCtrl.text.trim();
+    final body = _bodyCtrl.text;
+    if (title.isEmpty && body.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('제목이나 본문 내용을 입력해 주세요.')),
+      );
+      return;
+    }
+
+    final effectiveTitle = title.isEmpty ? '제목 없는 메모' : title;
+    final category = _categoryCtrl.text.trim().isEmpty
+        ? '일상 · 메모'
+        : _categoryCtrl.text.trim();
+    final tags = _parseTags();
+
+    setState(() => _saving = true);
+    try {
+      final editTarget = widget.editingPost;
+      if (editTarget != null) {
+        await widget.api.updateDocPost(
+          editTarget.id,
+          title: effectiveTitle,
+          category: category,
+          tags: tags,
+          body: body,
+          status: status,
+          visibility: _visibility,
+          isPinned: _isPinned,
+        );
+      } else {
+        await widget.api.createDocPost(
+          title: effectiveTitle,
+          category: category,
+          tags: tags,
+          body: body,
+          status: status,
+          visibility: _visibility,
+          isPinned: _isPinned,
+        );
+      }
+      if (!mounted) return;
+      _resetForm();
+      widget.onSaved();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            status == 'draft'
+                ? '임시저장했습니다.'
+                : (editTarget != null ? '글을 수정했습니다.' : '글을 발행했습니다.'),
+          ),
+        ),
+      );
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isEditing = widget.editingPost != null;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 28),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                isEditing ? '글 수정' : '새 글 작성',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            if (isEditing)
+              TextButton(
+                onPressed: () {
+                  _resetForm();
+                  widget.onCancelEdit();
+                },
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('새 글로'),
+              ),
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              style: SegmentedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                textStyle: const TextStyle(fontSize: 12),
+              ),
+              segments: const [
+                ButtonSegment(value: false, label: Text('작성')),
+                ButtonSegment(value: true, label: Text('미리보기')),
+              ],
+              selected: {_previewMode},
+              onSelectionChanged: (s) =>
+                  setState(() => _previewMode = s.first),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _titleCtrl,
+          decoration: const InputDecoration(
+            labelText: '제목',
+            hintText: '제목을 입력하세요...',
+          ),
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final cat in kDocDefaultCategories)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(cat),
+                    selected: _categoryCtrl.text.trim() == cat,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) =>
+                        setState(() => _categoryCtrl.text = cat),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _categoryCtrl,
+                decoration: const InputDecoration(
+                  labelText: '카테고리 (직접 입력 가능)',
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: _visibility,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: '공개 범위',
+                  isDense: true,
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'private', child: Text('🔒 나만 보기')),
+                  DropdownMenuItem(value: 'public', child: Text('🌐 공개 포스팅')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _visibility = v);
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _tagsCtrl,
+          decoration: const InputDecoration(
+            labelText: '태그 (쉼표 구분)',
+            hintText: '예: 미국주식, 메모, 전략',
+            isDense: true,
+          ),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('목록 상단에 고정'),
+          value: _isPinned,
+          onChanged: (v) => setState(() => _isPinned = v),
+        ),
+        const SizedBox(height: 4),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final item in const [
+                ('H2', '\n## 소제목\n'),
+                ('B', '**강조**'),
+                ('• 목록', '\n- 항목'),
+                ('☑ 체크', '\n- [ ] 할 일'),
+                ('❝ 인용', '\n> 인용구'),
+                ('</> 코드', '\n```text\n코드\n```\n'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ActionChip(
+                    label: Text(item.$1),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _insertMarkdown(item.$2),
+                  ),
+                ),
+              ActionChip(
+                avatar: _uploadingImage
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.image_outlined, size: 16),
+                label: Text(_uploadingImage ? '업로드 중...' : '사진 첨부'),
+                visualDensity: VisualDensity.compact,
+                onPressed: _uploadingImage ? null : _pickAndUploadImage,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (_previewMode)
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 200),
+                child: DocMarkdownView(
+                  markdown: _bodyCtrl.text,
+                  api: widget.api,
+                ),
+              ),
+            ),
+          )
+        else
+          TextField(
+            controller: _bodyCtrl,
+            minLines: 10,
+            maxLines: 18,
+            keyboardType: TextInputType.multiline,
+            decoration: InputDecoration(
+              hintText: '마크다운으로 자유롭게 작성하세요...\n(상단 사진 첨부 버튼으로 이미지 삽입 가능)',
+              alignLabelWithHint: true,
+              filled: true,
+              fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.25),
+            ),
+          ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _saving ? null : () => _save(status: 'draft'),
+                child: const Text('임시저장'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: FilledButton(
+                onPressed: _saving ? null : () => _save(status: 'published'),
+                child: _saving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(isEditing ? '수정 저장' : '발행하기'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

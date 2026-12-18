@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_config.dart';
 import '../models/choa_models.dart';
+import '../models/doc_models.dart';
 import '../models/fin_models.dart';
 
 class ChoaApiException implements Exception {
@@ -28,13 +29,15 @@ class ChoaApiException implements Exception {
 }
 
 /// REST API client for choa.info (portal auth), stock.choa.info (stock APIs),
-/// and fin.choa.info (personal ledger APIs) with shared CHOA_SESSION_TOKEN cookie.
+/// fin.choa.info (personal ledger APIs), and doc.choa.info (memo & blog APIs)
+/// with shared CHOA_SESSION_TOKEN cookie.
 class ChoaApiClient {
   ChoaApiClient({
     String? baseUrl,
     String? portalBaseUrl,
     String? stockBaseUrl,
     String? finBaseUrl,
+    String? docBaseUrl,
     http.Client? httpClient,
     this.streamClientFactory,
   })  : _portalBaseUrl = _stripTrailingSlash(
@@ -43,6 +46,8 @@ class ChoaApiClient {
             stockBaseUrl ?? baseUrl ?? AppConfig.stockBaseUrl),
         _finBaseUrl = _stripTrailingSlash(
             finBaseUrl ?? baseUrl ?? AppConfig.finBaseUrl),
+        _docBaseUrl = _stripTrailingSlash(
+            docBaseUrl ?? baseUrl ?? AppConfig.docBaseUrl),
         _http = httpClient ?? http.Client();
 
   static String _stripTrailingSlash(String url) =>
@@ -54,6 +59,7 @@ class ChoaApiClient {
   final String _portalBaseUrl;
   final String _stockBaseUrl;
   final String _finBaseUrl;
+  final String _docBaseUrl;
   final http.Client _http;
   final http.Client Function()? streamClientFactory;
 
@@ -63,9 +69,16 @@ class ChoaApiClient {
 
   void Function()? onUnauthorized;
 
+  String get docBaseUrl => _docBaseUrl;
   String? get lastUsername => _lastUsername;
   String? get sessionToken => _sessionToken;
   bool get hasSessionToken => _sessionToken != null && _sessionToken!.isNotEmpty;
+
+  Map<String, String> get imageAuthHeaders {
+    final token = _sessionToken;
+    if (token == null || token.isEmpty) return const {};
+    return {'Cookie': '${AppConfig.sessionCookieName}=$token'};
+  }
 
   Future<void> init() async {
     if (_initialized) return;
@@ -121,10 +134,13 @@ class ChoaApiClient {
     Map<String, String>? queryParameters,
     bool usePortalHost = false,
     bool useFinHost = false,
+    bool useDocHost = false,
   ]) {
-    final hostBase = useFinHost
-        ? _finBaseUrl
-        : (usePortalHost ? _portalBaseUrl : _stockBaseUrl);
+    final hostBase = useDocHost
+        ? _docBaseUrl
+        : useFinHost
+            ? _finBaseUrl
+            : (usePortalHost ? _portalBaseUrl : _stockBaseUrl);
     final parsed = Uri.parse('$hostBase$path');
     if (queryParameters == null || queryParameters.isEmpty) return parsed;
     return parsed.replace(queryParameters: queryParameters);
@@ -138,10 +154,11 @@ class ChoaApiClient {
     bool skipAuthRedirect = false,
     bool usePortalHost = false,
     bool useFinHost = false,
+    bool useDocHost = false,
     Duration? timeout,
   }) async {
     await init();
-    final uri = _uri(path, query, usePortalHost, useFinHost);
+    final uri = _uri(path, query, usePortalHost, useFinHost, useDocHost);
     final headers = _buildHeaders(jsonBody: body != null);
     final effectiveTimeout = timeout ?? AppConfig.requestTimeout;
 
@@ -1066,6 +1083,149 @@ class ChoaApiClient {
       useFinHost: true,
     );
     return FinAssetsData.fromJson(json);
+  }
+
+  // --- Personal Memo & Blog Posting (doc.choa.info /api/doc/*) ---
+
+  Future<DocPostsResponse> getDocPosts({
+    String category = '전체',
+    String tag = '',
+    String status = 'all',
+    String query = '',
+  }) async {
+    final q = <String, String>{};
+    if (category.trim().isNotEmpty && category.trim() != '전체') {
+      q['category'] = category.trim();
+    }
+    if (tag.trim().isNotEmpty) {
+      q['tag'] = tag.trim();
+    }
+    if (status.trim().isNotEmpty && status.trim() != 'all') {
+      q['status'] = status.trim();
+    }
+    if (query.trim().isNotEmpty) {
+      q['q'] = query.trim();
+    }
+    final json = await _requestJson(
+      'GET',
+      '/api/doc/posts',
+      query: q,
+      useDocHost: true,
+    );
+    return DocPostsResponse.fromJson(json);
+  }
+
+  Future<DocPostItem> getDocPost(int id) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/doc/posts/$id',
+      useDocHost: true,
+    );
+    final post = json['post'];
+    if (post is Map<String, dynamic>) {
+      return DocPostItem.fromJson(post);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '글 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<DocPostItem> createDocPost({
+    required String title,
+    String category = '일상 · 메모',
+    List<String> tags = const [],
+    String body = '',
+    String status = 'published',
+    String visibility = 'private',
+    bool isPinned = false,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/doc/posts',
+      body: {
+        'title': title.trim(),
+        'category': category.trim(),
+        'tags': tags,
+        'body': body,
+        'status': status,
+        'visibility': visibility,
+        'isPinned': isPinned,
+      },
+      useDocHost: true,
+    );
+    final post = json['post'];
+    if (post is Map<String, dynamic>) {
+      return DocPostItem.fromJson(post);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '저장된 글 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<DocPostItem> updateDocPost(
+    int id, {
+    String? title,
+    String? category,
+    List<String>? tags,
+    String? body,
+    String? status,
+    String? visibility,
+    bool? isPinned,
+  }) async {
+    final payload = <String, Object?>{};
+    if (title != null) payload['title'] = title.trim();
+    if (category != null) payload['category'] = category.trim();
+    if (tags != null) payload['tags'] = tags;
+    if (body != null) payload['body'] = body;
+    if (status != null) payload['status'] = status;
+    if (visibility != null) payload['visibility'] = visibility;
+    if (isPinned != null) payload['isPinned'] = isPinned;
+
+    final json = await _requestJson(
+      'PATCH',
+      '/api/doc/posts/$id',
+      body: payload,
+      useDocHost: true,
+    );
+    final post = json['post'];
+    if (post is Map<String, dynamic>) {
+      return DocPostItem.fromJson(post);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '수정된 글 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<void> deleteDocPost(int id) async {
+    await _requestJson(
+      'DELETE',
+      '/api/doc/posts/$id',
+      useDocHost: true,
+    );
+  }
+
+  Future<DocImageUploadResult> uploadDocImage({
+    required String filename,
+    required String mimeType,
+    required String dataBase64,
+    bool isPublic = false,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/doc/images',
+      body: {
+        'filename': filename,
+        'mimeType': mimeType,
+        'dataBase64': dataBase64,
+        'isPublic': isPublic,
+      },
+      useDocHost: true,
+      timeout: const Duration(seconds: 60),
+    );
+    return DocImageUploadResult.fromJson(json);
   }
 }
 

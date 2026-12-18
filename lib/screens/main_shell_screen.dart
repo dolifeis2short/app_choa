@@ -4,10 +4,15 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../config/app_config.dart';
 import '../models/choa_models.dart';
+import '../models/doc_models.dart';
 import '../models/fin_models.dart';
 import '../services/choa_api_client.dart';
 import '../widgets/common_widgets.dart';
 import 'chart_tab.dart';
+import 'doc_editor_tab.dart';
+import 'doc_explore_tab.dart';
+import 'doc_feed_tab.dart';
+import 'doc_vault_tab.dart';
 import 'etf_tab.dart';
 import 'fin_assets_tab.dart';
 import 'fin_fixed_tab.dart';
@@ -27,8 +32,8 @@ enum ChoaService {
   doc,
 }
 
-/// Unified choa.info main shell with top service switcher (Home / Stock / Fin / Doc)
-/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (5 tabs) & Fin (5 tabs).
+/// Unified choa.info 100% Native main shell with top service switcher (Home / Stock / Fin / Doc)
+/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (5 tabs), Fin (5 tabs), & Doc (4 tabs).
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({
     super.key,
@@ -57,6 +62,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   ChoaService _service = ChoaService.home;
   int _stockTabIndex = 0;
   int _finTabIndex = 0;
+  int _docTabIndex = 0;
   String? _finSelectedMonth;
   String? _finDefaultMonth;
   String? _finFilterCategory;
@@ -64,11 +70,13 @@ class _MainShellScreenState extends State<MainShellScreen> {
   List<FinMonthOption> _finMonths = const [];
   List<String> _finPaymentMethods = const [];
   int _finRefreshToken = 0;
+  String _docSelectedCategory = '전체';
+  String _docSelectedTag = '';
+  DocPostItem? _docEditingPost;
+  int _docRefreshToken = 0;
   String _activeSymbol = 'AAPL';
   UserProfile? _profile;
   DateTime? _lastBackPressedAt;
-
-  final ServiceWebViewController _docController = ServiceWebViewController();
 
   @override
   void initState() {
@@ -100,19 +108,6 @@ class _MainShellScreenState extends State<MainShellScreen> {
     });
   }
 
-  void _switchByHost(String host) {
-    final lower = host.toLowerCase();
-    if (lower == 'stock.choa.info') {
-      _selectService(ChoaService.stock);
-    } else if (lower == 'fin.choa.info') {
-      _selectService(ChoaService.fin);
-    } else if (lower == 'doc.choa.info') {
-      _selectService(ChoaService.doc);
-    } else if (lower == 'choa.info' || lower == 'www.choa.info') {
-      _selectService(ChoaService.home);
-    }
-  }
-
   Future<void> _clearWebViewCookies() async {
     if (widget.serviceWebViewBuilder != null) return;
     try {
@@ -127,14 +122,6 @@ class _MainShellScreenState extends State<MainShellScreen> {
     await _clearWebViewCookies();
     if (mounted) {
       widget.onLoggedOut();
-    }
-  }
-
-  void _handleWebViewUnauthorized() {
-    if (widget.onUnauthorized != null) {
-      widget.onUnauthorized!();
-    } else {
-      widget.api.onUnauthorized?.call();
     }
   }
 
@@ -164,6 +151,18 @@ class _MainShellScreenState extends State<MainShellScreen> {
     setState(() => _finRefreshToken += 1);
   }
 
+  void _bumpDocRefresh() {
+    setState(() => _docRefreshToken += 1);
+  }
+
+  void _openDocEditor(DocPostItem post) {
+    setState(() {
+      _service = ChoaService.doc;
+      _docEditingPost = post;
+      _docTabIndex = 2;
+    });
+  }
+
   Future<void> _handleBackPress() async {
     if (_service == ChoaService.fin) {
       if (_finTabIndex != 0) {
@@ -175,7 +174,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
     }
 
     if (_service == ChoaService.doc) {
-      if (await _docController.goBackIfPossible()) return;
+      if (_docTabIndex != 0) {
+        setState(() => _docTabIndex = 0);
+        return;
+      }
       setState(() => _service = ChoaService.home);
       return;
     }
@@ -229,9 +231,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
     final accent = _serviceAccentColor(cs);
-    final isWebService = _service == ChoaService.doc;
 
     return PopScope(
       canPop: false,
@@ -307,13 +307,6 @@ class _MainShellScreenState extends State<MainShellScreen> {
             ],
           ),
           actions: [
-            if (isWebService)
-              IconButton(
-                tooltip: '페이지 새로고침',
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _docController.reload(),
-                icon: const Icon(Icons.refresh_rounded, size: 20),
-              ),
             IconButton(
               tooltip: '계정 및 설정',
               onPressed: _openProfileSheet,
@@ -450,17 +443,55 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 ),
               ],
             ),
-            ServiceWebViewTab(
-              serviceName: 'Doc',
-              hostLabel: 'doc.choa.info',
-              baseUrl: AppConfig.docBaseUrl,
-              api: widget.api,
-              isActive: _service == ChoaService.doc,
-              isDark: isDark,
-              controller: _docController,
-              onUnauthorized: _handleWebViewUnauthorized,
-              onSwitchServiceHost: _switchByHost,
-              webviewOverrideBuilder: widget.serviceWebViewBuilder,
+            IndexedStack(
+              index: _docTabIndex,
+              children: [
+                DocFeedTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.doc && _docTabIndex == 0,
+                  refreshToken: _docRefreshToken,
+                  selectedCategory: _docSelectedCategory,
+                  selectedTag: _docSelectedTag,
+                  onCategoryChanged: (cat) => setState(() {
+                    _docSelectedCategory = cat;
+                  }),
+                  onClearTag: () => setState(() => _docSelectedTag = ''),
+                  onEditPost: _openDocEditor,
+                  onDataMutated: _bumpDocRefresh,
+                ),
+                DocExploreTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.doc && _docTabIndex == 1,
+                  refreshToken: _docRefreshToken,
+                  onSelectCategory: (cat) => setState(() {
+                    _docSelectedCategory = cat;
+                    _docSelectedTag = '';
+                    _docTabIndex = 0;
+                  }),
+                  onSelectTag: (tag) => setState(() {
+                    _docSelectedTag = tag;
+                    _docSelectedCategory = '전체';
+                    _docTabIndex = 0;
+                  }),
+                ),
+                DocEditorTab(
+                  api: widget.api,
+                  editingPost: _docEditingPost,
+                  onSaved: () => setState(() {
+                    _docEditingPost = null;
+                    _docRefreshToken += 1;
+                    _docTabIndex = 0;
+                  }),
+                  onCancelEdit: () => setState(() => _docEditingPost = null),
+                ),
+                DocVaultTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.doc && _docTabIndex == 3,
+                  refreshToken: _docRefreshToken,
+                  onEditPost: _openDocEditor,
+                  onDataMutated: _bumpDocRefresh,
+                ),
+              ],
             ),
           ],
         ),
@@ -530,7 +561,35 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       ),
                     ],
                   )
-                : null,
+                : _service == ChoaService.doc
+                    ? NavigationBar(
+                        selectedIndex: _docTabIndex,
+                        onDestinationSelected: (idx) =>
+                            setState(() => _docTabIndex = idx),
+                        destinations: const [
+                          NavigationDestination(
+                            icon: Icon(Icons.article_outlined),
+                            selectedIcon: Icon(Icons.article_rounded),
+                            label: '피드',
+                          ),
+                          NavigationDestination(
+                            icon: Icon(Icons.folder_outlined),
+                            selectedIcon: Icon(Icons.folder_rounded),
+                            label: '탐색',
+                          ),
+                          NavigationDestination(
+                            icon: Icon(Icons.edit_note_outlined),
+                            selectedIcon: Icon(Icons.edit_note_rounded),
+                            label: '글쓰기',
+                          ),
+                          NavigationDestination(
+                            icon: Icon(Icons.bookmarks_outlined),
+                            selectedIcon: Icon(Icons.bookmarks_rounded),
+                            label: '보관함',
+                          ),
+                        ],
+                      )
+                    : null,
       ),
     );
   }

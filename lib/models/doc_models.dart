@@ -1,0 +1,194 @@
+// Models for the native Doc (doc.choa.info) personal memo & blog posting tabs.
+
+const List<String> kDocDefaultCategories = [
+  '투자 · 주식',
+  '개발 · 인프라',
+  '일상 · 메모',
+  '독서 · 스크랩',
+];
+
+int _docToInt(dynamic value, [int fallback = 0]) {
+  if (value == null) return fallback;
+  if (value is int) return value;
+  if (value is num) return value.round();
+  return int.tryParse(value.toString().trim()) ?? fallback;
+}
+
+class DocPostItem {
+  const DocPostItem({
+    required this.id,
+    required this.slug,
+    required this.title,
+    required this.category,
+    required this.tags,
+    required this.body,
+    required this.status,
+    required this.visibility,
+    required this.isPinned,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final int id;
+  final String slug;
+  final String title;
+  final String category;
+  final List<String> tags;
+  final String body;
+  final String status; // published | draft
+  final String visibility; // private | public
+  final bool isPinned;
+  final String createdAt;
+  final String updatedAt;
+
+  bool get isDraft => status == 'draft';
+  bool get isPublic => visibility == 'public' && status == 'published';
+
+  String get publicUrl =>
+      'https://doc.choa.info/post.html?slug=${Uri.encodeQueryComponent(slug)}';
+
+  String get plainSnippet {
+    final cleaned = body
+        .replaceAll(RegExp(r'!\[[^\]]*\]\([^)]+\)'), ' [이미지] ')
+        .replaceAll(RegExp(r'```[\s\S]*?```'), ' [코드] ')
+        .replaceAll(RegExp(r'[#>*`\[\]_~]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length <= 120) return cleaned;
+    return '${cleaned.substring(0, 120)}…';
+  }
+
+  String get formattedUpdatedAt => formatDocDateTime(updatedAt);
+
+  factory DocPostItem.fromJson(Map<String, dynamic> json) {
+    final rawTags = json['tags'];
+    final tags = rawTags is List
+        ? rawTags
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+
+    return DocPostItem(
+      id: _docToInt(json['id']),
+      slug: (json['slug'] ?? '').toString(),
+      title: (json['title'] ?? '제목 없는 메모').toString(),
+      category: (json['category'] ?? '일상 · 메모').toString(),
+      tags: tags,
+      body: (json['body'] ?? '').toString(),
+      status: (json['status'] ?? 'published').toString(),
+      visibility: (json['visibility'] ?? 'private').toString(),
+      isPinned: json['is_pinned'] == true || json['isPinned'] == true,
+      createdAt: (json['created_at'] ?? json['createdAt'] ?? '').toString(),
+      updatedAt: (json['updated_at'] ?? json['updatedAt'] ?? '').toString(),
+    );
+  }
+}
+
+class DocTagCount {
+  const DocTagCount({required this.tag, required this.count});
+
+  final String tag;
+  final int count;
+
+  factory DocTagCount.fromJson(Map<String, dynamic> json) {
+    return DocTagCount(
+      tag: (json['tag'] ?? '').toString(),
+      count: _docToInt(json['count']),
+    );
+  }
+}
+
+class DocPostsResponse {
+  const DocPostsResponse({
+    required this.totalAll,
+    required this.categoryCounts,
+    required this.defaultCategories,
+    required this.tagCounts,
+    required this.items,
+  });
+
+  final int totalAll;
+  final Map<String, int> categoryCounts;
+  final List<String> defaultCategories;
+  final List<DocTagCount> tagCounts;
+  final List<DocPostItem> items;
+
+  List<String> get allCategories {
+    final out = <String>[...defaultCategories];
+    for (final k in categoryCounts.keys) {
+      if (k.trim().isNotEmpty && !out.contains(k)) {
+        out.add(k);
+      }
+    }
+    return out;
+  }
+
+  factory DocPostsResponse.fromJson(Map<String, dynamic> json) {
+    final rawCatCounts = json['categoryCounts'];
+    final catCounts = <String, int>{};
+    if (rawCatCounts is Map) {
+      for (final entry in rawCatCounts.entries) {
+        catCounts[entry.key.toString()] = _docToInt(entry.value);
+      }
+    }
+
+    final rawDefaults = json['defaultCategories'];
+    final defaults = rawDefaults is List && rawDefaults.isNotEmpty
+        ? rawDefaults.map((e) => e.toString()).toList()
+        : kDocDefaultCategories;
+
+    final rawTags = (json['tagCounts'] as List<dynamic>?) ?? const [];
+    final rawItems = (json['items'] as List<dynamic>?) ?? const [];
+
+    return DocPostsResponse(
+      totalAll: _docToInt(json['totalAll']),
+      categoryCounts: catCounts,
+      defaultCategories: defaults,
+      tagCounts: rawTags
+          .whereType<Map<String, dynamic>>()
+          .map(DocTagCount.fromJson)
+          .where((e) => e.tag.isNotEmpty)
+          .toList(),
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(DocPostItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DocImageUploadResult {
+  const DocImageUploadResult({
+    required this.id,
+    required this.url,
+    required this.markdown,
+    required this.byteSize,
+  });
+
+  final int id;
+  final String url;
+  final String markdown;
+  final int byteSize;
+
+  factory DocImageUploadResult.fromJson(Map<String, dynamic> json) {
+    return DocImageUploadResult(
+      id: _docToInt(json['id']),
+      url: (json['url'] ?? '').toString(),
+      markdown: (json['markdown'] ?? '').toString(),
+      byteSize: _docToInt(json['byteSize'] ?? json['byte_size']),
+    );
+  }
+}
+
+String formatDocDateTime(String iso) {
+  if (iso.trim().isEmpty) return '';
+  final dt = DateTime.tryParse(iso)?.toLocal();
+  if (dt == null) return iso;
+  final y = dt.year.toString().padLeft(4, '0');
+  final m = dt.month.toString().padLeft(2, '0');
+  final d = dt.day.toString().padLeft(2, '0');
+  final hh = dt.hour.toString().padLeft(2, '0');
+  final mm = dt.minute.toString().padLeft(2, '0');
+  return '$y.$m.$d $hh:$mm';
+}

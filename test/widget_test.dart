@@ -457,6 +457,58 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
       );
     }
 
+    if (path == '/api/doc/posts') {
+      return http.Response(
+        jsonEncode({
+          'totalAll': 2,
+          'categoryCounts': {
+            '투자 · 주식': 1,
+            '일상 · 메모': 1,
+          },
+          'defaultCategories': [
+            '투자 · 주식',
+            '개발 · 인프라',
+            '일상 · 메모',
+            '독서 · 스크랩',
+          ],
+          'tagCounts': [
+            {'tag': '미국주식', 'count': 1},
+            {'tag': '빠른메모', 'count': 1},
+          ],
+          'items': [
+            {
+              'id': 301,
+              'slug': 'us-stock-strategy-abc123',
+              'title': '미국장 06:00 마감 기준 전략',
+              'category': '투자 · 주식',
+              'tags': ['미국주식'],
+              'body': '## 체크리스트\n- [x] 기준가 확인\n> 침착하게 분할 매수',
+              'status': 'published',
+              'visibility': 'public',
+              'is_pinned': true,
+              'created_at': '2026-12-18T02:00:00Z',
+              'updated_at': '2026-12-18T03:00:00Z',
+            },
+            {
+              'id': 302,
+              'slug': 'quick-memo-draft-def456',
+              'title': '임시 메모 초안',
+              'category': '일상 · 메모',
+              'tags': ['빠른메모'],
+              'body': '주말에 정리할 내용',
+              'status': 'draft',
+              'visibility': 'private',
+              'is_pinned': false,
+              'created_at': '2026-12-18T01:00:00Z',
+              'updated_at': '2026-12-18T01:30:00Z',
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
     return http.Response('{}', 200);
   });
 }
@@ -583,7 +635,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text('v1.0.2'), findsOneWidget);
+    expect(find.text('v1.0.3'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
@@ -595,9 +647,9 @@ void main() {
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows v1.0.2 in top AppBar + pure Gemini AI chat window
+    // First screen after login shows v1.0.3 in top AppBar + pure Gemini AI chat window
     expect(
-      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.2')),
+      find.descendant(of: find.byType(AppBar), matching: find.text('v1.0.3')),
       findsOneWidget,
     );
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
@@ -696,16 +748,62 @@ void main() {
     expect(find.text('banksalad_202612.xlsx'), findsOneWidget);
     expect(find.text('스타벅스 → 카페/간식'), findsOneWidget);
 
-    // Switch top menu -> Doc (WebView VM)
+    // Switch top menu -> Doc (Native 4-tab UI calling doc.choa.info)
     await tester.tap(
       find.descendant(of: find.byType(AppBar), matching: find.text('Doc')),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.text('MOCK_WEBVIEW:Doc:https://doc.choa.info?embed=1&theme=light'),
-      findsOneWidget,
+    expect(seenHosts['/api/doc/posts'], 'doc.choa.info');
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('미국장 06:00 마감 기준 전략'), findsOneWidget);
+    expect(find.text('임시 메모 초안'), findsOneWidget);
+
+    // Open Doc native markdown reader and go back
+    await tester.tap(find.text('미국장 06:00 마감 기준 전략'));
+    await tester.pumpAndSettle();
+    expect(find.text('체크리스트'), findsOneWidget);
+    expect(find.byTooltip('공개 링크 복사'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // Doc Tab 2: 탐색
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('탐색'),
+      ),
     );
-    expect(find.byType(NavigationBar), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('카테고리 폴더'), findsOneWidget);
+    expect(find.text('태그 클라우드'), findsOneWidget);
+    expect(find.text('#미국주식 (1)'), findsOneWidget);
+
+    // Doc Tab 3: 글쓰기
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('글쓰기'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('새 글 작성'), findsOneWidget);
+    expect(find.text('사진 첨부'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(find.text('발행하기'), findsOneWidget);
+
+    // Doc Tab 4: 보관함
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('보관함'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('고정 (1)'), findsOneWidget);
+    expect(find.text('임시 (1)'), findsOneWidget);
+    expect(find.text('공개 (1)'), findsOneWidget);
+    expect(find.text('고정 해제'), findsOneWidget);
 
     // Switch top menu -> Stock (Native 5-tab UI)
     await tester.tap(
