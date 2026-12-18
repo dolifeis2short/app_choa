@@ -22,6 +22,7 @@ class FinSummaryTab extends StatefulWidget {
     required this.onDataMutated,
     this.onDashboardLoaded,
     this.onOpenAssets,
+    this.onOpenCalendar,
   });
 
   final ChoaApiClient api;
@@ -34,6 +35,7 @@ class FinSummaryTab extends StatefulWidget {
   final VoidCallback onDataMutated;
   final ValueChanged<FinDashboardData>? onDashboardLoaded;
   final VoidCallback? onOpenAssets;
+  final VoidCallback? onOpenCalendar;
 
   @override
   State<FinSummaryTab> createState() => _FinSummaryTabState();
@@ -473,6 +475,42 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                     ),
                   ],
                 ),
+              ),
+            ],
+            if (widget.onOpenCalendar != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: widget.onOpenCalendar,
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
+                      ),
+                      icon: const Icon(Icons.calendar_month_rounded, size: 18),
+                      label: const Text('소비 달력'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => widget.onFilterTransactions(),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
+                      ),
+                      icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                      label: const Text('전체 내역'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ],

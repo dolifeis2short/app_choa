@@ -26,6 +26,37 @@ String formatCompactKrw(int amount) {
   return '$sign${_krwFmt.format(abs)}';
 }
 
+String formatCalendarKrw(int absAmount) {
+  final abs = absAmount.abs();
+  if (abs >= 100000000) {
+    final eok = abs / 100000000;
+    return '${eok.toStringAsFixed(1)}억';
+  }
+  if (abs >= 1000000) {
+    return '${(abs / 10000).round()}만';
+  }
+  if (abs >= 10000) {
+    final man = abs / 10000;
+    final formatted =
+        man == man.roundToDouble() ? '${man.round()}' : man.toStringAsFixed(1);
+    return '$formatted만';
+  }
+  return _krwFmt.format(abs);
+}
+
+String koreanWeekdayLabel(int weekday) {
+  return switch (weekday) {
+    DateTime.monday => '월',
+    DateTime.tuesday => '화',
+    DateTime.wednesday => '수',
+    DateTime.thursday => '목',
+    DateTime.friday => '금',
+    DateTime.saturday => '토',
+    DateTime.sunday => '일',
+    _ => '',
+  };
+}
+
 String formatMonthLabel(String ym) {
   if (ym.isEmpty || ym.toUpperCase() == 'ALL') return '전체';
   final parts = ym.split('-');
