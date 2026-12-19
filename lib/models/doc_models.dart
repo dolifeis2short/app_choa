@@ -192,3 +192,59 @@ String formatDocDateTime(String iso) {
   final mm = dt.minute.toString().padLeft(2, '0');
   return '$y.$m.$d $hh:$mm';
 }
+
+class DocUnfurlResult {
+  const DocUnfurlResult({
+    required this.url,
+    required this.siteName,
+    required this.title,
+    required this.description,
+    required this.imageUrl,
+    required this.content,
+    required this.suggestedCategory,
+    required this.suggestedTags,
+    required this.markdown,
+  });
+
+  final String url;
+  final String siteName;
+  final String title;
+  final String description;
+  final String imageUrl;
+  final String content;
+  final String suggestedCategory;
+  final List<String> suggestedTags;
+  final String markdown;
+
+  factory DocUnfurlResult.fromJson(Map<String, dynamic> json) {
+    final rawTags = (json['suggestedTags'] as List<dynamic>?) ?? const [];
+    return DocUnfurlResult(
+      url: (json['url'] ?? '').toString(),
+      siteName: (json['siteName'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      description: (json['description'] ?? '').toString(),
+      imageUrl: (json['imageUrl'] ?? '').toString(),
+      content: (json['content'] ?? '').toString(),
+      suggestedCategory: (json['suggestedCategory'] ?? '독서 · 스크랩').toString(),
+      suggestedTags: rawTags
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
+      markdown: (json['markdown'] ?? '').toString(),
+    );
+  }
+}
+
+final RegExp _docExternalUrlRegex = RegExp(r'https?://[^\s<>"\)]+');
+
+/// Extracts the first external http(s) URL from a markdown body, skipping internal /api/doc/images URLs.
+String? extractFirstExternalUrl(String text) {
+  for (final match in _docExternalUrlRegex.allMatches(text)) {
+    final raw = match.group(0)?.replaceAll(RegExp(r'[.,;!?]+$'), '').trim() ?? '';
+    if (raw.isNotEmpty && !raw.contains('/api/doc/images/')) {
+      return raw;
+    }
+  }
+  return null;
+}
+

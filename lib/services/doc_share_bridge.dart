@@ -11,6 +11,7 @@ class SharedDocDraft {
     required this.category,
     required this.tags,
     required this.body,
+    this.primaryUrl,
     this.imageFilename,
     this.imageMimeType,
     this.imageBase64,
@@ -21,6 +22,7 @@ class SharedDocDraft {
   final String category;
   final List<String> tags;
   final String body;
+  final String? primaryUrl;
   final String? imageFilename;
   final String? imageMimeType;
   final String? imageBase64;
@@ -114,6 +116,7 @@ class SharedDocDraft {
       category: category,
       tags: tags,
       body: bodyParts.join('\n').trim(),
+      primaryUrl: url,
       imageFilename:
           (imageFilename != null && imageFilename.isNotEmpty) ? imageFilename : null,
       imageMimeType:

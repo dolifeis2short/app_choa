@@ -566,6 +566,18 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
 
   Future<void> _openCategoryManagerSheet() async {
     final newCatCtrl = TextEditingController();
+    final rawActiveMonth = _viewMode == FinTransactionsViewMode.calendar
+        ? _calendarMonth
+        : (widget.selectedMonth ?? '');
+    final activeMonth =
+        RegExp(r'^\d{4}-\d{2}$').hasMatch(rawActiveMonth.trim())
+            ? rawActiveMonth.trim()
+            : 'ALL';
+    final isSpecificMonth = activeMonth != 'ALL';
+    final monthShort = isSpecificMonth
+        ? '${int.tryParse(activeMonth.substring(5, 7)) ?? 0}월'
+        : '';
+
     List<FinCategoryItem> items = const [];
     var loading = true;
     var busy = false;
@@ -594,7 +606,9 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                 errorText = null;
               });
               try {
-                final fetched = await widget.api.getFinCategories();
+                final fetched = await widget.api.getFinCategories(
+                  month: isSpecificMonth ? activeMonth : null,
+                );
                 if (!ctx.mounted) return;
                 setModalState(() {
                   items = fetched;
@@ -711,7 +725,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                   title: Text("'${cat.name}' 삭제"),
                   content: Text(
                     cat.txCount > 0
-                        ? "이 카테고리를 삭제하면 할당된 거래 ${cat.txCount}건과 관련 규칙이 자동으로 '미분류'로 변경됩니다. 삭제할까요?"
+                        ? "이 카테고리를 삭제하면 할당된 전체 거래 ${cat.txCount}건과 관련 규칙이 자동으로 '미분류'로 변경됩니다. 삭제할까요?"
                         : "이 카테고리를 삭제할까요?\n할당된 거래가 있으면 자동으로 '미분류'로 변경됩니다.",
                   ),
                   actions: [
@@ -765,6 +779,17 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
             final cs = theme.colorScheme;
             final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
             final maxHeight = MediaQuery.of(ctx).size.height * 0.85;
+            final totalTxSum =
+                items.fold<int>(0, (sum, c) => sum + c.txCount);
+            final monthTxSum = items.fold<int>(
+              0,
+              (sum, c) => sum + (c.monthTxCount ?? c.txCount),
+            );
+            final metaLabel = loading
+                ? 'DB에서 최신 건수를 불러오는 중...'
+                : isSpecificMonth
+                    ? 'DB 실시간 조회 · $activeMonth $monthTxSum건 / 전체 $totalTxSum건 (지출·수입·이체)'
+                    : 'DB 실시간 조회 · 전체 기간 $totalTxSum건 (지출·수입·이체)';
 
             return SafeArea(
               child: ConstrainedBox(
@@ -784,6 +809,14 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                             ),
                           ),
                           const Spacer(),
+                          IconButton(
+                            key: const ValueKey<String>(
+                              'fin_refresh_categories_btn',
+                            ),
+                            tooltip: 'DB에서 건수 다시 읽기',
+                            onPressed: (loading || busy) ? null : fetchCategories,
+                            icon: const Icon(Icons.refresh_rounded, size: 20),
+                          ),
                           TextButton(
                             onPressed: () => Navigator.of(ctx).pop(),
                             child: const Text('완료'),
@@ -791,7 +824,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                         ],
                       ),
                       Text(
-                        "카테고리를 삭제하면 할당된 거래 내역은 자동으로 '미분류'로 변경됩니다.",
+                        "카테고리를 삭제하면 할당된 전체 거래 내역은 자동으로 '미분류'로 변경됩니다.",
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
@@ -825,11 +858,18 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 6),
+                      Text(
+                        metaLabel,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
                       if (errorText != null) ...[
                         const SizedBox(height: 8),
                         StatusBanner(message: errorText!, isError: true),
                       ],
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Flexible(
                         child: loading
                             ? const Padding(
@@ -846,6 +886,11 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                                 itemBuilder: (_, idx) {
                                   final cat = items[idx];
                                   final dotColor = finCategoryColor(cat.name);
+                                  final showMonthPair =
+                                      isSpecificMonth && cat.monthTxCount != null;
+                                  final countLabel = showMonthPair
+                                      ? '$monthShort ${cat.monthTxCount}건 · 전체 ${cat.txCount}건'
+                                      : '전체 ${cat.txCount}건';
                                   return Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 12,
@@ -884,7 +929,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                                               ),
                                               const SizedBox(width: 6),
                                               Text(
-                                                '${cat.txCount}건',
+                                                countLabel,
                                                 style: theme
                                                     .textTheme.labelSmall
                                                     ?.copyWith(

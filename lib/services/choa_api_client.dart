@@ -118,6 +118,8 @@ class ChoaApiClient {
   Map<String, String> _buildHeaders({bool jsonBody = false}) {
     final headers = <String, String>{
       'Accept': 'application/json',
+      'Cache-Control': 'no-cache',
+      'Pragma': 'no-cache',
     };
     if (jsonBody) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
@@ -1007,10 +1009,16 @@ class ChoaApiClient {
     );
   }
 
-  Future<List<FinCategoryItem>> getFinCategories() async {
+  Future<List<FinCategoryItem>> getFinCategories({String? month}) async {
+    final cleanMonth = month?.trim() ?? '';
+    final query = <String, String>{
+      '_t': DateTime.now().millisecondsSinceEpoch.toString(),
+      if (RegExp(r'^\d{4}-\d{2}$').hasMatch(cleanMonth)) 'month': cleanMonth,
+    };
     final json = await _requestJson(
       'GET',
       '/api/fin/categories',
+      query: query,
       useFinHost: true,
     );
     final raw = (json['items'] as List<dynamic>?) ?? const [];
@@ -1451,5 +1459,17 @@ class ChoaApiClient {
     );
     return DocImageUploadResult.fromJson(json);
   }
+
+  Future<DocUnfurlResult> unfurlDocUrl(String url) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/doc/unfurl',
+      body: {'url': url.trim()},
+      useDocHost: true,
+      timeout: const Duration(seconds: 25),
+    );
+    return DocUnfurlResult.fromJson(json);
+  }
 }
+
 

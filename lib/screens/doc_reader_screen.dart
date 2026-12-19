@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../models/doc_models.dart';
 import '../services/choa_api_client.dart';
@@ -29,11 +31,53 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
 
   late DocPostItem _post;
   bool _busy = false;
+  bool _unfurling = false;
 
   @override
   void initState() {
     super.initState();
     _post = widget.initialPost;
+  }
+
+  Future<void> _unfurlAndSavePost(String linkUrl) async {
+    if (_unfurling || _busy) return;
+    setState(() => _unfurling = true);
+    try {
+      final result = await widget.api.unfurlDocUrl(linkUrl);
+      if (!mounted) return;
+      final isGenericTitle = _post.title.trim().isEmpty ||
+          RegExp(r'스크랩\s*\(\d{2}\.\d{2}').hasMatch(_post.title) ||
+          _post.title.startsWith('http');
+      final updated = await widget.api.updateDocPost(
+        _post.id,
+        title: (isGenericTitle && result.title.isNotEmpty) ? result.title : null,
+        body: result.markdown.isNotEmpty ? result.markdown : _post.body,
+      );
+      if (!mounted) return;
+      setState(() => _post = updated);
+      widget.onDataMutated();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('링크의 기사 제목과 본문을 불러와 저장했습니다.')),
+      );
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('본문 불러오기 실패: ${ex.message}')),
+      );
+    } finally {
+      if (mounted) setState(() => _unfurling = false);
+    }
+  }
+
+  void _openInAppWebView(String linkUrl) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _DocInAppWebViewScreen(
+          title: _post.title,
+          url: linkUrl,
+        ),
+      ),
+    );
   }
 
   Future<void> _togglePin() async {
@@ -125,6 +169,7 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final externalUrl = extractFirstExternalUrl(_post.body);
 
     return Scaffold(
       appBar: AppBar(
@@ -245,6 +290,70 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
               ],
             ),
           ],
+          if (externalUrl != null) ...[
+            const SizedBox(height: 12),
+            Card(
+              margin: EdgeInsets.zero,
+              color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.public_rounded, size: 16, color: cs.primary),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            externalUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: () => _openInAppWebView(externalUrl),
+                          icon: const Icon(Icons.article_outlined, size: 16),
+                          label: const Text(
+                            '웹페이지 바로 보기',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _unfurling
+                              ? null
+                              : () => _unfurlAndSavePost(externalUrl),
+                          icon: _unfurling
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.download_rounded, size: 16),
+                          label: Text(
+                            _unfurling ? '불러오는 중...' : '본문 가져와 저장',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.6)),
           const SizedBox(height: 14),
@@ -252,6 +361,80 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
             markdown: _post.body,
             api: widget.api,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DocInAppWebViewScreen extends StatefulWidget {
+  const _DocInAppWebViewScreen({
+    required this.title,
+    required this.url,
+  });
+
+  final String title;
+  final String url;
+
+  @override
+  State<_DocInAppWebViewScreen> createState() => _DocInAppWebViewScreenState();
+}
+
+class _DocInAppWebViewScreenState extends State<_DocInAppWebViewScreen> {
+  late final WebViewController _controller;
+  int _progress = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onProgress: (p) {
+            if (mounted) setState(() => _progress = p);
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(widget.url));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: Text(
+          widget.title.isNotEmpty ? widget.title : widget.url,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+        ),
+        actions: [
+          IconButton(
+            tooltip: '새로고침',
+            onPressed: () => _controller.reload(),
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+          ),
+          IconButton(
+            tooltip: '외부 브라우저로 열기',
+            onPressed: () async {
+              final uri = Uri.tryParse(widget.url);
+              if (uri != null) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            },
+            icon: const Icon(Icons.open_in_new_rounded, size: 20),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_progress < 100)
+            LinearProgressIndicator(value: _progress / 100.0, minHeight: 2),
+          Expanded(child: WebViewWidget(controller: _controller)),
         ],
       ),
     );

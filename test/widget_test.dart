@@ -559,6 +559,9 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
     }
 
     if (path == '/api/fin/categories' && req.method == 'GET') {
+      seenHosts?['/mock:cat:month'] = req.url.queryParameters['month'] ?? '';
+      seenHosts?['/mock:cat:hasTs'] =
+          (req.url.queryParameters['_t'] ?? '').isNotEmpty ? 'true' : 'false';
       final deletedCat = seenHosts?['/mock:cat1:deleted'] == 'true';
       final items = <Map<String, Object?>>[
         if (!deletedCat)
@@ -567,6 +570,7 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
             'name': '식사',
             'sortOrder': 10,
             'txCount': 5,
+            'monthTxCount': 2,
             'isProtected': false,
           },
         {
@@ -574,6 +578,7 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
           'name': '카페/간식',
           'sortOrder': 20,
           'txCount': 2,
+          'monthTxCount': 1,
           'isProtected': false,
         },
         {
@@ -581,18 +586,23 @@ http.Client _createMockHttpClient({Map<String, String>? seenHosts}) {
           'name': '쇼핑',
           'sortOrder': 30,
           'txCount': 1,
+          'monthTxCount': 0,
           'isProtected': false,
         },
         {
           'id': 99,
           'name': '미분류',
           'sortOrder': 9999,
-          'txCount': deletedCat ? 5 : 1,
+          'txCount': deletedCat ? 6 : 1,
+          'monthTxCount': deletedCat ? 3 : 1,
           'isProtected': true,
         },
       ];
       return http.Response(
-        jsonEncode({'items': items}),
+        jsonEncode({
+          'month': req.url.queryParameters['month'] ?? 'ALL',
+          'items': items,
+        }),
         200,
         headers: {'content-type': 'application/json; charset=utf-8'},
       );
@@ -1050,10 +1060,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('fin_cat_filter_edit_btn')));
     await tester.pumpAndSettle();
     expect(find.text('카테고리 수정'), findsOneWidget);
+    expect(seenHosts['/mock:cat:month'], '2026-12');
+    expect(seenHosts['/mock:cat:hasTs'], 'true');
+    expect(find.text('12월 2건 · 전체 5건'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey<String>('fin_cat_delete_1')));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '삭제'));
     await tester.pumpAndSettle();
+    expect(find.text('12월 3건 · 전체 6건'), findsOneWidget);
     await tester.tap(find.text('완료'));
     await tester.pumpAndSettle();
     expect(

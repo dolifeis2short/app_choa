@@ -940,6 +940,7 @@ class FinCategoryItem {
     required this.name,
     this.sortOrder = 100,
     this.txCount = 0,
+    this.monthTxCount,
     this.isProtected = false,
   });
 
@@ -947,15 +948,18 @@ class FinCategoryItem {
   final String name;
   final int sortOrder;
   final int txCount;
+  final int? monthTxCount;
   final bool isProtected;
 
   factory FinCategoryItem.fromJson(Map<String, dynamic> json) {
     final name = (json['name'] ?? '').toString();
+    final rawMonthCount = json['monthTxCount'] ?? json['month_tx_count'];
     return FinCategoryItem(
       id: _toInt(json['id']),
       name: name,
       sortOrder: _toInt(json['sortOrder'] ?? json['sort_order'], 100),
       txCount: _toInt(json['txCount'] ?? json['tx_count']),
+      monthTxCount: rawMonthCount == null ? null : _toInt(rawMonthCount),
       isProtected: json['isProtected'] == true || name == '미분류',
     );
   }

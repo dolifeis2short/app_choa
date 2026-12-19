@@ -47,6 +47,7 @@ class _DocEditorTabState extends State<DocEditorTab> {
   bool _saving = false;
   bool _uploadingImage = false;
   bool _listeningSpeech = false;
+  bool _unfurlingUrl = false;
   int? _loadedEditId;
   int? _lastShareTimestamp;
 
@@ -95,9 +96,115 @@ class _DocEditorTabState extends State<DocEditorTab> {
         mimeType: draft.imageMimeType ?? _mimeFromFilename(draft.imageFilename!),
         dataBase64: draft.imageBase64!,
       );
+    } else if (draft.primaryUrl != null && draft.primaryUrl!.isNotEmpty) {
+      await _unfurlUrlIntoEditor(
+        draft.primaryUrl!,
+        replaceExistingBody: true,
+        replaceGenericTitle: true,
+      );
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('공유된 내용을 Doc 편집기에 불러왔습니다.')),
+      );
+    }
+  }
+
+  Future<void> _unfurlUrlIntoEditor(
+    String url, {
+    bool replaceExistingBody = false,
+    bool replaceGenericTitle = false,
+  }) async {
+    if (_unfurlingUrl) return;
+    setState(() => _unfurlingUrl = true);
+    try {
+      final result = await widget.api.unfurlDocUrl(url);
+      if (!mounted) return;
+      final curTitle = _titleCtrl.text.trim();
+      final isGenericTitle = curTitle.isEmpty ||
+          RegExp(r'스크랩\s*\(\d{2}\.\d{2}').hasMatch(curTitle) ||
+          curTitle.startsWith('http');
+      if (result.title.isNotEmpty && (curTitle.isEmpty || (replaceGenericTitle && isGenericTitle))) {
+        _titleCtrl.text = result.title;
+      }
+      if ((_categoryCtrl.text.trim().isEmpty || _categoryCtrl.text.trim() == '일상 · 메모') &&
+          result.suggestedCategory.isNotEmpty) {
+        _categoryCtrl.text = result.suggestedCategory;
+      }
+      if (result.suggestedTags.isNotEmpty) {
+        final mergedTags = <String>{
+          ..._parseTags(),
+          ...result.suggestedTags,
+        };
+        _tagsCtrl.text = mergedTags.join(', ');
+      }
+      if (result.markdown.isNotEmpty) {
+        if (replaceExistingBody || _bodyCtrl.text.trim().isEmpty) {
+          _bodyCtrl.text = result.markdown;
+        } else {
+          _insertMarkdown('\n\n${result.markdown}\n');
+        }
+      }
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.content.isNotEmpty
+                ? '링크에서 기사 제목과 본문을 불러왔습니다.'
+                : '링크의 제목과 요약 정보를 불러왔습니다.',
+          ),
+        ),
+      );
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('링크 본문 불러오기 실패 (링크는 유지됨): ${ex.message}')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('링크 본문을 가져오지 못해 원본 링크만 유지했습니다.')),
+      );
+    } finally {
+      if (mounted) setState(() => _unfurlingUrl = false);
+    }
+  }
+
+  Future<void> _promptAndUnfurlUrl() async {
+    if (_unfurlingUrl) return;
+    final existingUrl = extractFirstExternalUrl(_bodyCtrl.text) ?? '';
+    final urlCtrl = TextEditingController(text: existingUrl);
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('링크에서 본문 가져오기'),
+        content: TextField(
+          controller: urlCtrl,
+          autofocus: existingUrl.isEmpty,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            hintText: 'https://...',
+            labelText: '기사 · 블로그 · 유튜브 URL',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(urlCtrl.text.trim()),
+            child: const Text('불러오기'),
+          ),
+        ],
+      ),
+    );
+    urlCtrl.dispose();
+    if (chosen != null && chosen.isNotEmpty && mounted) {
+      final isOnlyLink = _bodyCtrl.text.trim().length < 200 && existingUrl == chosen;
+      await _unfurlUrlIntoEditor(
+        chosen,
+        replaceExistingBody: isOnlyLink,
+        replaceGenericTitle: true,
       );
     }
   }
@@ -507,6 +614,19 @@ class _DocEditorTabState extends State<DocEditorTab> {
                       label: Text(_uploadingImage ? '업로드 중...' : '사진 첨부'),
                       visualDensity: VisualDensity.compact,
                       onPressed: _uploadingImage ? null : _pickAndUploadImage,
+                    ),
+                    const SizedBox(width: 6),
+                    ActionChip(
+                      avatar: _unfurlingUrl
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.link_rounded, size: 16),
+                      label: Text(_unfurlingUrl ? '불러오는 중...' : '링크 본문'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _unfurlingUrl ? null : _promptAndUnfurlUrl,
                     ),
                   ],
                 ),
