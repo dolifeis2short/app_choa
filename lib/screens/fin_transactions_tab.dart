@@ -65,6 +65,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
   String _txType = 'all'; // all | expense | income
   String _category = 'ALL';
   String _method = 'ALL';
+  String _sort = 'date_desc'; // date_desc | amount_desc | amount_asc
 
   List<String>? _localCategories;
   List<FinTransactionItem> _items = const [];
@@ -236,6 +237,19 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
     }
   }
 
+  void _toggleAmountSort() {
+    setState(() {
+      if (_sort == 'amount_desc') {
+        _sort = 'amount_asc';
+      } else if (_sort == 'amount_asc') {
+        _sort = 'date_desc';
+      } else {
+        _sort = 'amount_desc';
+      }
+    });
+    _load();
+  }
+
   Future<void> _load() async {
     final seq = ++_listLoadSeq;
     setState(() {
@@ -249,6 +263,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         category: _category,
         method: _method,
         query: _searchCtrl.text,
+        sort: _sort,
         limit: _pageSize,
         offset: 0,
       );
@@ -407,6 +422,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         category: _category,
         method: _method,
         query: _searchCtrl.text,
+        sort: _sort,
         limit: _pageSize,
         offset: _items.length,
       );
@@ -1892,6 +1908,22 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                               _load();
                             },
                           ),
+                    const SizedBox(width: 6),
+                    FilterChip(
+                      key: const ValueKey<String>('fin_tx_sort_amount_chip'),
+                      selected:
+                          _sort == 'amount_desc' || _sort == 'amount_asc',
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        _sort == 'amount_desc'
+                            ? '금액 ↓'
+                            : _sort == 'amount_asc'
+                                ? '금액 ↑'
+                                : '금액 ⇅',
+                      ),
+                      onSelected: (_) => _toggleAmountSort(),
+                    ),
                   ],
                 ),
               ),
@@ -1901,7 +1933,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${widget.selectedMonth == null || widget.selectedMonth == 'ALL' ? '전체' : widget.selectedMonth} · $_total건',
+                        '${widget.selectedMonth == null || widget.selectedMonth == 'ALL' ? '전체' : widget.selectedMonth} · $_total건${_sort == 'amount_desc' ? ' · 많이 쓴 순' : _sort == 'amount_asc' ? ' · 적은 순' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
@@ -1911,11 +1943,45 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      '합계 ${formatSignedKrw(_signedSum)}',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    InkWell(
+                      onTap: _toggleAmountSort,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '합계 ${formatSignedKrw(_signedSum)}',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: _sort == 'amount_desc' ||
+                                        _sort == 'amount_asc'
+                                    ? cs.primary
+                                    : null,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 3),
+                            Icon(
+                              _sort == 'amount_desc'
+                                  ? Icons.arrow_downward_rounded
+                                  : _sort == 'amount_asc'
+                                      ? Icons.arrow_upward_rounded
+                                      : Icons.swap_vert_rounded,
+                              size: 14,
+                              color: _sort == 'amount_desc' ||
+                                      _sort == 'amount_asc'
+                                  ? cs.primary
+                                  : cs.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],

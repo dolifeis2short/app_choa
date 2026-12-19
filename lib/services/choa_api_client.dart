@@ -892,6 +892,7 @@ class ChoaApiClient {
     String category = 'ALL',
     String method = 'ALL',
     String query = '',
+    String sort = 'date_desc',
     int limit = 100,
     int offset = 0,
   }) async {
@@ -899,6 +900,7 @@ class ChoaApiClient {
       'type': type,
       'category': category,
       'method': method,
+      'sort': sort,
       'limit': '$limit',
       'offset': '$offset',
     };

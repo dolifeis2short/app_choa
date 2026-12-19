@@ -12,20 +12,27 @@ import '../widgets/common_widgets.dart';
 const List<({String key, String label, String desc, String defaultCategory})>
 _etfGroups = [
   (
+    key: 'all',
+    label: '전체',
+    desc: '통합 검색',
+    defaultCategory: 'all',
+  ),
+  (
     key: 'index',
     label: '지수 · 테마',
-    desc: '지수 · 섹터 · 채권 · 원자재',
+    desc: '지수 · 섹터 · 채권',
     defaultCategory: '3x',
   ),
   (
     key: 'single',
     label: '종목 ETF',
-    desc: '테슬라 · 엔비디아 등 단일 종목',
+    desc: '단일 종목 추종',
     defaultCategory: '2x',
   ),
 ];
 
 const List<({String key, String label, String singleLabel})> _etfSubtabs = [
+  (key: 'all', label: '전체', singleLabel: '전체'),
   (key: '4x', label: '4배', singleLabel: '종목 4배'),
   (key: '3x', label: '3배', singleLabel: '종목 3배'),
   (key: '2x', label: '2배', singleLabel: '종목 2배'),
@@ -36,9 +43,21 @@ const List<({String key, String label, String singleLabel})> _etfSubtabs = [
   (key: 'other', label: '그외 ETF', singleLabel: '종목 그외'),
 ];
 
+const List<({String label, String q})> _quickAllQueries = [
+  (label: '테슬라(TSLA)', q: 'TSLA'),
+  (label: '엔비디아(NVDA)', q: 'NVDA'),
+  (label: '앤트로픽(ANT)', q: 'ANT'),
+  (label: '팔란티어(PLTR)', q: 'PLTR'),
+  (label: '애플(AAPL)', q: 'AAPL'),
+  (label: '코인베이스', q: 'COIN'),
+  (label: '나스닥(QQQ)', q: 'QQQ'),
+  (label: 'S&P500', q: 'SPY'),
+  (label: '반도체', q: '반도체'),
+];
+
 const List<({String label, String q})> _quickIndexQueries = [
   (label: '나스닥 / QQQ', q: 'QQQ'),
-  (label: 'S&P 500', q: 'S&P'),
+  (label: 'S&P 500', q: 'SPY'),
   (label: '반도체', q: '반도체'),
   (label: '보안', q: '보안'),
   (label: '배당', q: '배당'),
@@ -47,18 +66,18 @@ const List<({String label, String q})> _quickIndexQueries = [
 
 const List<({String label, String q})> _quickSingleQueries = [
   (label: '앤트로픽(ANT)', q: 'ANT'),
-  (label: '테슬라', q: '테슬라'),
-  (label: '엔비디아', q: '엔비디아'),
-  (label: '애플', q: '애플'),
-  (label: '팔란티어', q: '팔란티어'),
-  (label: '코인베이스', q: '코인베이스'),
-  (label: '스트래티지', q: '스트래티지'),
+  (label: '테슬라(TSLA)', q: 'TSLA'),
+  (label: '엔비디아(NVDA)', q: 'NVDA'),
+  (label: '애플(AAPL)', q: 'AAPL'),
+  (label: '팔란티어(PLTR)', q: 'PLTR'),
+  (label: '코인베이스', q: 'COIN'),
+  (label: '스트래티지', q: 'MSTR'),
   (label: 'AMD', q: 'AMD'),
-  (label: '구글', q: '구글'),
+  (label: '구글(GOOGL)', q: 'GOOGL'),
 ];
 
-/// Native US ETF explorer tab ("미국 ETF") with group/leverage filters,
-/// pagination, favorite toggling, and draggable bottom-sheet detail view.
+/// Native US ETF explorer tab ("미국 ETF") with unified underlying-aware search,
+/// group/leverage filters, pagination, favorite toggling, and draggable bottom-sheet detail view.
 class EtfTab extends StatefulWidget {
   const EtfTab({
     super.key,
@@ -84,7 +103,11 @@ class _EtfTabState extends State<EtfTab> {
 
   String _activeGroup = 'index';
   String _activeCategory = '3x';
+  String _savedBrowseGroup = 'index';
+  String _savedBrowseCategory = '3x';
+  bool _wasSearching = false;
   String _query = '';
+  bool _hasSearchInput = false;
 
   Map<String, int> _groupCounts = const {};
   Map<String, int> _counts = const {};
@@ -150,15 +173,49 @@ class _EtfTabState extends State<EtfTab> {
     }
   }
 
-  void _onSearchChanged(String val) {
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
-      final next = val.trim();
-      if (next != _query) {
-        setState(() => _query = next);
-        _fetchEtfs();
+  void _applySearchQuery(String rawNext) {
+    final next = rawNext.trim();
+    final hasInput = rawNext.isNotEmpty;
+    if (next == _query && hasInput == _hasSearchInput) return;
+
+    setState(() {
+      _hasSearchInput = hasInput;
+      if (next.isNotEmpty && !_wasSearching) {
+        if (_activeGroup != 'all') {
+          _savedBrowseGroup = _activeGroup;
+          _savedBrowseCategory = _activeCategory;
+        }
+        _wasSearching = true;
+        _query = next;
+        _activeGroup = 'all';
+        _activeCategory = 'all';
+      } else if (next.isEmpty && _wasSearching) {
+        _wasSearching = false;
+        _query = '';
+        _activeGroup = _savedBrowseGroup;
+        _activeCategory = _savedBrowseCategory;
+      } else {
+        _query = next;
       }
     });
+    _fetchEtfs();
+  }
+
+  void _onSearchChanged(String val) {
+    final hasInput = val.isNotEmpty;
+    if (hasInput != _hasSearchInput) {
+      setState(() => _hasSearchInput = hasInput);
+    }
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+      _applySearchQuery(val);
+    });
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    _debounceTimer?.cancel();
+    _applySearchQuery('');
   }
 
   void _selectGroup(String groupKey) {
@@ -166,7 +223,7 @@ class _EtfTabState extends State<EtfTab> {
     final grp = _etfGroups.firstWhere((g) => g.key == groupKey);
     setState(() {
       _activeGroup = groupKey;
-      _activeCategory = grp.defaultCategory;
+      _activeCategory = _query.isNotEmpty ? 'all' : grp.defaultCategory;
     });
     _fetchEtfs();
   }
@@ -249,7 +306,12 @@ class _EtfTabState extends State<EtfTab> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isSingle = _activeGroup == 'single';
-    final quickChips = isSingle ? _quickSingleQueries : _quickIndexQueries;
+    final isAll = _activeGroup == 'all';
+    final quickChips = isAll
+        ? _quickAllQueries
+        : isSingle
+            ? _quickSingleQueries
+            : _quickIndexQueries;
     final activeTabMeta = _etfSubtabs.firstWhere(
       (t) => t.key == _activeCategory,
       orElse: () => _etfSubtabs.last,
@@ -264,7 +326,7 @@ class _EtfTabState extends State<EtfTab> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
-          // Search + recommended chips
+          // Unified Search + recommended chips
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -277,23 +339,15 @@ class _EtfTabState extends State<EtfTab> {
                     onChanged: _onSearchChanged,
                     onSubmitted: (val) {
                       _debounceTimer?.cancel();
-                      setState(() => _query = val.trim());
-                      _fetchEtfs();
+                      _applySearchQuery(val);
                     },
                     decoration: InputDecoration(
-                      hintText: isSingle
-                          ? '종목 ETF 검색 (TSLL, NVDL, 테슬라, 엔비디아)'
-                          : '지수·테마 ETF 검색 (TQQQ, SOXL, 반도체, 배당)',
+                      hintText: '종목·ETF 검색 (TSLA, 테슬라, NVDA, ANT, QQQ)',
                       prefixIcon: const Icon(Icons.search_rounded),
-                      suffixIcon: _searchController.text.isNotEmpty
+                      suffixIcon: _hasSearchInput
                           ? IconButton(
                               tooltip: '검색어 지우기',
-                              onPressed: () {
-                                _searchController.clear();
-                                _debounceTimer?.cancel();
-                                setState(() => _query = '');
-                                _fetchEtfs();
-                              },
+                              onPressed: _clearSearch,
                               icon: const Icon(Icons.close_rounded, size: 18),
                             )
                           : null,
@@ -312,13 +366,13 @@ class _EtfTabState extends State<EtfTab> {
                                 chip.label,
                                 style: const TextStyle(fontSize: 12),
                               ),
-                              selected: _query == chip.q,
+                              selected:
+                                  _query.toUpperCase() == chip.q.toUpperCase(),
                               visualDensity: VisualDensity.compact,
                               onSelected: (_) {
                                 _searchController.text = chip.q;
                                 _debounceTimer?.cancel();
-                                setState(() => _query = chip.q);
-                                _fetchEtfs();
+                                _applySearchQuery(chip.q);
                               },
                             ),
                           ),
@@ -332,11 +386,11 @@ class _EtfTabState extends State<EtfTab> {
 
           const SizedBox(height: 12),
 
-          // Group selector: 지수·테마 vs 종목 ETF
+          // Group selector: 전체 vs 지수·테마 vs 종목 ETF
           Row(
             children: [
               for (int i = 0; i < _etfGroups.length; i++) ...[
-                if (i > 0) const SizedBox(width: 10),
+                if (i > 0) const SizedBox(width: 8),
                 Expanded(
                   child: _GroupTabCard(
                     label: _etfGroups[i].label,
@@ -386,13 +440,27 @@ class _EtfTabState extends State<EtfTab> {
           const SizedBox(height: 14),
           Row(
             children: [
-              Text(
-                '$activeTabLabel ($_total)',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+              Expanded(
+                child: Text(
+                  _query.isNotEmpty
+                      ? '"$_query" 관련 ETF · $activeTabLabel ($_total)'
+                      : '$activeTabLabel ($_total)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-              const Spacer(),
+              if (_query.isNotEmpty)
+                TextButton(
+                  onPressed: _clearSearch,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: const Text('초기화'),
+                ),
               IconButton(
                 tooltip: '새로고침',
                 visualDensity: VisualDensity.compact,
@@ -422,7 +490,9 @@ class _EtfTabState extends State<EtfTab> {
                   horizontal: 16,
                 ),
                 child: Text(
-                  '선택한 분류($activeTabLabel)에 일치하는 미국 ETF가 없습니다.',
+                  _query.isNotEmpty
+                      ? '"$_query"에 일치하는 $activeTabLabel ETF가 없습니다.'
+                      : '선택한 분류($activeTabLabel)에 일치하는 미국 ETF가 없습니다.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: cs.onSurfaceVariant,
@@ -434,6 +504,7 @@ class _EtfTabState extends State<EtfTab> {
             for (final item in _items) ...[
               _EtfCard(
                 item: item,
+                showGroupBadge: isAll,
                 busy: _busySymbols.contains(item.symbol),
                 onToggleFavorite: () => _toggleFavorite(
                   symbol: item.symbol,
@@ -555,6 +626,7 @@ class _GroupTabCard extends StatelessWidget {
 class _EtfCard extends StatelessWidget {
   const _EtfCard({
     required this.item,
+    this.showGroupBadge = false,
     required this.busy,
     required this.onToggleFavorite,
     required this.onDetail,
@@ -562,6 +634,7 @@ class _EtfCard extends StatelessWidget {
   });
 
   final EtfItemData item;
+  final bool showGroupBadge;
   final bool busy;
   final VoidCallback onToggleFavorite;
   final VoidCallback onDetail;
@@ -575,6 +648,7 @@ class _EtfCard extends StatelessWidget {
       item.changePercent,
       theme.brightness,
     );
+    final isSingle = item.group == 'single';
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -614,6 +688,32 @@ class _EtfCard extends StatelessWidget {
                                           ),
                                     ),
                                   ),
+                                  if (showGroupBadge && item.group != null) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isSingle
+                                            ? cs.primaryContainer
+                                            : cs.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        isSingle ? '종목' : '지수',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isSingle
+                                                  ? cs.onPrimaryContainer
+                                                  : cs.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(width: 6),
                                   EtfCategoryPill(category: item.category),
                                 ],
@@ -633,7 +733,10 @@ class _EtfCard extends StatelessWidget {
                                 ),
                               const SizedBox(height: 2),
                               Text(
-                                '${item.symbol} · ${item.market}',
+                                item.underlyingSymbol != null &&
+                                        item.underlyingSymbol!.isNotEmpty
+                                    ? '${item.symbol} · ${item.market} · 기초 ${item.underlyingSymbol}'
+                                    : '${item.symbol} · ${item.market}',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: cs.onSurfaceVariant,
                                 ),

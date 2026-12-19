@@ -291,6 +291,8 @@ class EtfItemData {
     required this.name,
     required this.market,
     required this.currency,
+    this.group,
+    this.underlyingSymbol,
     required this.category,
     this.summary,
     this.lastPrice,
@@ -303,6 +305,8 @@ class EtfItemData {
   final String name;
   final String market;
   final String currency;
+  final String? group;
+  final String? underlyingSymbol;
   final String category;
   final String? summary;
   final double? lastPrice;
@@ -316,6 +320,8 @@ class EtfItemData {
       name: name,
       market: market,
       currency: currency,
+      group: group,
+      underlyingSymbol: underlyingSymbol,
       category: category,
       summary: summary,
       lastPrice: lastPrice,
@@ -332,6 +338,8 @@ class EtfItemData {
       name: (json['name'] ?? sym).toString(),
       market: (json['market'] ?? '').toString(),
       currency: (json['currency'] ?? 'USD').toString(),
+      group: json['group']?.toString(),
+      underlyingSymbol: json['underlyingSymbol']?.toString(),
       category: (json['category'] ?? 'other').toString(),
       summary: json['summary']?.toString(),
       lastPrice: toDoubleOrNull(json['lastPrice']),

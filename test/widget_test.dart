@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:app_choa/config/app_config.dart';
 import 'package:app_choa/main.dart';
 import 'package:app_choa/models/choa_models.dart';
+import 'package:app_choa/screens/etf_tab.dart';
 import 'package:app_choa/screens/fin_assets_tab.dart';
 import 'package:app_choa/screens/fin_fixed_tab.dart';
 import 'package:app_choa/screens/fin_summary_tab.dart';
@@ -2118,6 +2119,182 @@ void main() {
       expect(mutatedCount, 1);
       expect(find.text('진짜진감자탕'), findsNothing);
       expect(find.text('진짜진감자탕 내역을 삭제했습니다.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'EtfTab switches to unified all-group/all-category search on tsla query and restores browse tab on clear',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'test-token',
+      });
+      final requests = <Map<String, String>>[];
+
+      final mockClient = MockClient((http.Request req) async {
+        if (req.url.path == '/api/main/stocks/etfs') {
+          final qp = req.url.queryParameters;
+          requests.add(Map<String, String>.from(qp));
+          final q = (qp['q'] ?? '').toLowerCase();
+          if (q == 'tsla') {
+            return http.Response(
+              jsonEncode({
+                'group': qp['group'] ?? 'all',
+                'groupCounts': {'all': 3, 'index': 0, 'single': 3},
+                'category': qp['category'] ?? 'all',
+                'counts': {
+                  'all': 3,
+                  '4x': 0,
+                  '3x': 0,
+                  '2x': 1,
+                  '1x': 0,
+                  '-1x': 1,
+                  '-2x': 0,
+                  '-3x': 0,
+                  'other': 1,
+                },
+                'total': 3,
+                'items': [
+                  {
+                    'symbol': 'TSLL',
+                    'name': '디렉시온 데일리 테슬라 2배',
+                    'market': 'NASDAQ',
+                    'currency': 'USD',
+                    'securityType': 'FOREIGN_ETF',
+                    'group': 'single',
+                    'underlyingSymbol': 'TSLA',
+                    'category': '2x',
+                    'summary': '테슬라(TSLA) × 2',
+                    'lastPrice': '21.50',
+                    'changeAmount': '1.20',
+                    'changePercent': '5.91',
+                    'isFavorite': false,
+                  },
+                  {
+                    'symbol': 'TSLS',
+                    'name': 'Direxion Daily TSLA Bear 1X Shares',
+                    'market': 'NASDAQ',
+                    'currency': 'USD',
+                    'securityType': 'FOREIGN_ETF',
+                    'group': 'single',
+                    'underlyingSymbol': 'TSLA',
+                    'category': '-1x',
+                    'summary': '테슬라(TSLA) × -1 인버스',
+                    'lastPrice': '8.40',
+                    'changeAmount': '-0.25',
+                    'changePercent': '-2.89',
+                    'isFavorite': false,
+                  },
+                  {
+                    'symbol': 'TSLY',
+                    'name': '일드맥스 테슬라 옵션 인컴',
+                    'market': 'AMEX',
+                    'currency': 'USD',
+                    'securityType': 'FOREIGN_ETF',
+                    'group': 'single',
+                    'underlyingSymbol': 'TSLA',
+                    'category': 'other',
+                    'summary': '테슬라(TSLA) 커버드콜 월배당',
+                    'lastPrice': '14.20',
+                    'changeAmount': '0.15',
+                    'changePercent': '1.07',
+                    'isFavorite': true,
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'group': qp['group'] ?? 'index',
+              'groupCounts': {'all': 5300, 'index': 4900, 'single': 400},
+              'category': qp['category'] ?? '3x',
+              'counts': {
+                'all': 4900,
+                '4x': 2,
+                '3x': 40,
+                '2x': 120,
+                '1x': 4200,
+                '-1x': 30,
+                '-2x': 25,
+                '-3x': 24,
+                'other': 459,
+              },
+              'total': 1,
+              'items': [
+                {
+                  'symbol': 'TQQQ',
+                  'name': '프로셰어즈 울트라프로 QQQ',
+                  'market': 'NASDAQ',
+                  'currency': 'USD',
+                  'securityType': 'FOREIGN_ETF',
+                  'group': 'index',
+                  'underlyingSymbol': 'QQQ',
+                  'category': '3x',
+                  'summary': 'QQQ × 3 · 나스닥 100 3배',
+                  'lastPrice': '85.00',
+                  'changeAmount': '2.00',
+                  'changePercent': '2.41',
+                  'isFavorite': false,
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EtfTab(
+              api: api,
+              isActive: true,
+              onSelectSymbol: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initial browse loads index / 3x
+      expect(requests.last['group'], 'index');
+      expect(requests.last['category'], '3x');
+      expect(find.text('프로셰어즈 울트라프로 QQQ'), findsOneWidget);
+
+      // Typing "tsla" auto-switches to unified group=all, category=all
+      await tester.enterText(find.byType(TextField), 'tsla');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+
+      expect(requests.last['q'], 'tsla');
+      expect(requests.last['group'], 'all');
+      expect(requests.last['category'], 'all');
+      expect(find.text('"tsla" 관련 ETF · 전체 (3)'), findsOneWidget);
+      expect(find.text('디렉시온 데일리 테슬라 2배'), findsOneWidget);
+      expect(find.text('Direxion Daily TSLA Bear 1X Shares'), findsOneWidget);
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(find.text('일드맥스 테슬라 옵션 인컴'), findsOneWidget);
+
+      // Scroll back to top and clear search -> restores previous index / 3x browse tab
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('검색어 지우기'));
+      await tester.pumpAndSettle();
+
+      expect(requests.last['q'], '');
+      expect(requests.last['group'], 'index');
+      expect(requests.last['category'], '3x');
     },
   );
 }
