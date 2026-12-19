@@ -1066,6 +1066,27 @@ class ChoaApiClient {
     return FinCategoryDeleteResult.fromJson(json);
   }
 
+  Future<List<FinCategoryItem>> reorderFinCategories(
+    List<int> orderedIds, {
+    String? month,
+  }) async {
+    final cleanMonth = month?.trim() ?? '';
+    final json = await _requestJson(
+      'PUT',
+      '/api/fin/categories/reorder',
+      body: {
+        'orderedIds': orderedIds,
+        if (RegExp(r'^\d{4}-\d{2}$').hasMatch(cleanMonth)) 'month': cleanMonth,
+      },
+      useFinHost: true,
+    );
+    final raw = (json['items'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(FinCategoryItem.fromJson)
+        .toList();
+  }
+
   Future<FinBudgetInfo> updateFinBudget({
     required String yearMonth,
     required int monthlyBudget,

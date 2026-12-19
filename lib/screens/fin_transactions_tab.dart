@@ -97,7 +97,14 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
         : (widget.availableCategories.isNotEmpty
             ? widget.availableCategories
             : kFinDefaultCategories);
-    return orderFinCategories(source);
+    final seen = <String>{};
+    final out = <String>[];
+    for (final c in source) {
+      final t = c.trim();
+      if (t.isNotEmpty && seen.add(t)) out.add(t);
+    }
+    if (!seen.contains('미분류')) out.add('미분류');
+    return out;
   }
 
   String _resolveConcreteMonth(String? candidate) {
@@ -791,6 +798,49 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
               }
             }
 
+            Future<void> handleMove(int idx, int delta) async {
+              final targetIdx = idx + delta;
+              if (busy ||
+                  idx < 0 ||
+                  idx >= items.length ||
+                  targetIdx < 0 ||
+                  targetIdx >= items.length) {
+                return;
+              }
+              final prev = List<FinCategoryItem>.of(items);
+              final next = List<FinCategoryItem>.of(items);
+              final moved = next.removeAt(idx);
+              next.insert(targetIdx, moved);
+              setModalState(() {
+                items = next;
+                busy = true;
+                errorText = null;
+              });
+              try {
+                final orderedIds = next
+                    .map((c) => c.id)
+                    .where((id) => id > 0)
+                    .toList();
+                final updated = await widget.api.reorderFinCategories(
+                  orderedIds,
+                  month: isSpecificMonth ? activeMonth : null,
+                );
+                if (!ctx.mounted) return;
+                final resolved = updated.isNotEmpty ? updated : next;
+                mutated = true;
+                setModalState(() => items = resolved);
+                syncCategoryNames(resolved);
+              } on ChoaApiException catch (ex) {
+                if (!ctx.mounted) return;
+                setModalState(() {
+                  items = prev;
+                  errorText = ex.message;
+                });
+              } finally {
+                if (ctx.mounted) setModalState(() => busy = false);
+              }
+            }
+
             final theme = Theme.of(ctx);
             final cs = theme.colorScheme;
             final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
@@ -840,7 +890,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                         ],
                       ),
                       Text(
-                        "카테고리를 삭제하면 할당된 전체 거래 내역은 자동으로 '미분류'로 변경됩니다.",
+                        "↑/↓ 화살표로 순서를 조절하면 상단 카테고리 선택에도 바로 반영됩니다. 삭제 시 거래는 '미분류'로 이동합니다.",
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
@@ -907,10 +957,12 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                                   final countLabel = showMonthPair
                                       ? '$monthShort ${cat.monthTxCount}건 · 전체 ${cat.txCount}건'
                                       : '전체 ${cat.txCount}건';
+                                  final isFirst = idx == 0;
+                                  final isLast = idx == items.length - 1;
                                   return Container(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
+                                      horizontal: 8,
+                                      vertical: 6,
                                     ),
                                     decoration: BoxDecoration(
                                       color: cs.surfaceContainerLow,
@@ -918,68 +970,116 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                                     ),
                                     child: Row(
                                       children: [
+                                        IconButton(
+                                          key: ValueKey<String>(
+                                            'fin_cat_up_${cat.id}',
+                                          ),
+                                          tooltip: '위로 이동',
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 28,
+                                            minHeight: 28,
+                                          ),
+                                          onPressed: (busy || isFirst)
+                                              ? null
+                                              : () => handleMove(idx, -1),
+                                          icon: const Icon(
+                                            Icons.keyboard_arrow_up_rounded,
+                                            size: 20,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          key: ValueKey<String>(
+                                            'fin_cat_down_${cat.id}',
+                                          ),
+                                          tooltip: '아래로 이동',
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 28,
+                                            minHeight: 28,
+                                          ),
+                                          onPressed: (busy || isLast)
+                                              ? null
+                                              : () => handleMove(idx, 1),
+                                          icon: const Icon(
+                                            Icons.keyboard_arrow_down_rounded,
+                                            size: 20,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
                                         Container(
-                                          width: 10,
-                                          height: 10,
+                                          width: 9,
+                                          height: 9,
                                           decoration: BoxDecoration(
                                             color: dotColor,
                                             shape: BoxShape.circle,
                                           ),
                                         ),
-                                        const SizedBox(width: 10),
+                                        const SizedBox(width: 8),
                                         Expanded(
-                                          child: Row(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
                                             children: [
-                                              Flexible(
-                                                child: Text(
-                                                  cat.name,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: theme
-                                                      .textTheme.bodyMedium
-                                                      ?.copyWith(
-                                                    fontWeight: FontWeight.w700,
+                                              Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      cat.name,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: theme
+                                                          .textTheme.bodyMedium
+                                                          ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
                                                   ),
-                                                ),
+                                                  if (cat.isProtected) ...[
+                                                    const SizedBox(width: 6),
+                                                    Container(
+                                                      padding:
+                                                          const EdgeInsets
+                                                              .symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 1,
+                                                      ),
+                                                      decoration: BoxDecoration(
+                                                        color: cs
+                                                            .surfaceContainerHighest,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(6),
+                                                      ),
+                                                      child: Text(
+                                                        '기본',
+                                                        style: theme.textTheme
+                                                            .labelSmall
+                                                            ?.copyWith(
+                                                          fontSize: 10.5,
+                                                          color: cs
+                                                              .onSurfaceVariant,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
                                               ),
-                                              const SizedBox(width: 6),
                                               Text(
                                                 countLabel,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
                                                 style: theme
                                                     .textTheme.labelSmall
                                                     ?.copyWith(
                                                   color: cs.onSurfaceVariant,
                                                 ),
                                               ),
-                                              if (cat.isProtected) ...[
-                                                const SizedBox(width: 6),
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 6,
-                                                    vertical: 2,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: cs
-                                                        .surfaceContainerHighest,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                      6,
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    '기본',
-                                                    style: theme
-                                                        .textTheme.labelSmall
-                                                        ?.copyWith(
-                                                      fontSize: 11,
-                                                      color:
-                                                          cs.onSurfaceVariant,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
                                             ],
                                           ),
                                         ),
@@ -991,12 +1091,17 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                                             tooltip: '이름 변경',
                                             visualDensity:
                                                 VisualDensity.compact,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 32,
+                                              minHeight: 32,
+                                            ),
+                                            padding: EdgeInsets.zero,
                                             onPressed: busy
                                                 ? null
                                                 : () => handleRename(cat),
                                             icon: const Icon(
                                               Icons.edit_outlined,
-                                              size: 19,
+                                              size: 18,
                                             ),
                                           ),
                                           IconButton(
@@ -1006,13 +1111,18 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                                             tooltip: '삭제',
                                             visualDensity:
                                                 VisualDensity.compact,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 32,
+                                              minHeight: 32,
+                                            ),
+                                            padding: EdgeInsets.zero,
                                             color: const Color(0xFFDC2626),
                                             onPressed: busy
                                                 ? null
                                                 : () => handleDelete(cat),
                                             icon: const Icon(
                                               Icons.delete_outline_rounded,
-                                              size: 20,
+                                              size: 19,
                                             ),
                                           ),
                                         ],

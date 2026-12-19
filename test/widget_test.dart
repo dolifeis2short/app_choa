@@ -2480,6 +2480,104 @@ void main() {
       expect(find.text('전체 235개 중 235개 모두 표시'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'FinTransactionsTab category manager up/down arrows reorder DB and sync category filter order',
+    (WidgetTester tester) async {
+      final cats = <Map<String, dynamic>>[
+        {'id': 1, 'name': '소득', 'sortOrder': 10, 'txCount': 2, 'monthTxCount': 1, 'isProtected': false},
+        {'id': 2, 'name': '식사', 'sortOrder': 20, 'txCount': 5, 'monthTxCount': 3, 'isProtected': false},
+        {'id': 3, 'name': '미분류', 'sortOrder': 30, 'txCount': 1, 'monthTxCount': 1, 'isProtected': true},
+      ];
+      List<dynamic>? lastOrderedIds;
+      List<String> latestSyncedNames = const [];
+
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/api/fin/transactions') {
+          return http.Response(
+            jsonEncode({'total': 0, 'signedSum': 0, 'items': []}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.url.path == '/api/fin/categories' && request.method == 'GET') {
+          return http.Response(
+            jsonEncode({'month': '2026-12', 'items': cats}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.url.path == '/api/fin/categories/reorder' && request.method == 'PUT') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          lastOrderedIds = body['orderedIds'] as List<dynamic>?;
+          final byId = {for (final c in cats) c['id'] as int: c};
+          final reordered = <Map<String, dynamic>>[];
+          for (final rawId in lastOrderedIds ?? const []) {
+            final item = byId[rawId as int];
+            if (item != null) reordered.add(item);
+          }
+          cats
+            ..clear()
+            ..addAll(reordered);
+          return http.Response(
+            jsonEncode({'month': '2026-12', 'items': cats}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FinTransactionsTab(
+              api: api,
+              isActive: true,
+              selectedMonth: '2026-12',
+              initialCategory: null,
+              initialMethod: null,
+              refreshToken: 0,
+              availableCategories: const ['소득', '식사', '미분류'],
+              onCategoriesChanged: (names) => latestSyncedNames = names,
+              onClearExternalFilters: () {},
+              onDataMutated: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open category filter picker -> tap 수정 -> opens category manager
+      await tester.tap(find.text('카테고리 ▾'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey<String>('fin_cat_filter_edit_btn')));
+      await tester.pumpAndSettle();
+
+      // Move 식사 (id=2) up above 소득 (id=1)
+      await tester.tap(find.byKey(const ValueKey<String>('fin_cat_up_2')));
+      await tester.pumpAndSettle();
+
+      expect(lastOrderedIds, [2, 1, 3]);
+      expect(latestSyncedNames, ['식사', '소득', '미분류']);
+
+      // Close manager and re-open category filter picker -> 식사 appears before 소득
+      await tester.tap(find.text('완료'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('카테고리 ▾'));
+      await tester.pumpAndSettle();
+
+      final mealX = tester.getTopLeft(find.widgetWithText(ChoiceChip, '식사')).dx;
+      final incomeX = tester.getTopLeft(find.widgetWithText(ChoiceChip, '소득')).dx;
+      expect(mealX, lessThan(incomeX));
+    },
+  );
 }
 
 
