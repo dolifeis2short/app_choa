@@ -50,6 +50,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
   Timer? _debounce;
 
   String _statusFilter = 'all'; // all | published | draft | public | private | pinned
+  String _activePreset = ''; // '' | '1d' | '7d' | '1m'
   String _selectedMonth = ''; // '' (전체) or YYYY-MM
   String _dateFrom = ''; // YYYY-MM-DD
   String _dateTo = ''; // YYYY-MM-DD
@@ -67,6 +68,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
       widget.selectedCategory != '전체' ||
       widget.selectedTag.isNotEmpty ||
       _statusFilter != 'all' ||
+      _activePreset.isNotEmpty ||
       _selectedMonth.isNotEmpty ||
       _dateFrom.isNotEmpty ||
       _dateTo.isNotEmpty ||
@@ -107,11 +109,35 @@ class _DocFeedTabState extends State<DocFeedTab> {
     super.dispose();
   }
 
+  DateTime _todayKst() {
+    final kst = DateTime.now().toUtc().add(const Duration(hours: 9));
+    return DateTime(kst.year, kst.month, kst.day);
+  }
+
   String _formatDateYmd(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
+  DateTime _shiftMonthsDate(DateTime base, int deltaMonths) {
+    final firstOfTarget = DateTime(base.year, base.month + deltaMonths, 1);
+    final lastDayOfTarget =
+        DateTime(firstOfTarget.year, firstOfTarget.month + 1, 0).day;
+    return DateTime(
+      firstOfTarget.year,
+      firstOfTarget.month,
+      base.day <= lastDayOfTarget ? base.day : lastDayOfTarget,
+    );
+  }
+
+  List<DateTime> _recentDaysKst({int count = 7}) {
+    final today = _todayKst();
+    return List<DateTime>.generate(
+      count,
+      (i) => today.subtract(Duration(days: count - 1 - i)),
+    );
+  }
+
   String _shiftMonth(String ym, int delta) {
-    final now = DateTime.now();
+    final now = _todayKst();
     var y = now.year;
     var m = now.month;
     if (RegExp(r'^\d{4}-\d{2}$').hasMatch(ym)) {
@@ -124,6 +150,15 @@ class _DocFeedTabState extends State<DocFeedTab> {
   }
 
   String _dateLabel() {
+    if (_activePreset == '1d' && _dateFrom.isNotEmpty) {
+      return '1일 · $_dateFrom';
+    }
+    if (_activePreset == '7d' && _dateFrom.isNotEmpty && _dateTo.isNotEmpty) {
+      return '1주일 (${_dateFrom.substring(5)}~${_dateTo.substring(5)})';
+    }
+    if (_activePreset == '1m' && _dateFrom.isNotEmpty && _dateTo.isNotEmpty) {
+      return '1달 (${_dateFrom.substring(5)}~${_dateTo.substring(5)})';
+    }
     if (_dateFrom.isNotEmpty || _dateTo.isNotEmpty) {
       if (_dateFrom.isNotEmpty && _dateTo.isNotEmpty) {
         return _dateFrom == _dateTo
@@ -140,25 +175,113 @@ class _DocFeedTabState extends State<DocFeedTab> {
     return '전체 기간';
   }
 
+  void _applyPreset(String preset) {
+    final today = _todayKst();
+    final todayYmd = _formatDateYmd(today);
+    setState(() {
+      _activePreset = preset;
+      _selectedMonth = '';
+      if (preset == '1d') {
+        _dateFrom = todayYmd;
+        _dateTo = todayYmd;
+      } else if (preset == '7d') {
+        _dateFrom = _formatDateYmd(today.subtract(const Duration(days: 6)));
+        _dateTo = todayYmd;
+      } else if (preset == '1m') {
+        _dateFrom = _formatDateYmd(_shiftMonthsDate(today, -1));
+        _dateTo = todayYmd;
+      } else {
+        _dateFrom = '';
+        _dateTo = '';
+      }
+      _page = 1;
+    });
+    _load(targetPage: 1);
+  }
+
+  void _toggleQuickDay(DateTime day) {
+    final ymd = _formatDateYmd(day);
+    final alreadySelected = _dateFrom == ymd && _dateTo == ymd;
+    setState(() {
+      if (alreadySelected) {
+        _activePreset = '';
+        _selectedMonth = '';
+        _dateFrom = '';
+        _dateTo = '';
+      } else {
+        _activePreset = '1d';
+        _selectedMonth = '';
+        _dateFrom = ymd;
+        _dateTo = ymd;
+      }
+      _page = 1;
+    });
+    _load(targetPage: 1);
+  }
+
   void _stepMonth(int delta) {
+    final today = _todayKst();
+    if (_activePreset == '1d') {
+      final anchor = DateTime.tryParse(_dateTo.isNotEmpty ? _dateTo : _dateFrom) ?? today;
+      final next = anchor.add(Duration(days: delta));
+      final ymd = _formatDateYmd(next);
+      setState(() {
+        _selectedMonth = '';
+        _dateFrom = ymd;
+        _dateTo = ymd;
+        _page = 1;
+      });
+      _load(targetPage: 1);
+      return;
+    }
+    if (_activePreset == '7d') {
+      final end = DateTime.tryParse(_dateTo) ?? today;
+      final start = DateTime.tryParse(_dateFrom) ?? end.subtract(const Duration(days: 6));
+      setState(() {
+        _selectedMonth = '';
+        _dateFrom = _formatDateYmd(start.add(Duration(days: delta * 7)));
+        _dateTo = _formatDateYmd(end.add(Duration(days: delta * 7)));
+        _page = 1;
+      });
+      _load(targetPage: 1);
+      return;
+    }
+    if (_activePreset == '1m') {
+      final end = DateTime.tryParse(_dateTo) ?? today;
+      final nextEnd = _shiftMonthsDate(end, delta);
+      final nextStart = _shiftMonthsDate(nextEnd, -1);
+      setState(() {
+        _selectedMonth = '';
+        _dateFrom = _formatDateYmd(nextStart);
+        _dateTo = _formatDateYmd(nextEnd);
+        _page = 1;
+      });
+      _load(targetPage: 1);
+      return;
+    }
+
     final months = _data?.months ?? const <DocMonthCount>[];
-    final now = DateTime.now();
     final fallback =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+        '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}';
     final nextMonth = _selectedMonth.isNotEmpty
         ? _shiftMonth(_selectedMonth, delta)
         : (months.isNotEmpty ? months.first.month : fallback);
     setState(() {
+      _activePreset = '';
       _selectedMonth = nextMonth;
       _dateFrom = '';
       _dateTo = '';
       _page = 1;
     });
-    _load();
+    _load(targetPage: 1);
   }
 
   Future<void> _openDateFilterSheet() async {
     final months = _data?.months ?? const <DocMonthCount>[];
+    final today = _todayKst();
+    final todayYmd = _formatDateYmd(today);
+    final weekStartYmd = _formatDateYmd(today.subtract(const Duration(days: 6)));
+    final monthStartYmd = _formatDateYmd(_shiftMonthsDate(today, -1));
     final picked = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -166,7 +289,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
         final theme = Theme.of(ctx);
         return SafeArea(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 440),
+            constraints: const BoxConstraints(maxHeight: 500),
             child: ListView(
               shrinkWrap: true,
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
@@ -178,6 +301,45 @@ class _DocFeedTabState extends State<DocFeedTab> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                ListTile(
+                  dense: true,
+                  title: const Text('전체 기간'),
+                  trailing: (_activePreset.isEmpty &&
+                          _selectedMonth.isEmpty &&
+                          _dateFrom.isEmpty &&
+                          _dateTo.isEmpty)
+                      ? const Icon(Icons.check_rounded, size: 18)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop('__ALL__'),
+                ),
+                ListTile(
+                  dense: true,
+                  title: const Text('1일'),
+                  subtitle: Text(todayYmd),
+                  trailing: _activePreset == '1d'
+                      ? const Icon(Icons.check_rounded, size: 18)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop('__PRESET_1D__'),
+                ),
+                ListTile(
+                  dense: true,
+                  title: const Text('1주일'),
+                  subtitle: Text('$weekStartYmd ~ $todayYmd'),
+                  trailing: _activePreset == '7d'
+                      ? const Icon(Icons.check_rounded, size: 18)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop('__PRESET_7D__'),
+                ),
+                ListTile(
+                  dense: true,
+                  title: const Text('1달'),
+                  subtitle: Text('$monthStartYmd ~ $todayYmd'),
+                  trailing: _activePreset == '1m'
+                      ? const Icon(Icons.check_rounded, size: 18)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop('__PRESET_1M__'),
+                ),
+                const Divider(height: 1),
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.today_rounded, size: 20),
@@ -199,17 +361,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
                       : null,
                   onTap: () => Navigator.of(ctx).pop('__CUSTOM_RANGE__'),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  dense: true,
-                  title: const Text('전체 기간'),
-                  trailing: (_selectedMonth.isEmpty &&
-                          _dateFrom.isEmpty &&
-                          _dateTo.isEmpty)
-                      ? const Icon(Icons.check_rounded, size: 18)
-                      : null,
-                  onTap: () => Navigator.of(ctx).pop('__ALL__'),
-                ),
+                if (months.isNotEmpty) const Divider(height: 1),
                 for (final m in months)
                   ListTile(
                     dense: true,
@@ -227,13 +379,24 @@ class _DocFeedTabState extends State<DocFeedTab> {
       },
     );
     if (picked == null || !mounted) return;
+    if (picked == '__PRESET_1D__') {
+      _applyPreset('1d');
+      return;
+    }
+    if (picked == '__PRESET_7D__') {
+      _applyPreset('7d');
+      return;
+    }
+    if (picked == '__PRESET_1M__') {
+      _applyPreset('1m');
+      return;
+    }
     if (picked == '__SINGLE_DAY__') {
-      final now = DateTime.now();
-      final initDay = DateTime.tryParse(_dateFrom) ?? now;
+      final initDay = DateTime.tryParse(_dateFrom) ?? today;
       final selectedDay = await showDatePicker(
         context: context,
         firstDate: DateTime(2020),
-        lastDate: DateTime(now.year + 2, 12, 31),
+        lastDate: DateTime(today.year + 2, 12, 31),
         initialDate: initDay,
         helpText: '조회할 날짜 선택',
         confirmText: '적용',
@@ -241,6 +404,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
       if (selectedDay == null || !mounted) return;
       final ymd = _formatDateYmd(selectedDay);
       setState(() {
+        _activePreset = '1d';
         _selectedMonth = '';
         _dateFrom = ymd;
         _dateTo = ymd;
@@ -250,14 +414,13 @@ class _DocFeedTabState extends State<DocFeedTab> {
       return;
     }
     if (picked == '__CUSTOM_RANGE__') {
-      final now = DateTime.now();
       final initStart = DateTime.tryParse(_dateFrom) ??
-          now.subtract(const Duration(days: 7));
-      final initEnd = DateTime.tryParse(_dateTo) ?? now;
+          today.subtract(const Duration(days: 6));
+      final initEnd = DateTime.tryParse(_dateTo) ?? today;
       final range = await showDateRangePicker(
         context: context,
         firstDate: DateTime(2020),
-        lastDate: DateTime(now.year + 2, 12, 31),
+        lastDate: DateTime(today.year + 2, 12, 31),
         initialDateRange: DateTimeRange(
           start: initStart.isAfter(initEnd) ? initEnd : initStart,
           end: initEnd,
@@ -267,6 +430,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
       );
       if (range == null || !mounted) return;
       setState(() {
+        _activePreset = '';
         _selectedMonth = '';
         _dateFrom = _formatDateYmd(range.start);
         _dateTo = _formatDateYmd(range.end);
@@ -276,6 +440,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
       return;
     }
     setState(() {
+      _activePreset = '';
       _selectedMonth = picked == '__ALL__' ? '' : picked;
       _dateFrom = '';
       _dateTo = '';
@@ -288,6 +453,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     _searchCtrl.clear();
     setState(() {
       _statusFilter = 'all';
+      _activePreset = '';
       _selectedMonth = '';
       _dateFrom = '';
       _dateTo = '';
@@ -850,6 +1016,68 @@ class _DocFeedTabState extends State<DocFeedTab> {
                     ),
                   ],
                 ],
+              ),
+              const SizedBox(height: 6),
+              // Recent 7-day quick date pill strip (KST)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: cs.outlineVariant),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final day in _recentDaysKst())
+                        Builder(
+                          builder: (_) {
+                            final ymd = _formatDateYmd(day);
+                            final isToday = ymd == _formatDateYmd(_todayKst());
+                            final isSelected =
+                                _dateFrom == ymd && _dateTo == ymd;
+                            final label = isToday
+                                ? '${day.month}/${day.day} 오늘'
+                                : '${day.month}/${day.day}';
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 1),
+                              child: InkWell(
+                                key: ValueKey<String>('doc_quick_day_$ymd'),
+                                borderRadius: BorderRadius.circular(7),
+                                onTap: () => _toggleQuickDay(day),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? _docAccent
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(7),
+                                  ),
+                                  child: Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: isSelected
+                                          ? Colors.white
+                                          : isToday
+                                              ? cs.onSurface
+                                              : cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 6),
               SingleChildScrollView(
