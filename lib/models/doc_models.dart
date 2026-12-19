@@ -1,10 +1,13 @@
 // Models for the native Doc (doc.choa.info) personal memo & blog posting tabs.
 
+const String kDocUncategorized = '미분류';
+
 const List<String> kDocDefaultCategories = [
   '투자 · 주식',
   '개발 · 인프라',
   '일상 · 메모',
   '독서 · 스크랩',
+  kDocUncategorized,
 ];
 
 int _docToInt(dynamic value, [int fallback = 0]) {
@@ -68,12 +71,13 @@ class DocPostItem {
             .where((e) => e.isNotEmpty)
             .toList()
         : const <String>[];
+    final rawCategory = (json['category'] ?? '').toString().trim();
 
     return DocPostItem(
       id: _docToInt(json['id']),
       slug: (json['slug'] ?? '').toString(),
       title: (json['title'] ?? '제목 없는 메모').toString(),
-      category: (json['category'] ?? '일상 · 메모').toString(),
+      category: rawCategory.isEmpty ? kDocUncategorized : rawCategory,
       tags: tags,
       body: (json['body'] ?? '').toString(),
       status: (json['status'] ?? 'published').toString(),
@@ -121,7 +125,7 @@ class DocCategoryItem {
       name: name,
       sortOrder: _docToInt(json['sortOrder'] ?? json['sort_order'], 100),
       postCount: _docToInt(json['postCount'] ?? json['post_count']),
-      isProtected: json['isProtected'] == true || name == '일상 · 메모',
+      isProtected: json['isProtected'] == true || name == kDocUncategorized,
     );
   }
 }
@@ -167,7 +171,8 @@ class DocCategoryDeleteResult {
     return DocCategoryDeleteResult(
       deletedId: _docToInt(json['deletedId']),
       deletedName: (json['deletedName'] ?? '').toString(),
-      fallbackCategory: (json['fallbackCategory'] ?? '일상 · 메모').toString(),
+      fallbackCategory:
+          (json['fallbackCategory'] ?? kDocUncategorized).toString(),
       movedPosts: _docToInt(json['movedPosts']),
     );
   }
@@ -215,12 +220,17 @@ class DocPostsResponse {
   int get effectiveTotal => total ?? items.length;
 
   List<String> get allCategories {
-    final out = <String>[...defaultCategories];
-    for (final k in categoryCounts.keys) {
-      if (k.trim().isNotEmpty && !out.contains(k)) {
-        out.add(k);
+    final out = <String>[];
+    for (final c in [...defaultCategories, ...categoryCounts.keys]) {
+      final clean = c.trim();
+      if (clean.isEmpty || clean == '전체' || clean == kDocUncategorized) {
+        continue;
+      }
+      if (!out.contains(clean)) {
+        out.add(clean);
       }
     }
+    out.add(kDocUncategorized);
     return out;
   }
 

@@ -1391,19 +1391,21 @@ class ChoaApiClient {
 
   Future<DocPostItem> createDocPost({
     required String title,
-    String category = '일상 · 메모',
+    String category = kDocUncategorized,
     List<String> tags = const [],
     String body = '',
     String status = 'published',
     String visibility = 'private',
     bool isPinned = false,
   }) async {
+    final cleanCategory =
+        category.trim().isEmpty ? kDocUncategorized : category.trim();
     final json = await _requestJson(
       'POST',
       '/api/doc/posts',
       body: {
         'title': title.trim(),
-        'category': category.trim(),
+        'category': cleanCategory,
         'tags': tags,
         'body': body,
         'status': status,

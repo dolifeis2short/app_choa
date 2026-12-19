@@ -78,7 +78,7 @@ class SharedDocDraft {
     }
 
     final tags = <String>[];
-    String category = '일상 · 메모';
+    String category = '미분류';
     if (url != null) {
       category = '독서 · 스크랩';
       tags.add('스크랩');

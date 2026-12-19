@@ -446,7 +446,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     try {
       await widget.api.createDocPost(
         title: rawTitle.isEmpty ? autoTitle : rawTitle,
-        category: '일상 · 메모',
+        category: kDocUncategorized,
         tags: const ['빠른메모'],
         body: rawBody,
         status: 'published',

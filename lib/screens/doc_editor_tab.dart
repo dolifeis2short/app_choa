@@ -42,7 +42,7 @@ class _DocEditorTabState extends State<DocEditorTab> {
   static const MethodChannel _speechChannel = MethodChannel('choa.info/speech');
 
   final _titleCtrl = TextEditingController();
-  final _categoryCtrl = TextEditingController(text: '일상 · 메모');
+  final _categoryCtrl = TextEditingController();
   final _tagsCtrl = TextEditingController();
   final _bodyCtrl = TextEditingController();
 
@@ -134,7 +134,8 @@ class _DocEditorTabState extends State<DocEditorTab> {
       if (result.title.isNotEmpty && (curTitle.isEmpty || (replaceGenericTitle && isGenericTitle))) {
         _titleCtrl.text = result.title;
       }
-      if ((_categoryCtrl.text.trim().isEmpty || _categoryCtrl.text.trim() == '일상 · 메모') &&
+      if ((_categoryCtrl.text.trim().isEmpty ||
+              _categoryCtrl.text.trim() == kDocUncategorized) &&
           result.suggestedCategory.isNotEmpty) {
         _categoryCtrl.text = result.suggestedCategory;
       }
@@ -302,7 +303,7 @@ class _DocEditorTabState extends State<DocEditorTab> {
   void _resetForm() {
     _loadedEditId = null;
     _titleCtrl.clear();
-    _categoryCtrl.text = '일상 · 메모';
+    _categoryCtrl.clear();
     _tagsCtrl.clear();
     _bodyCtrl.clear();
     setState(() {
@@ -413,7 +414,7 @@ class _DocEditorTabState extends State<DocEditorTab> {
 
     final effectiveTitle = title.isEmpty ? '제목 없는 메모' : title;
     final category = _categoryCtrl.text.trim().isEmpty
-        ? '일상 · 메모'
+        ? kDocUncategorized
         : _categoryCtrl.text.trim();
     final tags = _parseTags();
 
@@ -474,10 +475,11 @@ class _DocEditorTabState extends State<DocEditorTab> {
     if (cur.isNotEmpty) {
       final remapped = result.renamedMap[cur];
       if (remapped != null && remapped.isNotEmpty) {
-        _categoryCtrl.text =
-            result.deletedNames.contains(remapped) ? '일상 · 메모' : remapped;
+        _categoryCtrl.text = result.deletedNames.contains(remapped)
+            ? kDocUncategorized
+            : remapped;
       } else if (result.deletedNames.contains(cur)) {
-        _categoryCtrl.text = '일상 · 메모';
+        _categoryCtrl.text = kDocUncategorized;
       }
     }
     setState(() {});
@@ -553,7 +555,10 @@ class _DocEditorTabState extends State<DocEditorTab> {
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
                     label: Text(cat),
-                    selected: _categoryCtrl.text.trim() == cat,
+                    selected: (_categoryCtrl.text.trim().isEmpty
+                            ? kDocUncategorized
+                            : _categoryCtrl.text.trim()) ==
+                        cat,
                     visualDensity: VisualDensity.compact,
                     onSelected: (_) =>
                         setState(() => _categoryCtrl.text = cat),
@@ -577,8 +582,10 @@ class _DocEditorTabState extends State<DocEditorTab> {
             Expanded(
               child: TextField(
                 controller: _categoryCtrl,
+                onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
-                  labelText: '카테고리 (직접 입력 가능)',
+                  labelText: '카테고리 (미선택 시 미분류)',
+                  hintText: kDocUncategorized,
                   isDense: true,
                 ),
               ),

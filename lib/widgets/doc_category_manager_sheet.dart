@@ -31,6 +31,9 @@ class DocCategoryManagerResult {
 }
 
 IconData docCategoryIcon(String category) {
+  if (category == kDocUncategorized) {
+    return Icons.inbox_outlined;
+  }
   if (category.contains('투자') || category.contains('주식')) {
     return Icons.candlestick_chart_rounded;
   }
@@ -44,7 +47,7 @@ IconData docCategoryIcon(String category) {
 }
 
 /// Opens a native Material 3 bottom sheet to add, rename (cascading to existing posts),
-/// and delete Doc categories (moving orphaned posts to '일상 · 메모').
+/// and delete Doc categories (moving orphaned posts to '미분류').
 Future<DocCategoryManagerResult?> showDocCategoryManagerSheet(
   BuildContext context, {
   required ChoaApiClient api,
@@ -223,7 +226,7 @@ Future<DocCategoryManagerResult?> showDocCategoryManagerSheet(
                 title: Text("'${cat.name}' 카테고리 삭제"),
                 content: Text(
                   cat.postCount > 0
-                      ? "이 카테고리에 속한 글 ${cat.postCount}개는 '일상 · 메모'로 자동 이동됩니다. 삭제할까요?"
+                      ? "이 카테고리에 속한 글 ${cat.postCount}개는 '미분류'로 자동 이동됩니다. 삭제할까요?"
                       : "'${cat.name}' 카테고리를 삭제할까요?",
                 ),
                 actions: [
@@ -299,7 +302,7 @@ Future<DocCategoryManagerResult?> showDocCategoryManagerSheet(
                       ],
                     ),
                     Text(
-                      "카테고리를 추가·수정·삭제할 수 있습니다. 삭제된 카테고리의 글은 '일상 · 메모'로 자동 이동됩니다.",
+                      "카테고리를 추가·수정·삭제할 수 있습니다. 삭제된 카테고리의 글은 '미분류'로 자동 이동됩니다.",
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
