@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/doc_models.dart';
 import '../services/choa_api_client.dart';
 import '../services/doc_share_bridge.dart';
+import '../widgets/doc_category_manager_sheet.dart';
 import '../widgets/doc_markdown_view.dart';
 
 /// Native Doc Tab 3 ("글쓰기"): Markdown post & memo editor with live preview,
@@ -20,6 +21,8 @@ class DocEditorTab extends StatefulWidget {
     required this.onCancelEdit,
     this.incomingShare,
     this.onShareConsumed,
+    this.availableCategories = kDocDefaultCategories,
+    this.onCategoriesManaged,
   });
 
   final ChoaApiClient api;
@@ -28,6 +31,8 @@ class DocEditorTab extends StatefulWidget {
   final VoidCallback onCancelEdit;
   final SharedDocDraft? incomingShare;
   final VoidCallback? onShareConsumed;
+  final List<String> availableCategories;
+  final ValueChanged<DocCategoryManagerResult>? onCategoriesManaged;
 
   @override
   State<DocEditorTab> createState() => _DocEditorTabState();
@@ -456,11 +461,34 @@ class _DocEditorTabState extends State<DocEditorTab> {
     }
   }
 
+  Future<void> _openCategoryManager() async {
+    final result = await showDocCategoryManagerSheet(
+      context,
+      api: widget.api,
+    );
+    if (result == null || !result.mutated || !mounted) return;
+    final cur = _categoryCtrl.text.trim();
+    if (cur.isNotEmpty) {
+      final remapped = result.renamedMap[cur];
+      if (remapped != null && remapped.isNotEmpty) {
+        _categoryCtrl.text =
+            result.deletedNames.contains(remapped) ? '일상 · 메모' : remapped;
+      } else if (result.deletedNames.contains(cur)) {
+        _categoryCtrl.text = '일상 · 메모';
+      }
+    }
+    setState(() {});
+    widget.onCategoriesManaged?.call(result);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isEditing = widget.editingPost != null;
+    final chipCategories = widget.availableCategories.isNotEmpty
+        ? widget.availableCategories
+        : kDocDefaultCategories;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 28),
@@ -517,7 +545,7 @@ class _DocEditorTabState extends State<DocEditorTab> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final cat in kDocDefaultCategories)
+              for (final cat in chipCategories)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
@@ -528,6 +556,15 @@ class _DocEditorTabState extends State<DocEditorTab> {
                         setState(() => _categoryCtrl.text = cat),
                   ),
                 ),
+              ActionChip(
+                key: const ValueKey<String>(
+                  'doc_editor_manage_categories_btn',
+                ),
+                avatar: const Icon(Icons.edit_outlined, size: 15),
+                label: const Text('수정'),
+                visualDensity: VisualDensity.compact,
+                onPressed: _openCategoryManager,
+              ),
             ],
           ),
         ),

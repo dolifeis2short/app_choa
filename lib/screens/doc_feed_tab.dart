@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/doc_models.dart';
 import '../services/choa_api_client.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/doc_category_manager_sheet.dart';
 import 'doc_reader_screen.dart';
 
 /// Native Doc Tab 1 ("피드"): Searchable post & memo feed with quick-note sheet,
@@ -21,6 +22,8 @@ class DocFeedTab extends StatefulWidget {
     required this.onClearTag,
     required this.onEditPost,
     required this.onDataMutated,
+    this.onCategoriesUpdated,
+    this.onCategoriesManaged,
   });
 
   final ChoaApiClient api;
@@ -32,6 +35,8 @@ class DocFeedTab extends StatefulWidget {
   final VoidCallback onClearTag;
   final ValueChanged<DocPostItem> onEditPost;
   final VoidCallback onDataMutated;
+  final ValueChanged<List<String>>? onCategoriesUpdated;
+  final ValueChanged<DocCategoryManagerResult>? onCategoriesManaged;
 
   @override
   State<DocFeedTab> createState() => _DocFeedTabState();
@@ -49,6 +54,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
   DocPostsResponse? _data;
   bool _loading = false;
   bool _loadedOnce = false;
+  int _lastLoadedRefreshToken = -1;
   String? _error;
 
   @override
@@ -66,9 +72,9 @@ class _DocFeedTabState extends State<DocFeedTab> {
         oldWidget.selectedTag != widget.selectedTag ||
         oldWidget.refreshToken != widget.refreshToken;
     final becameActive = !oldWidget.isActive && widget.isActive;
-    if ((becameActive && !_loadedOnce) || (filtersChanged && widget.isActive)) {
-      _load();
-    } else if (becameActive && filtersChanged) {
+    final staleToken = _lastLoadedRefreshToken != widget.refreshToken;
+    if ((becameActive && (!_loadedOnce || staleToken)) ||
+        (filtersChanged && widget.isActive)) {
       _load();
     }
   }
@@ -82,6 +88,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
 
   Future<void> _load() async {
     if (_loading) return;
+    final targetToken = widget.refreshToken;
     setState(() {
       _loading = true;
       _error = null;
@@ -97,12 +104,32 @@ class _DocFeedTabState extends State<DocFeedTab> {
       setState(() {
         _data = res;
         _loadedOnce = true;
+        _lastLoadedRefreshToken = targetToken;
       });
+      widget.onCategoriesUpdated?.call(res.allCategories);
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
       setState(() => _error = ex.message);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openCategoryManager() async {
+    final result = await showDocCategoryManagerSheet(
+      context,
+      api: widget.api,
+    );
+    if (result == null || !result.mutated || !mounted) return;
+    if (widget.onCategoriesManaged != null) {
+      widget.onCategoriesManaged!(result);
+    } else {
+      final nextCat = result.resolveSelectedCategory(widget.selectedCategory);
+      if (nextCat != widget.selectedCategory) {
+        widget.onCategoryChanged(nextCat);
+      }
+      widget.onDataMutated();
+      await _load();
     }
   }
 
@@ -337,6 +364,15 @@ class _DocFeedTabState extends State<DocFeedTab> {
                           onSelected: (_) => widget.onCategoryChanged(cat),
                         ),
                       ),
+                    ActionChip(
+                      key: const ValueKey<String>(
+                        'doc_feed_manage_categories_btn',
+                      ),
+                      avatar: const Icon(Icons.edit_outlined, size: 15),
+                      label: const Text('수정'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _openCategoryManager,
+                    ),
                   ],
                 ),
               ),

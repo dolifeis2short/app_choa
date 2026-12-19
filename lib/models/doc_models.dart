@@ -99,6 +99,80 @@ class DocTagCount {
   }
 }
 
+class DocCategoryItem {
+  const DocCategoryItem({
+    required this.id,
+    required this.name,
+    required this.sortOrder,
+    required this.postCount,
+    required this.isProtected,
+  });
+
+  final int id;
+  final String name;
+  final int sortOrder;
+  final int postCount;
+  final bool isProtected;
+
+  factory DocCategoryItem.fromJson(Map<String, dynamic> json) {
+    final name = (json['name'] ?? '').toString().trim();
+    return DocCategoryItem(
+      id: _docToInt(json['id']),
+      name: name,
+      sortOrder: _docToInt(json['sortOrder'] ?? json['sort_order'], 100),
+      postCount: _docToInt(json['postCount'] ?? json['post_count']),
+      isProtected: json['isProtected'] == true || name == '일상 · 메모',
+    );
+  }
+}
+
+class DocCategoryRenameResult {
+  const DocCategoryRenameResult({
+    required this.item,
+    required this.oldName,
+    required this.updatedPosts,
+  });
+
+  final DocCategoryItem item;
+  final String oldName;
+  final int updatedPosts;
+
+  factory DocCategoryRenameResult.fromJson(Map<String, dynamic> json) {
+    final rawItem = json['item'];
+    final item = rawItem is Map<String, dynamic>
+        ? DocCategoryItem.fromJson(rawItem)
+        : DocCategoryItem.fromJson(json);
+    return DocCategoryRenameResult(
+      item: item,
+      oldName: (json['oldName'] ?? '').toString(),
+      updatedPosts: _docToInt(json['updatedPosts']),
+    );
+  }
+}
+
+class DocCategoryDeleteResult {
+  const DocCategoryDeleteResult({
+    required this.deletedId,
+    required this.deletedName,
+    required this.fallbackCategory,
+    required this.movedPosts,
+  });
+
+  final int deletedId;
+  final String deletedName;
+  final String fallbackCategory;
+  final int movedPosts;
+
+  factory DocCategoryDeleteResult.fromJson(Map<String, dynamic> json) {
+    return DocCategoryDeleteResult(
+      deletedId: _docToInt(json['deletedId']),
+      deletedName: (json['deletedName'] ?? '').toString(),
+      fallbackCategory: (json['fallbackCategory'] ?? '일상 · 메모').toString(),
+      movedPosts: _docToInt(json['movedPosts']),
+    );
+  }
+}
+
 class DocPostsResponse {
   const DocPostsResponse({
     required this.totalAll,

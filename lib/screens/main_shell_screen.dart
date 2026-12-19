@@ -9,6 +9,7 @@ import '../models/fin_models.dart';
 import '../services/choa_api_client.dart';
 import '../services/doc_share_bridge.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/doc_category_manager_sheet.dart';
 import 'chart_tab.dart';
 import 'doc_editor_tab.dart';
 import 'doc_explore_tab.dart';
@@ -79,6 +80,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   int _finRefreshToken = 0;
   String _docSelectedCategory = '전체';
   String _docSelectedTag = '';
+  List<String> _docCategories = kDocDefaultCategories;
   DocPostItem? _docEditingPost;
   SharedDocDraft? _pendingDocShare;
   int _docRefreshToken = 0;
@@ -191,6 +193,26 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   void _bumpDocRefresh() {
     setState(() => _docRefreshToken += 1);
+  }
+
+  void _handleDocCategoriesUpdated(List<String> cats) {
+    if (cats.isEmpty) return;
+    if (cats.length == _docCategories.length &&
+        cats.indexed.every((e) => _docCategories[e.$1] == e.$2)) {
+      return;
+    }
+    setState(() => _docCategories = cats);
+  }
+
+  void _handleDocCategoriesManaged(DocCategoryManagerResult result) {
+    setState(() {
+      if (result.latestCategories.isNotEmpty) {
+        _docCategories = result.latestCategories;
+      }
+      _docSelectedCategory =
+          result.resolveSelectedCategory(_docSelectedCategory);
+      _docRefreshToken += 1;
+    });
   }
 
   void _openDocEditor(DocPostItem post) {
@@ -524,6 +546,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   onClearTag: () => setState(() => _docSelectedTag = ''),
                   onEditPost: _openDocEditor,
                   onDataMutated: _bumpDocRefresh,
+                  onCategoriesUpdated: _handleDocCategoriesUpdated,
+                  onCategoriesManaged: _handleDocCategoriesManaged,
                 ),
                 DocExploreTab(
                   api: widget.api,
@@ -539,11 +563,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
                     _docSelectedCategory = '전체';
                     _docTabIndex = 0;
                   }),
+                  onDataMutated: _bumpDocRefresh,
+                  onCategoriesUpdated: _handleDocCategoriesUpdated,
+                  onCategoriesManaged: _handleDocCategoriesManaged,
                 ),
                 DocEditorTab(
                   api: widget.api,
                   editingPost: _docEditingPost,
                   incomingShare: _pendingDocShare,
+                  availableCategories: _docCategories,
+                  onCategoriesManaged: _handleDocCategoriesManaged,
                   onShareConsumed: () =>
                       setState(() => _pendingDocShare = null),
                   onSaved: () => setState(() {

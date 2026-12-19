@@ -1472,6 +1472,56 @@ class ChoaApiClient {
     );
     return DocUnfurlResult.fromJson(json);
   }
+
+  Future<List<DocCategoryItem>> getDocCategories() async {
+    final json = await _requestJson(
+      'GET',
+      '/api/doc/categories',
+      useDocHost: true,
+    );
+    final raw = (json['items'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(DocCategoryItem.fromJson)
+        .where((c) => c.name.isNotEmpty)
+        .toList();
+  }
+
+  Future<DocCategoryItem> addDocCategory(String name) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/doc/categories',
+      body: {'name': name.trim()},
+      useDocHost: true,
+    );
+    final item = json['item'];
+    if (item is Map<String, dynamic>) {
+      return DocCategoryItem.fromJson(item);
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '추가된 카테고리 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<DocCategoryRenameResult> renameDocCategory(int id, String name) async {
+    final json = await _requestJson(
+      'PATCH',
+      '/api/doc/categories/$id',
+      body: {'name': name.trim()},
+      useDocHost: true,
+    );
+    return DocCategoryRenameResult.fromJson(json);
+  }
+
+  Future<DocCategoryDeleteResult> deleteDocCategory(int id) async {
+    final json = await _requestJson(
+      'DELETE',
+      '/api/doc/categories/$id',
+      useDocHost: true,
+    );
+    return DocCategoryDeleteResult.fromJson(json);
+  }
 }
 
 
