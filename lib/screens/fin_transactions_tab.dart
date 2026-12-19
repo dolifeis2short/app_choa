@@ -1933,7 +1933,7 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${widget.selectedMonth == null || widget.selectedMonth == 'ALL' ? '전체' : widget.selectedMonth} · $_total건${_sort == 'amount_desc' ? ' · 많이 쓴 순' : _sort == 'amount_asc' ? ' · 적은 순' : ''}',
+                        '${widget.selectedMonth == null || widget.selectedMonth == 'ALL' ? '전체 기간' : widget.selectedMonth} · 전체 $_total개 중 ${items.length}개 표시${_sort == 'amount_desc' ? ' · 많이 쓴 순' : _sort == 'amount_asc' ? ' · 적은 순' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
@@ -2018,25 +2018,50 @@ class _FinTransactionsTabState extends State<FinTransactionsTab> {
                       )
                     : ListView.separated(
                         padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
-                        itemCount: items.length + (hasMore ? 1 : 0),
+                        itemCount: items.length + 1,
                         separatorBuilder: (_, _) => const SizedBox(height: 6),
                         itemBuilder: (ctx, idx) {
                           if (idx >= items.length) {
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: OutlinedButton(
-                                onPressed: _loadingMore ? null : _loadMore,
-                                child: _loadingMore
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
+                            if (hasMore) {
+                              final nextAdd = (_total - items.length)
+                                  .clamp(0, _pageSize);
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: OutlinedButton(
+                                  key: const ValueKey<String>(
+                                    'fin_tx_load_more_btn',
+                                  ),
+                                  onPressed: _loadingMore ? null : _loadMore,
+                                  child: _loadingMore
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : Text(
+                                          '전체 $_total개 중 ${items.length}개 표시 (+$nextAdd개)',
                                         ),
-                                      )
-                                    : Text(
-                                        '더 보기 (${items.length}/$_total)',
-                                      ),
+                                ),
+                              );
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Center(
+                                child: Text(
+                                  '전체 $_total개 중 ${items.length}개 모두 표시',
+                                  key: const ValueKey<String>(
+                                    'fin_tx_all_shown_label',
+                                  ),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
                               ),
                             );
                           }

@@ -2002,7 +2002,7 @@ void main() {
       hostSetState(() => activeTab = 1);
       await tester.pumpAndSettle();
       expect(find.text('진짜진감자탕'), findsOneWidget);
-      expect(find.text('2026-12 · 1건'), findsOneWidget);
+      expect(find.text('2026-12 · 전체 1개 중 1개 표시'), findsOneWidget);
 
       // Tap inline category pill and choose 식사
       await tester.tap(find.byKey(const ValueKey<String>('fin_tx_cat_501')));
@@ -2013,7 +2013,7 @@ void main() {
       // DB PATCH sent, item immediately removed from 미분류 filter, SnackBar shown
       expect(lastPatchBody?['category'], '식사');
       expect(find.text('진짜진감자탕'), findsNothing);
-      expect(find.text('2026-12 · 0건'), findsOneWidget);
+      expect(find.text('2026-12 · 전체 0개 중 0개 표시'), findsOneWidget);
       expect(find.text("카테고리를 '식사'(으)로 변경했습니다."), findsOneWidget);
 
       // Switch back to 요약 tab — must reload dashboard because refreshToken changed while inactive
@@ -2362,6 +2362,113 @@ void main() {
       // MA10 chip now replaces MA5
       expect(find.byKey(const ValueKey<String>('chart_ma_chip_10')), findsOneWidget);
       expect(find.byKey(const ValueKey<String>('chart_ma_chip_5')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'FinTransactionsTab shows 100 items initially and increments by 100 with total/shown progress',
+    (WidgetTester tester) async {
+      const totalItems = 235;
+      final recordedRequests = <Map<String, String>>[];
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/api/fin/transactions') {
+          recordedRequests.add(Map<String, String>.from(request.url.queryParameters));
+          final limit = int.tryParse(request.url.queryParameters['limit'] ?? '100') ?? 100;
+          final offset = int.tryParse(request.url.queryParameters['offset'] ?? '0') ?? 0;
+          final end = (offset + limit).clamp(0, totalItems);
+          final batch = <Map<String, dynamic>>[
+            for (int i = offset; i < end; i++)
+              {
+                'id': i + 1,
+                'tx_date': '2026-12-18',
+                'tx_time': '12:00',
+                'tx_type': 'expense',
+                'category': '식비',
+                'merchant': '가맹점 ${i + 1}',
+                'amount': -5000,
+                'payment_method_name': '하나카드',
+                'is_excluded': false,
+              },
+          ];
+          return http.Response(
+            jsonEncode({
+              'total': totalItems,
+              'signedSum': -totalItems * 5000,
+              'items': batch,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FinTransactionsTab(
+              api: api,
+              isActive: true,
+              selectedMonth: '2026-12',
+              initialCategory: null,
+              initialMethod: null,
+              refreshToken: 0,
+              onClearExternalFilters: () {},
+              onDataMutated: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initial request uses limit=100, offset=0
+      expect(recordedRequests.last['limit'], '100');
+      expect(recordedRequests.last['offset'], '0');
+      expect(find.textContaining('전체 235개 중 100개 표시'), findsOneWidget);
+
+      // Scroll to bottom button and tap (+100개)
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey<String>('fin_tx_load_more_btn')),
+        1200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('전체 235개 중 100개 표시 (+100개)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey<String>('fin_tx_load_more_btn')));
+      await tester.pumpAndSettle();
+
+      expect(recordedRequests.last['limit'], '100');
+      expect(recordedRequests.last['offset'], '100');
+      expect(find.textContaining('전체 235개 중 200개 표시'), findsAtLeastNWidgets(1));
+
+      // Scroll to bottom button again (+35개) and tap
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey<String>('fin_tx_load_more_btn')),
+        1200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('전체 235개 중 200개 표시 (+35개)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey<String>('fin_tx_load_more_btn')));
+      await tester.pumpAndSettle();
+
+      expect(recordedRequests.last['limit'], '100');
+      expect(recordedRequests.last['offset'], '200');
+
+      // All 235 shown -> load more button replaced by completion label
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey<String>('fin_tx_all_shown_label')),
+        1200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.byKey(const ValueKey<String>('fin_tx_load_more_btn')), findsNothing);
+      expect(find.text('전체 235개 중 235개 모두 표시'), findsOneWidget);
     },
   );
 }
