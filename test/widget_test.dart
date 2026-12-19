@@ -2316,6 +2316,15 @@ void main() {
     final sma3 = computeSmaSeries(candles, 3);
     expect(sma3, [null, null, 20.0, 30.0, 40.0, 50.0]);
     expect(computeSmaSeries(candles, 20), List<double?>.filled(6, null));
+
+    final warmup = candles.sublist(0, 3);
+    final visible = candles.sublist(3);
+    final sma4WithWarmup = computeSmaSeries(
+      visible,
+      4,
+      warmupCandles: warmup,
+    );
+    expect(sma4WithWarmup, [25.0, 35.0, 45.0]);
   });
 
   testWidgets(

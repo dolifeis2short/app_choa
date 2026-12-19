@@ -10,11 +10,11 @@ import '../utils/formatters.dart';
 /// Standard color palette for Moving Average (이동평균선) lines.
 const List<Color> kMaColorPalette = [
   Color(0xFF22C55E), // Green (MA5)
-  Color(0xFFEF4444), // Red (MA20)
-  Color(0xFFF59E0B), // Amber (MA60)
-  Color(0xFF8B5CF6), // Purple (MA120)
-  Color(0xFF06B6D4), // Cyan
+  Color(0xFFF59E0B), // Amber (MA20)
+  Color(0xFFA855F7), // Purple (MA60)
+  Color(0xFF06B6D4), // Cyan (MA120)
   Color(0xFFEC4899), // Pink
+  Color(0xFFEF4444), // Red
 ];
 
 /// Configuration for a single Simple Moving Average (SMA) overlay line.
@@ -83,24 +83,44 @@ class MovingAverageConfig {
 
 const List<MovingAverageConfig> kDefaultMovingAverages = [
   MovingAverageConfig(period: 5, color: Color(0xFF22C55E), enabled: true),
-  MovingAverageConfig(period: 20, color: Color(0xFFEF4444), enabled: true),
-  MovingAverageConfig(period: 60, color: Color(0xFFF59E0B), enabled: true),
-  MovingAverageConfig(period: 120, color: Color(0xFF8B5CF6), enabled: true),
+  MovingAverageConfig(period: 20, color: Color(0xFFF59E0B), enabled: true),
+  MovingAverageConfig(period: 60, color: Color(0xFFA855F7), enabled: true),
+  MovingAverageConfig(period: 120, color: Color(0xFF06B6D4), enabled: true),
 ];
 
-/// Computes Simple Moving Average values over the full candle list so zoomed
-/// viewports retain accurate rolling averages.
-List<double?> computeSmaSeries(List<CandlePointData> candles, int period) {
+/// Computes Simple Moving Average values aligned with [candles], optionally
+/// seeded with preceding [warmupCandles] so zoomed/short-range viewports retain
+/// continuous rolling averages from the very first visible candle.
+List<double?> computeSmaSeries(
+  List<CandlePointData> candles,
+  int period, {
+  List<CandlePointData> warmupCandles = const [],
+}) {
   final result = List<double?>.filled(candles.length, null);
-  if (period < 2 || candles.length < period) return result;
+  if (period < 2 || candles.isEmpty) return result;
+
+  final firstVisibleEpoch = candles.first.epochSeconds;
+  final validWarmup = warmupCandles.isEmpty
+      ? const <CandlePointData>[]
+      : warmupCandles
+          .where((c) => c.epochSeconds < firstVisibleEpoch && c.close.isFinite)
+          .toList(growable: false);
+
+  final warmupLen = validWarmup.length;
+  final totalLen = warmupLen + candles.length;
+  if (totalLen < period) return result;
+
+  double closeAt(int idx) =>
+      idx < warmupLen ? validWarmup[idx].close : candles[idx - warmupLen].close;
+
   double sum = 0;
-  for (int i = 0; i < candles.length; i++) {
-    sum += candles[i].close;
+  for (int i = 0; i < totalLen; i++) {
+    sum += closeAt(i);
     if (i >= period) {
-      sum -= candles[i - period].close;
+      sum -= closeAt(i - period);
     }
-    if (i >= period - 1) {
-      result[i] = sum / period;
+    if (i >= period - 1 && i >= warmupLen) {
+      result[i - warmupLen] = sum / period;
     }
   }
   return result;
@@ -124,6 +144,7 @@ class CandlestickChart extends StatefulWidget {
   const CandlestickChart({
     super.key,
     required this.candles,
+    this.warmupCandles = const [],
     required this.interval,
     required this.currency,
     this.movingAverages = kDefaultMovingAverages,
@@ -131,6 +152,7 @@ class CandlestickChart extends StatefulWidget {
   });
 
   final List<CandlePointData> candles;
+  final List<CandlePointData> warmupCandles;
   final String interval;
   final String currency;
   final List<MovingAverageConfig> movingAverages;
@@ -187,7 +209,11 @@ class _CandlestickChartState extends State<CandlestickChart> {
     final out = <_RenderedMaLine>[];
     for (final cfg in widget.movingAverages) {
       if (!cfg.enabled || cfg.period < 2) continue;
-      final full = computeSmaSeries(widget.candles, cfg.period);
+      final full = computeSmaSeries(
+        widget.candles,
+        cfg.period,
+        warmupCandles: widget.warmupCandles,
+      );
       final sliced = full.sublist(start, end);
       if (sliced.any((v) => v != null)) {
         out.add(
@@ -558,9 +584,12 @@ class _CandlestickPainter extends CustomPainter {
       }
     }
 
-    // Overlay Moving Average (MA) lines
+    // Overlay Moving Average (MA) lines with subtle contrast halo for legibility over candles
     canvas.save();
     canvas.clipRect(Rect.fromLTWH(0, priceTop - 2, plotWidth, priceHeight + 4));
+    final haloColor = isDark
+        ? Colors.black.withValues(alpha: 0.48)
+        : Colors.white.withValues(alpha: 0.72);
     for (final ma in maLines) {
       final path = Path();
       bool started = false;
@@ -584,16 +613,24 @@ class _CandlestickPainter extends CustomPainter {
         pointsCount++;
       }
       if (pointsCount >= 2) {
-        final maPaint = Paint()
-          ..color = ma.color
+        final haloPaint = Paint()
+          ..color = haloColor
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6
+          ..strokeWidth = 3.6
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round
           ..isAntiAlias = true;
+        final maPaint = Paint()
+          ..color = ma.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..isAntiAlias = true;
+        canvas.drawPath(path, haloPaint);
         canvas.drawPath(path, maPaint);
       } else if (pointsCount == 1 && singlePoint != null) {
-        canvas.drawCircle(singlePoint, 2.2, Paint()..color = ma.color);
+        canvas.drawCircle(singlePoint, 2.8, Paint()..color = ma.color);
       }
     }
     canvas.restore();
@@ -640,6 +677,28 @@ class _CandlestickPainter extends CustomPainter {
         Offset(plotWidth, activeY),
         dashPaint,
       );
+
+      // Highlight MA crosshair markers on the selected bar
+      for (final ma in maLines) {
+        if (activeIdx >= 0 && activeIdx < ma.values.length) {
+          final val = ma.values[activeIdx];
+          if (val != null && val.isFinite) {
+            final cy = priceToY(val);
+            if (cy >= priceTop && cy <= priceTop + priceHeight) {
+              canvas.drawCircle(
+                Offset(cx, cy),
+                4.4,
+                Paint()..color = isDark ? const Color(0xFF171C26) : Colors.white,
+              );
+              canvas.drawCircle(
+                Offset(cx, cy),
+                3.2,
+                Paint()..color = ma.color,
+              );
+            }
+          }
+        }
+      }
     }
 
     // Active price pill on right axis

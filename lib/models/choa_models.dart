@@ -572,6 +572,7 @@ class StockChartData {
     this.changeAmount,
     this.changePercent,
     required this.candles,
+    this.warmupCandles = const [],
     this.fetchedAt,
   });
 
@@ -589,11 +590,13 @@ class StockChartData {
   final double? changeAmount;
   final double? changePercent;
   final List<CandlePointData> candles;
+  final List<CandlePointData> warmupCandles;
   final String? fetchedAt;
 
   factory StockChartData.fromJson(Map<String, dynamic> json) {
     final sym = (json['symbol'] ?? '').toString();
     final rawCandles = (json['candles'] as List<dynamic>?) ?? const [];
+    final rawWarmup = (json['warmupCandles'] as List<dynamic>?) ?? const [];
     return StockChartData(
       symbol: sym,
       name: (json['name'] ?? sym).toString(),
@@ -609,6 +612,10 @@ class StockChartData {
       changeAmount: toDoubleOrNull(json['changeAmount']),
       changePercent: toDoubleOrNull(json['changePercent']),
       candles: rawCandles
+          .whereType<Map<String, dynamic>>()
+          .map(CandlePointData.fromJson)
+          .toList(),
+      warmupCandles: rawWarmup
           .whereType<Map<String, dynamic>>()
           .map(CandlePointData.fromJson)
           .toList(),

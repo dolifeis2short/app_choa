@@ -150,11 +150,23 @@ class _ChartTabState extends State<ChartTab> {
     _saveMaConfigs(next);
   }
 
-  double? _activeMaValue(List<CandlePointData> candles, CandlePointData? active, int period) {
-    if (candles.isEmpty || active == null || period < 2 || candles.length < period) {
+  double? _activeMaValue(
+    List<CandlePointData> candles,
+    CandlePointData? active,
+    int period, {
+    List<CandlePointData> warmupCandles = const [],
+  }) {
+    if (candles.isEmpty ||
+        active == null ||
+        period < 2 ||
+        warmupCandles.length + candles.length < period) {
       return null;
     }
-    final series = computeSmaSeries(candles, period);
+    final series = computeSmaSeries(
+      candles,
+      period,
+      warmupCandles: warmupCandles,
+    );
     final idx = candles.lastIndexWhere(
       (c) => c.epochSeconds == active.epochSeconds && c.timestamp == active.timestamp,
     );
@@ -803,6 +815,7 @@ class _ChartTabState extends State<ChartTab> {
                                                 data.candles,
                                                 activeCandle,
                                                 cfg.period,
+                                                warmupCandles: data.warmupCandles,
                                               )
                                             : null;
                                         return InkWell(
@@ -910,6 +923,7 @@ class _ChartTabState extends State<ChartTab> {
                       _errorMessage == null)
                     CandlestickChart(
                       candles: data.candles,
+                      warmupCandles: data.warmupCandles,
                       interval: _interval,
                       currency: currency,
                       movingAverages: _movingAverages,
