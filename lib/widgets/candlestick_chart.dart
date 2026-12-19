@@ -7,20 +7,133 @@ import '../models/choa_models.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
-/// Native interactive candlestick + volume histogram chart built with
-/// CustomPainter for smooth 120Hz rendering on Galaxy S24.
+/// Standard color palette for Moving Average (이동평균선) lines.
+const List<Color> kMaColorPalette = [
+  Color(0xFF22C55E), // Green (MA5)
+  Color(0xFFEF4444), // Red (MA20)
+  Color(0xFFF59E0B), // Amber (MA60)
+  Color(0xFF8B5CF6), // Purple (MA120)
+  Color(0xFF06B6D4), // Cyan
+  Color(0xFFEC4899), // Pink
+];
+
+/// Configuration for a single Simple Moving Average (SMA) overlay line.
+class MovingAverageConfig {
+  const MovingAverageConfig({
+    required this.period,
+    required this.color,
+    this.enabled = true,
+  });
+
+  final int period;
+  final Color color;
+  final bool enabled;
+
+  MovingAverageConfig copyWith({
+    int? period,
+    Color? color,
+    bool? enabled,
+  }) {
+    return MovingAverageConfig(
+      period: period ?? this.period,
+      color: color ?? this.color,
+      enabled: enabled ?? this.enabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'period': period,
+        'color': color.toARGB32(),
+        'enabled': enabled,
+      };
+
+  static MovingAverageConfig? fromJson(dynamic raw, int fallbackIndex) {
+    if (raw is! Map) return null;
+    final rawPeriod = raw['period'];
+    final period = rawPeriod is int
+        ? rawPeriod
+        : int.tryParse(rawPeriod?.toString() ?? '');
+    if (period == null || period < 2 || period > 500) return null;
+    final rawColor = raw['color'];
+    final colorValue = rawColor is int
+        ? rawColor
+        : int.tryParse(rawColor?.toString() ?? '');
+    final color = colorValue != null
+        ? Color(colorValue)
+        : kMaColorPalette[fallbackIndex % kMaColorPalette.length];
+    final enabled = raw['enabled'] != false;
+    return MovingAverageConfig(
+      period: period,
+      color: color,
+      enabled: enabled,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is MovingAverageConfig &&
+        other.period == period &&
+        other.color.toARGB32() == color.toARGB32() &&
+        other.enabled == enabled;
+  }
+
+  @override
+  int get hashCode => Object.hash(period, color.toARGB32(), enabled);
+}
+
+const List<MovingAverageConfig> kDefaultMovingAverages = [
+  MovingAverageConfig(period: 5, color: Color(0xFF22C55E), enabled: true),
+  MovingAverageConfig(period: 20, color: Color(0xFFEF4444), enabled: true),
+  MovingAverageConfig(period: 60, color: Color(0xFFF59E0B), enabled: true),
+  MovingAverageConfig(period: 120, color: Color(0xFF8B5CF6), enabled: true),
+];
+
+/// Computes Simple Moving Average values over the full candle list so zoomed
+/// viewports retain accurate rolling averages.
+List<double?> computeSmaSeries(List<CandlePointData> candles, int period) {
+  final result = List<double?>.filled(candles.length, null);
+  if (period < 2 || candles.length < period) return result;
+  double sum = 0;
+  for (int i = 0; i < candles.length; i++) {
+    sum += candles[i].close;
+    if (i >= period) {
+      sum -= candles[i - period].close;
+    }
+    if (i >= period - 1) {
+      result[i] = sum / period;
+    }
+  }
+  return result;
+}
+
+class _RenderedMaLine {
+  const _RenderedMaLine({
+    required this.period,
+    required this.color,
+    required this.values,
+  });
+
+  final int period;
+  final Color color;
+  final List<double?> values;
+}
+
+/// Native interactive candlestick + moving average + volume histogram chart
+/// built with CustomPainter for smooth 120Hz rendering on Galaxy S24.
 class CandlestickChart extends StatefulWidget {
   const CandlestickChart({
     super.key,
     required this.candles,
     required this.interval,
     required this.currency,
+    this.movingAverages = kDefaultMovingAverages,
     this.onCandleSelected,
   });
 
   final List<CandlePointData> candles;
   final String interval;
   final String currency;
+  final List<MovingAverageConfig> movingAverages;
   final ValueChanged<CandlePointData?>? onCandleSelected;
 
   @override
@@ -65,6 +178,28 @@ class _CandlestickChartState extends State<CandlestickChart> {
       _startIndex.clamp(0, widget.candles.length),
       _endIndex.clamp(0, widget.candles.length),
     );
+  }
+
+  List<_RenderedMaLine> _computeVisibleMaLines() {
+    if (widget.candles.isEmpty) return const [];
+    final start = _startIndex.clamp(0, widget.candles.length);
+    final end = _endIndex.clamp(0, widget.candles.length);
+    final out = <_RenderedMaLine>[];
+    for (final cfg in widget.movingAverages) {
+      if (!cfg.enabled || cfg.period < 2) continue;
+      final full = computeSmaSeries(widget.candles, cfg.period);
+      final sliced = full.sublist(start, end);
+      if (sliced.any((v) => v != null)) {
+        out.add(
+          _RenderedMaLine(
+            period: cfg.period,
+            color: cfg.color,
+            values: sliced,
+          ),
+        );
+      }
+    }
+    return out;
   }
 
   void _zoomIn() {
@@ -139,6 +274,7 @@ class _CandlestickChartState extends State<CandlestickChart> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final visible = _visibleCandles;
+    final visibleMaLines = _computeVisibleMaLines();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -213,6 +349,8 @@ class _CandlestickChartState extends State<CandlestickChart> {
                 child: CustomPaint(
                   painter: _CandlestickPainter(
                     candles: visible,
+                    maLines: visibleMaLines,
+                    maSignature: widget.movingAverages,
                     interval: widget.interval,
                     currency: widget.currency,
                     selectedIndex: _selectedIndex,
@@ -267,6 +405,8 @@ class _ChartMiniButton extends StatelessWidget {
 class _CandlestickPainter extends CustomPainter {
   const _CandlestickPainter({
     required this.candles,
+    required this.maLines,
+    required this.maSignature,
     required this.interval,
     required this.currency,
     required this.selectedIndex,
@@ -276,6 +416,8 @@ class _CandlestickPainter extends CustomPainter {
   });
 
   final List<CandlePointData> candles;
+  final List<_RenderedMaLine> maLines;
+  final List<MovingAverageConfig> maSignature;
   final String interval;
   final String currency;
   final int? selectedIndex;
@@ -312,6 +454,13 @@ class _CandlestickPainter extends CustomPainter {
       if (c.low < minPrice) minPrice = c.low;
       if (c.high > maxPrice) maxPrice = c.high;
       if (c.volume > maxVol) maxVol = c.volume;
+    }
+    for (final ma in maLines) {
+      for (final val in ma.values) {
+        if (val == null) continue;
+        if (val < minPrice) minPrice = val;
+        if (val > maxPrice) maxPrice = val;
+      }
     }
 
     if (minPrice == maxPrice) {
@@ -409,6 +558,46 @@ class _CandlestickPainter extends CustomPainter {
       }
     }
 
+    // Overlay Moving Average (MA) lines
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, priceTop - 2, plotWidth, priceHeight + 4));
+    for (final ma in maLines) {
+      final path = Path();
+      bool started = false;
+      int pointsCount = 0;
+      Offset? singlePoint;
+      for (int i = 0; i < ma.values.length && i < candles.length; i++) {
+        final val = ma.values[i];
+        if (val == null || !val.isFinite) {
+          started = false;
+          continue;
+        }
+        final cx = (i + 0.5) * step;
+        final cy = priceToY(val);
+        if (!started) {
+          path.moveTo(cx, cy);
+          started = true;
+          singlePoint = Offset(cx, cy);
+        } else {
+          path.lineTo(cx, cy);
+        }
+        pointsCount++;
+      }
+      if (pointsCount >= 2) {
+        final maPaint = Paint()
+          ..color = ma.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..isAntiAlias = true;
+        canvas.drawPath(path, maPaint);
+      } else if (pointsCount == 1 && singlePoint != null) {
+        canvas.drawCircle(singlePoint, 2.2, Paint()..color = ma.color);
+      }
+    }
+    canvas.restore();
+
     // Bottom X-axis time labels (3 points: start, middle, end)
     final labelIndices = <int>{
       0,
@@ -498,9 +687,21 @@ class _CandlestickPainter extends CustomPainter {
     tp.paint(canvas, offset);
   }
 
+  bool _sameMaConfigs(
+    List<MovingAverageConfig> a,
+    List<MovingAverageConfig> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   @override
   bool shouldRepaint(covariant _CandlestickPainter oldDelegate) {
     return oldDelegate.candles != candles ||
+        !_sameMaConfigs(oldDelegate.maSignature, maSignature) ||
         oldDelegate.selectedIndex != selectedIndex ||
         oldDelegate.isDark != isDark ||
         oldDelegate.interval != interval;

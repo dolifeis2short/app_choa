@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/choa_models.dart';
@@ -75,6 +77,8 @@ class _ChartTabState extends State<ChartTab> {
   bool _favoritesLoaded = false;
   bool _favBusy = false;
 
+  static const String _maPrefsKey = 'choa_stock_ma_configs_v1';
+
   String _interval = '1m';
   String _range = 'today';
   String _lastDailyRange = '90d';
@@ -83,6 +87,9 @@ class _ChartTabState extends State<ChartTab> {
   StockChartData? _chartData;
   String? _errorMessage;
   CandlePointData? _selectedCandle;
+  List<MovingAverageConfig> _movingAverages = List<MovingAverageConfig>.of(
+    kDefaultMovingAverages,
+  );
 
   AppleAlertStatus? _appleAlert;
   bool _alertBusy = false;
@@ -94,9 +101,77 @@ class _ChartTabState extends State<ChartTab> {
   @override
   void initState() {
     super.initState();
+    _loadMaConfigs();
     _loadChart();
     _loadFavorites();
     if (_isApple) _loadAppleAlert();
+  }
+
+  Future<void> _loadMaConfigs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_maPrefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final parsed = <MovingAverageConfig>[];
+      final seen = <int>{};
+      for (int i = 0; i < decoded.length && parsed.length < 6; i++) {
+        final cfg = MovingAverageConfig.fromJson(decoded[i], i);
+        if (cfg != null && seen.add(cfg.period)) {
+          parsed.add(cfg);
+        }
+      }
+      if (parsed.isNotEmpty && mounted) {
+        setState(() => _movingAverages = parsed);
+      }
+    } catch (_) {
+      // ignore corrupted preferences
+    }
+  }
+
+  Future<void> _saveMaConfigs(List<MovingAverageConfig> next) async {
+    setState(() => _movingAverages = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _maPrefsKey,
+        jsonEncode(next.map((c) => c.toJson()).toList()),
+      );
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  void _toggleMaEnabled(int index) {
+    if (index < 0 || index >= _movingAverages.length) return;
+    final next = List<MovingAverageConfig>.of(_movingAverages);
+    next[index] = next[index].copyWith(enabled: !next[index].enabled);
+    _saveMaConfigs(next);
+  }
+
+  double? _activeMaValue(List<CandlePointData> candles, CandlePointData? active, int period) {
+    if (candles.isEmpty || active == null || period < 2 || candles.length < period) {
+      return null;
+    }
+    final series = computeSmaSeries(candles, period);
+    final idx = candles.lastIndexWhere(
+      (c) => c.epochSeconds == active.epochSeconds && c.timestamp == active.timestamp,
+    );
+    final targetIdx = idx >= 0 ? idx : candles.length - 1;
+    return series[targetIdx];
+  }
+
+  Future<void> _openMaSettingsSheet() async {
+    final result = await showModalBottomSheet<List<MovingAverageConfig>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _MaSettingsSheet(initialConfigs: _movingAverages),
+    );
+    if (result != null && result.isNotEmpty && mounted) {
+      await _saveMaConfigs(result);
+    }
   }
 
   @override
@@ -708,7 +783,123 @@ class _ChartTabState extends State<ChartTab> {
                     ),
                   ],
 
-                  const SizedBox(height: 12),
+                  if (_errorMessage == null) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (int idx = 0; idx < _movingAverages.length; idx++)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: Builder(
+                                      builder: (_) {
+                                        final cfg = _movingAverages[idx];
+                                        final maVal = (cfg.enabled && data != null)
+                                            ? _activeMaValue(
+                                                data.candles,
+                                                activeCandle,
+                                                cfg.period,
+                                              )
+                                            : null;
+                                        return InkWell(
+                                          key: ValueKey<String>(
+                                            'chart_ma_chip_${cfg.period}',
+                                          ),
+                                          borderRadius: BorderRadius.circular(999),
+                                          onTap: () => _toggleMaEnabled(idx),
+                                          child: Opacity(
+                                            opacity: cfg.enabled ? 1.0 : 0.42,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: cs.surfaceContainerHighest
+                                                    .withValues(alpha: 0.45),
+                                                borderRadius: BorderRadius.circular(999),
+                                                border: Border.all(
+                                                  color: cfg.enabled
+                                                      ? cfg.color.withValues(alpha: 0.55)
+                                                      : cs.outlineVariant,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Container(
+                                                    width: 7,
+                                                    height: 7,
+                                                    decoration: BoxDecoration(
+                                                      color: cfg.color,
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                  Text(
+                                                    'MA${cfg.period}',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: cs.onSurface,
+                                                    ),
+                                                  ),
+                                                  if (maVal != null) ...[
+                                                    const SizedBox(width: 4),
+                                                    Text(
+                                                      formatMoney(maVal, currency),
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color: cs.onSurfaceVariant,
+                                                        fontFeatures: const [
+                                                          FontFeature.tabularFigures(),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        OutlinedButton.icon(
+                          key: const ValueKey<String>('chart_ma_settings_btn'),
+                          onPressed: _openMaSettingsSheet,
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: const Size(0, 28),
+                          ),
+                          icon: const Icon(Icons.tune_rounded, size: 14),
+                          label: const Text(
+                            '이평선',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+
+                  const SizedBox(height: 10),
                   if (_loading && data == null)
                     const SizedBox(
                       height: 280,
@@ -721,6 +912,7 @@ class _ChartTabState extends State<ChartTab> {
                       candles: data.candles,
                       interval: _interval,
                       currency: currency,
+                      movingAverages: _movingAverages,
                       onCandleSelected: (candle) {
                         if (candle != null && mounted) {
                           setState(() => _selectedCandle = candle);
@@ -985,6 +1177,300 @@ class _AppleAlertCard extends StatelessWidget {
                   style: theme.textTheme.labelSmall?.copyWith(color: cs.error),
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MaDraftEntry {
+  _MaDraftEntry({
+    required this.controller,
+    required this.color,
+    required this.enabled,
+  });
+
+  final TextEditingController controller;
+  Color color;
+  bool enabled;
+}
+
+class _MaSettingsSheet extends StatefulWidget {
+  const _MaSettingsSheet({required this.initialConfigs});
+
+  final List<MovingAverageConfig> initialConfigs;
+
+  @override
+  State<_MaSettingsSheet> createState() => _MaSettingsSheetState();
+}
+
+class _MaSettingsSheetState extends State<_MaSettingsSheet> {
+  final List<_MaDraftEntry> _drafts = [];
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEntries(widget.initialConfigs);
+  }
+
+  void _loadEntries(List<MovingAverageConfig> configs) {
+    for (final d in _drafts) {
+      d.controller.dispose();
+    }
+    _drafts.clear();
+    for (final c in configs) {
+      _drafts.add(
+        _MaDraftEntry(
+          controller: TextEditingController(text: '${c.period}'),
+          color: c.color,
+          enabled: c.enabled,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final d in _drafts) {
+      d.controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _addLine() {
+    if (_drafts.length >= 6) return;
+    final used = _drafts
+        .map((d) => int.tryParse(d.controller.text.trim()))
+        .whereType<int>()
+        .toSet();
+    const candidates = [5, 10, 20, 50, 60, 120, 200];
+    final nextPeriod = candidates.firstWhere(
+      (p) => !used.contains(p),
+      orElse: () => 200,
+    );
+    final nextColor = kMaColorPalette[_drafts.length % kMaColorPalette.length];
+    setState(() {
+      _drafts.add(
+        _MaDraftEntry(
+          controller: TextEditingController(text: '$nextPeriod'),
+          color: nextColor,
+          enabled: true,
+        ),
+      );
+      _validationError = null;
+    });
+  }
+
+  void _removeLine(int idx) {
+    if (_drafts.length <= 1 || idx < 0 || idx >= _drafts.length) return;
+    setState(() {
+      final removed = _drafts.removeAt(idx);
+      removed.controller.dispose();
+      _validationError = null;
+    });
+  }
+
+  void _resetDefaults() {
+    setState(() {
+      _loadEntries(kDefaultMovingAverages);
+      _validationError = null;
+    });
+  }
+
+  void _apply() {
+    final result = <MovingAverageConfig>[];
+    final seen = <int>{};
+    for (final d in _drafts) {
+      final period = int.tryParse(d.controller.text.trim());
+      if (period == null || period < 2 || period > 500) {
+        setState(() {
+          _validationError = '이동평균 기간은 2~500 사이의 숫자로 입력해 주세요.';
+        });
+        return;
+      }
+      if (!seen.add(period)) {
+        setState(() {
+          _validationError = 'MA$period 기간이 중복되었습니다.';
+        });
+        return;
+      }
+      result.add(
+        MovingAverageConfig(
+          period: period,
+          color: d.color,
+          enabled: d.enabled,
+        ),
+      );
+    }
+    if (result.isEmpty) {
+      setState(() {
+        _validationError = '최소 1개 이상의 이동평균선이 필요합니다.';
+      });
+      return;
+    }
+    Navigator.of(context).pop(result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(18, 4, 18, 20 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '이동평균선(MA) 설정',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _resetDefaults,
+                  child: const Text('기본값'),
+                ),
+              ],
+            ),
+            Text(
+              '기간(2~500)과 색상을 자유롭게 변경할 수 있습니다. 조회된 봉 수보다 큰 기간은 자동으로 숨겨집니다.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (int i = 0; i < _drafts.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: cs.outlineVariant.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Switch.adaptive(
+                            value: _drafts[i].enabled,
+                            onChanged: (v) =>
+                                setState(() => _drafts[i].enabled = v),
+                          ),
+                          const SizedBox(width: 4),
+                          const Text(
+                            'MA',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 78,
+                            child: TextField(
+                              key: ValueKey<String>('ma_period_field_$i'),
+                              controller: _drafts[i].controller,
+                              keyboardType: TextInputType.number,
+                              textAlign: TextAlign.center,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 8,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          if (_drafts.length > 1)
+                            IconButton(
+                              tooltip: '삭제',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _removeLine(i),
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 20,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final c in kMaColorPalette)
+                            GestureDetector(
+                              onTap: () =>
+                                  setState(() => _drafts[i].color = c),
+                              child: Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  color: c,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color:
+                                        _drafts[i].color.toARGB32() ==
+                                                c.toARGB32()
+                                            ? cs.onSurface
+                                            : Colors.transparent,
+                                    width: 2.2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_validationError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: StatusBanner(
+                  message: _validationError!,
+                  isError: true,
+                ),
+              ),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _drafts.length < 6 ? _addLine : null,
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('이평선 추가'),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('취소'),
+                ),
+                const SizedBox(width: 6),
+                FilledButton(
+                  key: const ValueKey<String>('ma_settings_apply_btn'),
+                  onPressed: _apply,
+                  child: const Text('적용'),
+                ),
+              ],
+            ),
           ],
         ),
       ),

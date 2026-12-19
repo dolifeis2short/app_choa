@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:app_choa/config/app_config.dart';
 import 'package:app_choa/main.dart';
 import 'package:app_choa/models/choa_models.dart';
+import 'package:app_choa/screens/chart_tab.dart';
 import 'package:app_choa/screens/etf_tab.dart';
 import 'package:app_choa/screens/fin_assets_tab.dart';
 import 'package:app_choa/screens/fin_fixed_tab.dart';
@@ -2295,6 +2296,72 @@ void main() {
       expect(requests.last['q'], '');
       expect(requests.last['group'], 'index');
       expect(requests.last['category'], '3x');
+    },
+  );
+
+  test('computeSmaSeries calculates rolling moving averages accurately', () {
+    final candles = [
+      for (int i = 0; i < 6; i++)
+        CandlePointData(
+          timestamp: '2026-12-0${i + 1}T00:00:00Z',
+          epochSeconds: 1796000000 + i * 86400,
+          open: (i + 1) * 10.0,
+          high: (i + 1) * 10.0 + 2,
+          low: (i + 1) * 10.0 - 2,
+          close: (i + 1) * 10.0,
+          volume: 1000,
+        ),
+    ];
+
+    final sma3 = computeSmaSeries(candles, 3);
+    expect(sma3, [null, null, 20.0, 30.0, 40.0, 50.0]);
+    expect(computeSmaSeries(candles, 20), List<double?>.filled(6, null));
+  });
+
+  testWidgets(
+    'ChartTab renders moving average chips and allows editing MA periods via settings sheet',
+    (WidgetTester tester) async {
+      final api = ChoaApiClient(httpClient: _createMockHttpClient());
+
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChartTab(
+              api: api,
+              symbol: 'AAPL',
+              isActive: true,
+              onSymbolChanged: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default MA chips are shown
+      expect(find.byKey(const ValueKey<String>('chart_ma_chip_5')), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('chart_ma_chip_20')), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('chart_ma_chip_60')), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('chart_ma_chip_120')), findsOneWidget);
+
+      // Open MA settings sheet and change MA5 -> MA10
+      await tester.tap(find.byKey(const ValueKey<String>('chart_ma_settings_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('이동평균선(MA) 설정'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('ma_period_field_0')),
+        '10',
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('ma_settings_apply_btn')));
+      await tester.pumpAndSettle();
+
+      // MA10 chip now replaces MA5
+      expect(find.byKey(const ValueKey<String>('chart_ma_chip_10')), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('chart_ma_chip_5')), findsNothing);
     },
   );
 }
