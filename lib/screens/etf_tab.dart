@@ -257,11 +257,24 @@ class _EtfTabState extends State<EtfTab> {
       final nextFav = !currentlyFavorite;
       if (mounted) {
         setState(() {
-          _items = _items
+          final updated = _items
               .map(
                 (e) => e.symbol == symbol ? e.copyWith(isFavorite: nextFav) : e,
               )
               .toList();
+          if (nextFav) {
+            final idx = updated.indexWhere((e) => e.symbol == symbol);
+            if (idx > 0) {
+              final target = updated.removeAt(idx);
+              updated.insert(0, target);
+            }
+            _items = updated;
+          } else {
+            _items = [
+              ...updated.where((e) => e.isFavorite),
+              ...updated.where((e) => !e.isFavorite),
+            ];
+          }
         });
       }
       return nextFav;
