@@ -290,6 +290,65 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
               ],
             ),
           ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                key: const ValueKey<String>('doc_reader_edit_btn'),
+                onPressed: _busy
+                    ? null
+                    : () {
+                        Navigator.of(context).pop();
+                        widget.onEditRequested(_post);
+                      },
+                style: FilledButton.styleFrom(
+                  backgroundColor: _docAccent,
+                  foregroundColor: Colors.white,
+                  visualDensity: VisualDensity.compact,
+                ),
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('수정', style: TextStyle(fontSize: 13)),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey<String>('doc_reader_delete_btn'),
+                onPressed: _busy ? null : _deletePost,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFDC2626),
+                  side: const BorderSide(color: Color(0xFFDC2626)),
+                  visualDensity: VisualDensity.compact,
+                ),
+                icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                label: const Text('삭제', style: TextStyle(fontSize: 13)),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _togglePin,
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                icon: Icon(
+                  _post.isPinned
+                      ? Icons.push_pin_rounded
+                      : Icons.push_pin_outlined,
+                  size: 16,
+                  color: _post.isPinned ? _docAccent : null,
+                ),
+                label: Text(
+                  _post.isPinned ? '고정 해제' : '상단 고정',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _copyShareLink,
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                icon: const Icon(Icons.link_rounded, size: 16),
+                label: const Text('링크 복사', style: TextStyle(fontSize: 13)),
+              ),
+            ],
+          ),
           if (externalUrl != null) ...[
             const SizedBox(height: 12),
             Card(

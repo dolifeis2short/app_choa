@@ -115,6 +115,46 @@ class _DocVaultTabState extends State<DocVaultTab> {
     );
   }
 
+  Future<void> _deletePost(DocPostItem post) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('글 삭제'),
+        content: Text('"${post.title}" 글을 삭제할까요? 삭제 후 되돌릴 수 없습니다.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('삭제'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.api.deleteDocPost(post.id);
+      if (!mounted) return;
+      widget.onDataMutated();
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('글을 삭제했습니다.')),
+      );
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -242,57 +282,69 @@ class _DocVaultTabState extends State<DocVaultTab> {
                                     ),
                                   ),
                                   const SizedBox(height: 10),
-                                  Row(
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
                                     children: [
-                                      Expanded(
-                                        child: OutlinedButton(
-                                          onPressed: () => _openReader(post),
+                                      OutlinedButton(
+                                        onPressed: () => _openReader(post),
+                                        style: OutlinedButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        child: const Text('열기'),
+                                      ),
+                                      FilledButton.tonalIcon(
+                                        onPressed: () =>
+                                            widget.onEditPost(post),
+                                        style: FilledButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.edit_outlined,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          _segment == 'draft' ? '이어쓰기' : '수정',
+                                        ),
+                                      ),
+                                      if (_segment == 'public')
+                                        OutlinedButton.icon(
+                                          onPressed: () => _copyLink(post),
                                           style: OutlinedButton.styleFrom(
                                             visualDensity:
                                                 VisualDensity.compact,
                                           ),
-                                          child: const Text('열기'),
+                                          icon: const Icon(
+                                            Icons.link_rounded,
+                                            size: 16,
+                                          ),
+                                          label: const Text('링크 복사'),
+                                        )
+                                      else if (_segment == 'pinned')
+                                        OutlinedButton(
+                                          onPressed: () => _unpin(post),
+                                          style: OutlinedButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                          child: const Text('고정 해제'),
                                         ),
+                                      OutlinedButton.icon(
+                                        onPressed: () => _deletePost(post),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor:
+                                              const Color(0xFFDC2626),
+                                          side: const BorderSide(
+                                            color: Color(0xFFDC2626),
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 16,
+                                        ),
+                                        label: const Text('삭제'),
                                       ),
-                                      const SizedBox(width: 8),
-                                      if (_segment == 'draft')
-                                        Expanded(
-                                          child: FilledButton(
-                                            onPressed: () =>
-                                                widget.onEditPost(post),
-                                            style: FilledButton.styleFrom(
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                            ),
-                                            child: const Text('이어쓰기'),
-                                          ),
-                                        )
-                                      else if (_segment == 'public')
-                                        Expanded(
-                                          child: FilledButton.icon(
-                                            onPressed: () => _copyLink(post),
-                                            style: FilledButton.styleFrom(
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                            ),
-                                            icon: const Icon(
-                                              Icons.link_rounded,
-                                              size: 16,
-                                            ),
-                                            label: const Text('링크 복사'),
-                                          ),
-                                        )
-                                      else
-                                        Expanded(
-                                          child: OutlinedButton(
-                                            onPressed: () => _unpin(post),
-                                            style: OutlinedButton.styleFrom(
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                            ),
-                                            child: const Text('고정 해제'),
-                                          ),
-                                        ),
                                     ],
                                   ),
                                 ],

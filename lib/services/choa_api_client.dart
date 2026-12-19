@@ -1326,6 +1326,12 @@ class ChoaApiClient {
     String tag = '',
     String status = 'all',
     String query = '',
+    String? month,
+    String? dateFrom,
+    String? dateTo,
+    String sort = 'latest',
+    int? page,
+    int? limit,
   }) async {
     final q = <String, String>{};
     if (category.trim().isNotEmpty && category.trim() != '전체') {
@@ -1339,6 +1345,24 @@ class ChoaApiClient {
     }
     if (query.trim().isNotEmpty) {
       q['q'] = query.trim();
+    }
+    if (month != null && month.trim().isNotEmpty) {
+      q['month'] = month.trim();
+    }
+    if (dateFrom != null && dateFrom.trim().isNotEmpty) {
+      q['dateFrom'] = dateFrom.trim();
+    }
+    if (dateTo != null && dateTo.trim().isNotEmpty) {
+      q['dateTo'] = dateTo.trim();
+    }
+    if (sort.trim().isNotEmpty && sort.trim() != 'latest') {
+      q['sort'] = sort.trim();
+    }
+    if (page != null && page > 0) {
+      q['page'] = '$page';
+    }
+    if (limit != null && limit > 0) {
+      q['limit'] = '$limit';
     }
     final json = await _requestJson(
       'GET',

@@ -173,6 +173,20 @@ class DocCategoryDeleteResult {
   }
 }
 
+class DocMonthCount {
+  const DocMonthCount({required this.month, required this.count});
+
+  final String month;
+  final int count;
+
+  factory DocMonthCount.fromJson(Map<String, dynamic> json) {
+    return DocMonthCount(
+      month: (json['month'] ?? '').toString(),
+      count: _docToInt(json['count']),
+    );
+  }
+}
+
 class DocPostsResponse {
   const DocPostsResponse({
     required this.totalAll,
@@ -180,13 +194,25 @@ class DocPostsResponse {
     required this.defaultCategories,
     required this.tagCounts,
     required this.items,
+    this.total,
+    this.page = 1,
+    this.limit = 10,
+    this.totalPages = 1,
+    this.months = const [],
   });
 
   final int totalAll;
+  final int? total;
+  final int page;
+  final int limit;
+  final int totalPages;
+  final List<DocMonthCount> months;
   final Map<String, int> categoryCounts;
   final List<String> defaultCategories;
   final List<DocTagCount> tagCounts;
   final List<DocPostItem> items;
+
+  int get effectiveTotal => total ?? items.length;
 
   List<String> get allCategories {
     final out = <String>[...defaultCategories];
@@ -214,9 +240,31 @@ class DocPostsResponse {
 
     final rawTags = (json['tagCounts'] as List<dynamic>?) ?? const [];
     final rawItems = (json['items'] as List<dynamic>?) ?? const [];
+    final rawMonths = (json['months'] as List<dynamic>?) ?? const [];
+    final parsedItems = rawItems
+        .whereType<Map<String, dynamic>>()
+        .map(DocPostItem.fromJson)
+        .toList();
+    final parsedLimit = _docToInt(json['limit'], 10);
+    final parsedTotal =
+        json['total'] != null ? _docToInt(json['total']) : parsedItems.length;
+    final parsedTotalPages = json['totalPages'] != null
+        ? _docToInt(json['totalPages'], 1)
+        : (parsedLimit > 0
+            ? ((parsedTotal + parsedLimit - 1) ~/ parsedLimit).clamp(1, 9999)
+            : 1);
 
     return DocPostsResponse(
       totalAll: _docToInt(json['totalAll']),
+      total: parsedTotal,
+      page: _docToInt(json['page'], 1).clamp(1, parsedTotalPages),
+      limit: parsedLimit,
+      totalPages: parsedTotalPages,
+      months: rawMonths
+          .whereType<Map<String, dynamic>>()
+          .map(DocMonthCount.fromJson)
+          .where((e) => e.month.isNotEmpty)
+          .toList(),
       categoryCounts: catCounts,
       defaultCategories: defaults,
       tagCounts: rawTags
@@ -224,10 +272,7 @@ class DocPostsResponse {
           .map(DocTagCount.fromJson)
           .where((e) => e.tag.isNotEmpty)
           .toList(),
-      items: rawItems
-          .whereType<Map<String, dynamic>>()
-          .map(DocPostItem.fromJson)
-          .toList(),
+      items: parsedItems,
     );
   }
 }

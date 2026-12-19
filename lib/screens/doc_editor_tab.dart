@@ -72,7 +72,10 @@ class _DocEditorTabState extends State<DocEditorTab> {
   @override
   void didUpdateWidget(covariant DocEditorTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.editingPost?.id != widget.editingPost?.id) {
+    if (oldWidget.editingPost?.id != widget.editingPost?.id ||
+        oldWidget.editingPost?.updatedAt != widget.editingPost?.updatedAt ||
+        oldWidget.editingPost?.title != widget.editingPost?.title ||
+        oldWidget.editingPost?.body != widget.editingPost?.body) {
       _syncEditingPost(widget.editingPost);
     }
     final nextShare = widget.incomingShare;
