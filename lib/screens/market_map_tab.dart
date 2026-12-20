@@ -604,7 +604,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
                   builder: (ctx, constraints) {
                     final mapWidth = constraints.maxWidth;
                     final mapHeight =
-                        _selectedSector == 'all' ? 500.0 : 380.0;
+                        _selectedSector == 'all' ? 660.0 : 440.0;
                     final sectorRects = computeSquarifiedTreemap<MarketMapSector>(
                       [
                         for (final sec in visibleSectors)
@@ -612,7 +612,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
                             item: sec,
                             value: math.pow(
                               math.max(1.0, sec.totalWeight),
-                              visibleSectors.length > 1 ? 0.85 : 1.0,
+                              visibleSectors.length > 1 ? 0.70 : 1.0,
                             ).toDouble(),
                           ),
                       ],
@@ -984,24 +984,77 @@ class _MarketMapTabState extends State<MarketMapTab> {
     Color posColor,
     Color negColor,
   ) {
+    const industryHeaderH = 15.0;
+    const sectorBorder = 1.2;
     final sec = sr.item;
-    final bodyW = math.max(0.0, sr.width - 2);
-    final bodyH = math.max(0.0, sr.height - _sectorHeaderH - 2);
-    final tiles = (bodyW > 2 && bodyH > 2)
-        ? computeSquarifiedTreemap<MarketMapStock>(
-            [
-              for (final s in sec.items)
-                (
-                  item: s,
-                  value: math.pow(math.max(1.0, s.weight), 0.78).toDouble(),
-                ),
-            ],
-            1,
-            _sectorHeaderH,
-            bodyW,
-            bodyH,
+    final bodyW = math.max(0.0, sr.width - sectorBorder * 2);
+    final bodyH = math.max(0.0, sr.height - _sectorHeaderH - sectorBorder * 2);
+
+    // Group stocks by sub-industry for Finviz-style 3-level hierarchy
+    final industryBuckets = <String, List<MarketMapStock>>{};
+    for (final s in sec.items) {
+      final ind = s.industry.trim().isNotEmpty ? s.industry.trim() : '기타';
+      industryBuckets.putIfAbsent(ind, () => <MarketMapStock>[]).add(s);
+    }
+
+    final useIndustryBoxes =
+        industryBuckets.length > 1 && bodyW >= 150 && bodyH >= 110;
+
+    final List<Widget> bodyWidgets;
+    if (useIndustryBoxes) {
+      final indEntries = industryBuckets.entries
+          .map(
+            (e) => (
+              item: (name: e.key, items: e.value),
+              value: math
+                  .pow(
+                    math.max(
+                      1.0,
+                      e.value.fold<double>(
+                        0.0,
+                        (acc, st) => acc + math.max(1.0, st.weight),
+                      ),
+                    ),
+                    0.85,
+                  )
+                  .toDouble(),
+            ),
           )
-        : const <TreemapRect<MarketMapStock>>[];
+          .toList(growable: false);
+      final indRects = computeSquarifiedTreemap<
+          ({String name, List<MarketMapStock> items})>(
+        indEntries,
+        0,
+        _sectorHeaderH,
+        bodyW,
+        bodyH,
+      );
+
+      bodyWidgets = [
+        for (final ir in indRects)
+          _buildIndustryBox(ir, sec, industryHeaderH),
+      ];
+    } else {
+      final tiles = (bodyW > 2 && bodyH > 2)
+          ? computeSquarifiedTreemap<MarketMapStock>(
+              [
+                for (final s in sec.items)
+                  (
+                    item: s,
+                    value: math.pow(math.max(1.0, s.weight), 0.78).toDouble(),
+                  ),
+              ],
+              0,
+              _sectorHeaderH,
+              bodyW,
+              bodyH,
+            )
+          : const <TreemapRect<MarketMapStock>>[];
+
+      bodyWidgets = [
+        for (final t in tiles) _buildStockTile(t, sec),
+      ];
+    }
 
     final secPct = sec.weightedChangePercent;
 
@@ -1012,8 +1065,11 @@ class _MarketMapTabState extends State<MarketMapTab> {
       height: sr.height,
       child: Container(
         decoration: BoxDecoration(
-          color: const Color(0xFF111827),
-          border: Border.all(color: const Color(0xFF0B0F17), width: 1),
+          color: const Color(0xFF101622),
+          border: Border.all(
+            color: const Color(0xFF090D14),
+            width: sectorBorder,
+          ),
         ),
         child: Stack(
           children: [
@@ -1028,7 +1084,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
                       _selectedSector == sec.key ? 'all' : sec.key;
                 }),
                 child: Container(
-                  color: const Color(0xFF171E2B),
+                  color: const Color(0xFF1A2232),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Row(
                     children: [
@@ -1040,11 +1096,11 @@ class _MarketMapTabState extends State<MarketMapTab> {
                           style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFFE2E8F0),
+                            color: Color(0xFFF1F5F9),
                           ),
                         ),
                       ),
-                      if (sr.width >= 95 && secPct != null)
+                      if (sr.width >= 82 && secPct != null)
                         Text(
                           _formatSignedPct(secPct),
                           style: TextStyle(
@@ -1062,32 +1118,103 @@ class _MarketMapTabState extends State<MarketMapTab> {
                 ),
               ),
             ),
-            for (final t in tiles)
+            ...bodyWidgets,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIndustryBox(
+    TreemapRect<({String name, List<MarketMapStock> items})> ir,
+    MarketMapSector sec,
+    double headerH,
+  ) {
+    const indBorder = 0.8;
+    final showHeader = ir.height >= 36 && ir.width >= 48;
+    final topOffset = showHeader ? headerH : 0.0;
+    final innerW = math.max(0.0, ir.width - indBorder * 2);
+    final innerH = math.max(0.0, ir.height - topOffset - indBorder * 2);
+
+    final tiles = (innerW > 2 && innerH > 2)
+        ? computeSquarifiedTreemap<MarketMapStock>(
+            [
+              for (final s in ir.item.items)
+                (
+                  item: s,
+                  value: math.pow(math.max(1.0, s.weight), 0.80).toDouble(),
+                ),
+            ],
+            0,
+            topOffset,
+            innerW,
+            innerH,
+          )
+        : const <TreemapRect<MarketMapStock>>[];
+
+    return Positioned(
+      left: ir.x,
+      top: ir.y,
+      width: ir.width,
+      height: ir.height,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF131B29),
+          border: Border.all(color: const Color(0xFF090D14), width: indBorder),
+        ),
+        child: Stack(
+          children: [
+            if (showHeader)
               Positioned(
-                left: t.x,
-                top: t.y,
-                width: t.width,
-                height: t.height,
-                child: GestureDetector(
-                  onTap: () => _openStockDetailSheet(t.item, sec),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: heatmapColorForChange(
-                        t.item.changePercent,
-                        koreanStyle: _koreanColors,
-                      ),
-                      border: Border.all(
-                        color: const Color(0xCC0B0F17),
-                        width: 0.8,
-                      ),
+                left: 0,
+                top: 0,
+                right: 0,
+                height: headerH,
+                child: Container(
+                  color: const Color(0xFF151D2B),
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    ir.item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF94A3B8),
                     ),
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.all(1.5),
-                    child: _buildTileLabel(t),
                   ),
                 ),
               ),
+            for (final t in tiles) _buildStockTile(t, sec),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStockTile(TreemapRect<MarketMapStock> t, MarketMapSector sec) {
+    return Positioned(
+      left: t.x,
+      top: t.y,
+      width: t.width,
+      height: t.height,
+      child: GestureDetector(
+        onTap: () => _openStockDetailSheet(t.item, sec),
+        child: Container(
+          decoration: BoxDecoration(
+            color: heatmapColorForChange(
+              t.item.changePercent,
+              koreanStyle: _koreanColors,
+            ),
+            border: Border.all(
+              color: const Color(0xCC0B0F17),
+              width: 0.8,
+            ),
+          ),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.all(1.5),
+          child: _buildTileLabel(t),
         ),
       ),
     );
