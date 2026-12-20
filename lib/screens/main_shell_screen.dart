@@ -22,6 +22,7 @@ import 'fin_summary_tab.dart';
 import 'fin_transactions_tab.dart';
 import 'fin_upload_rules_tab.dart';
 import 'home_tab.dart';
+import 'market_map_tab.dart';
 import 'orderbook_tab.dart';
 import 'portfolio_tab.dart';
 import 'service_webview_tab.dart';
@@ -445,6 +446,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       setState(() => _activeSymbol = sym),
                   onOpenChart: _openChartForSymbol,
                 ),
+                MarketMapTab(
+                  api: widget.api,
+                  isActive:
+                      _service == ChoaService.stock && _stockTabIndex == 5,
+                  onSelectSymbol: _openChartForSymbol,
+                ),
               ],
             ),
             IndexedStack(
@@ -609,7 +616,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   labelTextStyle: WidgetStateProperty.resolveWith((states) {
                     final selected = states.contains(WidgetState.selected);
                     return TextStyle(
-                      fontSize: 12.5,
+                      fontSize: _service == ChoaService.stock ? 11.0 : 12.5,
                       fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                       color: selected ? accent : cs.onSurfaceVariant,
                     );
@@ -646,6 +653,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
                             icon: Icon(Icons.swap_vert_rounded),
                             selectedIcon: Icon(Icons.swap_vert_circle_rounded),
                             label: '호가',
+                          ),
+                          NavigationDestination(
+                            icon: Icon(Icons.grid_view_outlined),
+                            selectedIcon: Icon(Icons.grid_view_rounded),
+                            label: '맵',
                           ),
                         ],
                       )

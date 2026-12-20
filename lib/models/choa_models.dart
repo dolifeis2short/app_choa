@@ -1144,4 +1144,134 @@ class AgentStreamEvent {
   final String? message;
 }
 
+class MarketMapStock {
+  const MarketMapStock({
+    required this.symbol,
+    required this.name,
+    required this.sectorKey,
+    required this.industry,
+    this.lastPrice,
+    this.changeAmount,
+    this.changePercent,
+    this.marketCap,
+    required this.weight,
+    this.volume,
+  });
+
+  final String symbol;
+  final String name;
+  final String sectorKey;
+  final String industry;
+  final double? lastPrice;
+  final double? changeAmount;
+  final double? changePercent;
+  final double? marketCap;
+  final double weight;
+  final int? volume;
+
+  factory MarketMapStock.fromJson(Map<String, dynamic> json) {
+    final sym = (json['symbol'] ?? '').toString().toUpperCase();
+    return MarketMapStock(
+      symbol: sym,
+      name: (json['name'] ?? sym).toString(),
+      sectorKey: (json['sectorKey'] ?? '').toString(),
+      industry: (json['industry'] ?? '').toString(),
+      lastPrice: toDoubleOrNull(json['lastPrice']),
+      changeAmount: toDoubleOrNull(json['changeAmount']),
+      changePercent: toDoubleOrNull(json['changePercent']),
+      marketCap: toDoubleOrNull(json['marketCap']),
+      weight: toDoubleOrNull(json['weight']) ?? 1.0,
+      volume: (json['volume'] as num?)?.toInt(),
+    );
+  }
+}
+
+class MarketMapSector {
+  const MarketMapSector({
+    required this.key,
+    required this.label,
+    required this.englishLabel,
+    required this.totalWeight,
+    this.weightedChangePercent,
+    this.avgChangePercent,
+    required this.items,
+  });
+
+  final String key;
+  final String label;
+  final String englishLabel;
+  final double totalWeight;
+  final double? weightedChangePercent;
+  final double? avgChangePercent;
+  final List<MarketMapStock> items;
+
+  factory MarketMapSector.fromJson(Map<String, dynamic> json) {
+    final rawItems = (json['items'] as List<dynamic>?) ?? const [];
+    return MarketMapSector(
+      key: (json['key'] ?? '').toString(),
+      label: (json['label'] ?? '').toString(),
+      englishLabel: (json['englishLabel'] ?? '').toString(),
+      totalWeight: toDoubleOrNull(json['totalWeight']) ?? 1.0,
+      weightedChangePercent: toDoubleOrNull(json['weightedChangePercent']),
+      avgChangePercent: toDoubleOrNull(json['avgChangePercent']),
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(MarketMapStock.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class MarketMapData {
+  const MarketMapData({
+    required this.group,
+    required this.source,
+    required this.marketState,
+    required this.totalCount,
+    required this.quotedCount,
+    required this.advancers,
+    required this.decliners,
+    required this.unchanged,
+    this.weightedChangePercent,
+    this.avgChangePercent,
+    required this.sectors,
+    this.fetchedAt,
+  });
+
+  final String group;
+  final String source;
+  final String marketState;
+  final int totalCount;
+  final int quotedCount;
+  final int advancers;
+  final int decliners;
+  final int unchanged;
+  final double? weightedChangePercent;
+  final double? avgChangePercent;
+  final List<MarketMapSector> sectors;
+  final String? fetchedAt;
+
+  factory MarketMapData.fromJson(Map<String, dynamic> json) {
+    final rawSectors = (json['sectors'] as List<dynamic>?) ?? const [];
+    return MarketMapData(
+      group: (json['group'] ?? 'sp500').toString(),
+      source: (json['source'] ?? 'yahoo').toString(),
+      marketState: (json['marketState'] ?? 'REGULAR').toString(),
+      totalCount: (json['totalCount'] as num?)?.toInt() ?? 0,
+      quotedCount: (json['quotedCount'] as num?)?.toInt() ?? 0,
+      advancers: (json['advancers'] as num?)?.toInt() ?? 0,
+      decliners: (json['decliners'] as num?)?.toInt() ?? 0,
+      unchanged: (json['unchanged'] as num?)?.toInt() ?? 0,
+      weightedChangePercent: toDoubleOrNull(json['weightedChangePercent']),
+      avgChangePercent: toDoubleOrNull(json['avgChangePercent']),
+      sectors: rawSectors
+          .whereType<Map<String, dynamic>>()
+          .map(MarketMapSector.fromJson)
+          .toList(),
+      fetchedAt: json['fetchedAt']?.toString(),
+    );
+  }
+}
+
+
 

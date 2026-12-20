@@ -429,6 +429,21 @@ class ChoaApiClient {
     return EtfDetailData.fromJson(json);
   }
 
+  Future<MarketMapData> getMarketMap({
+    String group = 'sp500',
+    bool refresh = false,
+  }) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/main/stocks/market-map',
+      query: {
+        'group': group,
+        if (refresh) 'refresh': 'true',
+      },
+    );
+    return MarketMapData.fromJson(json);
+  }
+
   // --- Stock Chart ---
 
   Future<StockChartData> getStockChart({
