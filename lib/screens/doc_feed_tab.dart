@@ -54,6 +54,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
   String _selectedMonth = ''; // '' (전체) or YYYY-MM
   String _dateFrom = ''; // YYYY-MM-DD
   String _dateTo = ''; // YYYY-MM-DD
+  DateTime? _pillWindowStart;
   String _sort = 'latest'; // latest | oldest | title
   int _page = 1;
   bool _compactView = false;
@@ -128,11 +129,58 @@ class _DocFeedTabState extends State<DocFeedTab> {
     );
   }
 
-  List<DateTime> _recentDaysKst({int count = 7}) {
+  DateTime _resolvePillWindowStart({int count = 7}) {
     final today = _todayKst();
+    final span = count - 1;
+    final defaultStart = today.subtract(Duration(days: span));
+    final curStart = _pillWindowStart ?? defaultStart;
+    final curEnd = curStart.add(Duration(days: span));
+
+    final fromDt = _dateFrom.isNotEmpty ? DateTime.tryParse(_dateFrom) : null;
+    final toDt = _dateTo.isNotEmpty ? DateTime.tryParse(_dateTo) : null;
+
+    DateTime nextStart;
+    if (fromDt == null && toDt == null) {
+      if (RegExp(r'^\d{4}-\d{2}$').hasMatch(_selectedMonth)) {
+        final parts = _selectedMonth.split('-');
+        final y = int.tryParse(parts[0]) ?? today.year;
+        final m = int.tryParse(parts[1]) ?? today.month;
+        final monthEnd = DateTime(y, m + 1, 0);
+        nextStart = monthEnd.subtract(Duration(days: span));
+      } else {
+        nextStart = defaultStart;
+      }
+    } else if (fromDt != null && toDt != null) {
+      final f = DateTime(fromDt.year, fromDt.month, fromDt.day);
+      final t = DateTime(toDt.year, toDt.month, toDt.day);
+      if (f == t) {
+        if (f.isBefore(curStart)) {
+          nextStart = f;
+        } else if (f.isAfter(curEnd)) {
+          nextStart = f.subtract(Duration(days: span));
+        } else {
+          nextStart = curStart;
+        }
+      } else if (t.subtract(Duration(days: span)) == f) {
+        nextStart = f;
+      } else {
+        nextStart = t.subtract(Duration(days: span));
+      }
+    } else if (fromDt != null) {
+      nextStart = DateTime(fromDt.year, fromDt.month, fromDt.day);
+    } else {
+      final t = DateTime(toDt!.year, toDt.month, toDt.day);
+      nextStart = t.subtract(Duration(days: span));
+    }
+    _pillWindowStart = nextStart;
+    return nextStart;
+  }
+
+  List<DateTime> _recentDaysKst({int count = 7}) {
+    final start = _resolvePillWindowStart(count: count);
     return List<DateTime>.generate(
       count,
-      (i) => today.subtract(Duration(days: count - 1 - i)),
+      (i) => start.add(Duration(days: i)),
     );
   }
 
