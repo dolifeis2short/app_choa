@@ -187,6 +187,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
   String _group = 'sp500'; // sp500 | etf
   bool _koreanColors = false;
   String _selectedSector = 'all';
+  String _leaderSort = 'cap'; // cap | gainers | losers
   MarketMapData? _data;
   bool _loading = false;
   bool _loadedOnce = false;
@@ -377,6 +378,11 @@ class _MarketMapTabState extends State<MarketMapTab> {
     final visibleSectors = _selectedSector == 'all'
         ? sectors
         : sectors.where((s) => s.key == _selectedSector).toList();
+    final selectedSectorObj =
+        _selectedSector == 'all' || visibleSectors.isEmpty
+            ? null
+            : visibleSectors.first;
+    final majorStocks = _computeMajorStocks(visibleSectors);
 
     final posColor =
         _koreanColors ? const Color(0xFFFB7185) : const Color(0xFF22C55E);
@@ -552,6 +558,16 @@ class _MarketMapTabState extends State<MarketMapTab> {
               ),
             ),
           ],
+          if (selectedSectorObj != null) ...[
+            const SizedBox(height: 8),
+            _buildSelectedSectorQuickLeaders(
+              theme,
+              cs,
+              selectedSectorObj,
+              posColor,
+              negColor,
+            ),
+          ],
           const SizedBox(height: 8),
           if (_error != null)
             Card(
@@ -588,7 +604,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
                   builder: (ctx, constraints) {
                     final mapWidth = constraints.maxWidth;
                     final mapHeight =
-                        _selectedSector == 'all' ? 500.0 : 420.0;
+                        _selectedSector == 'all' ? 500.0 : 380.0;
                     final sectorRects = computeSquarifiedTreemap<MarketMapSector>(
                       [
                         for (final sec in visibleSectors)
@@ -645,7 +661,320 @@ class _MarketMapTabState extends State<MarketMapTab> {
                 ),
             ],
           ),
+          if (majorStocks.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _buildMajorStocksCard(
+              theme,
+              cs,
+              selectedSectorObj,
+              majorStocks,
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  List<({MarketMapStock stock, MarketMapSector sector})> _computeMajorStocks(
+    List<MarketMapSector> visibleSectors,
+  ) {
+    final flat = <({MarketMapStock stock, MarketMapSector sector})>[];
+    for (final sec in visibleSectors) {
+      for (final s in sec.items) {
+        flat.add((stock: s, sector: sec));
+      }
+    }
+    flat.sort((a, b) {
+      if (_leaderSort == 'gainers') {
+        final pa = a.stock.changePercent ?? -double.infinity;
+        final pb = b.stock.changePercent ?? -double.infinity;
+        final cmp = pb.compareTo(pa);
+        if (cmp != 0) return cmp;
+      } else if (_leaderSort == 'losers') {
+        final pa = a.stock.changePercent ?? double.infinity;
+        final pb = b.stock.changePercent ?? double.infinity;
+        final cmp = pa.compareTo(pb);
+        if (cmp != 0) return cmp;
+      }
+      return b.stock.weight.compareTo(a.stock.weight);
+    });
+    return _selectedSector != 'all' ? flat : flat.take(12).toList();
+  }
+
+  Widget _buildSelectedSectorQuickLeaders(
+    ThemeData theme,
+    ColorScheme cs,
+    MarketMapSector sector,
+    Color posColor,
+    Color negColor,
+  ) {
+    final leaders = List<MarketMapStock>.of(sector.items)
+      ..sort((a, b) => b.weight.compareTo(a.weight));
+    final top = leaders.take(6).toList();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cs.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${sector.label} 대표 대형주',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _selectedSector = 'all'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(0, 26),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text('전체 섹터', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final s in top)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => widget.onSelectSymbol(s.symbol),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: cs.surface,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: cs.outlineVariant),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              s.symbol,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _formatSignedPct(s.changePercent),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: (s.changePercent ?? 0) > 0
+                                    ? posColor
+                                    : (s.changePercent ?? 0) < 0
+                                        ? negColor
+                                        : cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMajorStocksCard(
+    ThemeData theme,
+    ColorScheme cs,
+    MarketMapSector? selectedSectorObj,
+    List<({MarketMapStock stock, MarketMapSector sector})> majorStocks,
+  ) {
+    final title = selectedSectorObj != null
+        ? '${selectedSectorObj.label} 주요 종목 등락률'
+        : '시가총액 상위 대형주 등락률';
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        '${majorStocks.length}종목 · 탭하면 차트로 이동',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  style: SegmentedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    textStyle: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  segments: const [
+                    ButtonSegment(value: 'cap', label: Text('시총순')),
+                    ButtonSegment(value: 'gainers', label: Text('상승')),
+                    ButtonSegment(value: 'losers', label: Text('하락')),
+                  ],
+                  selected: {_leaderSort},
+                  onSelectionChanged: (sel) =>
+                      setState(() => _leaderSort = sel.first),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (int i = 0; i < majorStocks.length; i++) ...[
+              if (i > 0) Divider(height: 1, color: cs.outlineVariant),
+              Builder(
+                builder: (_) {
+                  final entry = majorStocks[i];
+                  final s = entry.stock;
+                  final sec = entry.sector;
+                  final capText = s.marketCap != null && s.marketCap! > 0
+                      ? _formatMarketCap(s.marketCap)
+                      : '\$${s.weight.round()}B';
+                  final badgeBg = heatmapColorForChange(
+                    s.changePercent,
+                    koreanStyle: _koreanColors,
+                  );
+                  return InkWell(
+                    onTap: () => widget.onSelectSymbol(s.symbol),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 24,
+                            child: Text(
+                              '${i + 1}',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      s.symbol,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      capText,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  '${s.name} · ${selectedSectorObj != null ? s.industry : sec.label}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                s.lastPrice != null
+                                    ? formatMoney(s.lastPrice!, 'USD')
+                                    : '-',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: badgeBg,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  _formatSignedPct(s.changePercent),
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
