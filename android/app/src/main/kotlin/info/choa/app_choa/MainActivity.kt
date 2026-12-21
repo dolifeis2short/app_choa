@@ -42,23 +42,27 @@ class MainActivity : FlutterFragmentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private lateinit var healthPermissionLauncher: ActivityResultLauncher<Set<String>>
+    private var healthPermissionLauncher: ActivityResultLauncher<Set<String>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        healthPermissionLauncher = registerForActivityResult(
-            PermissionController.createRequestPermissionResultContract()
-        ) { _ ->
-            val callback = pendingHealthPermissionResult
-            pendingHealthPermissionResult = null
-            if (callback != null) {
-                activityScope.launch {
-                    val status = withContext(Dispatchers.IO) {
-                        HealthConnectManager.getStatusMap(applicationContext)
+        healthPermissionLauncher = try {
+            registerForActivityResult(
+                PermissionController.createRequestPermissionResultContract()
+            ) { _ ->
+                val callback = pendingHealthPermissionResult
+                pendingHealthPermissionResult = null
+                if (callback != null) {
+                    activityScope.launch {
+                        val status = withContext(Dispatchers.IO) {
+                            HealthConnectManager.getStatusMap(applicationContext)
+                        }
+                        callback.success(status)
                     }
-                    callback.success(status)
                 }
             }
+        } catch (_: Throwable) {
+            null
         }
         handleIncomingShareIntent(intent, notifyFlutter = false)
     }
@@ -209,10 +213,15 @@ class MainActivity : FlutterFragmentActivity() {
                             result.error("BUSY", "이미 Health Connect 권한 요청이 진행 중입니다.", null)
                             return@setMethodCallHandler
                         }
+                        val launcher = healthPermissionLauncher
+                        if (launcher == null) {
+                            result.error("UNAVAILABLE", "이 기기에서 Health Connect 권한 요청기를 초기화할 수 없습니다.", null)
+                            return@setMethodCallHandler
+                        }
                         try {
                             pendingHealthPermissionResult = result
                             val perms = HealthConnectManager.getRequestablePermissions(applicationContext)
-                            healthPermissionLauncher.launch(perms)
+                            launcher.launch(perms)
                         } catch (e: Exception) {
                             pendingHealthPermissionResult = null
                             result.error("LAUNCH_FAILED", e.message ?: "권한 화면을 열지 못했습니다.", null)
@@ -223,9 +232,14 @@ class MainActivity : FlutterFragmentActivity() {
                             result.error("BUSY", "이미 권한 요청이 진행 중입니다.", null)
                             return@setMethodCallHandler
                         }
+                        val launcher = healthPermissionLauncher
+                        if (launcher == null) {
+                            result.error("UNAVAILABLE", "이 기기에서 Health Connect 권한 요청기를 초기화할 수 없습니다.", null)
+                            return@setMethodCallHandler
+                        }
                         try {
                             pendingHealthPermissionResult = result
-                            healthPermissionLauncher.launch(
+                            launcher.launch(
                                 setOf(androidx.health.connect.client.permission.HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
                             )
                         } catch (e: Exception) {
