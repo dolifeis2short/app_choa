@@ -49,6 +49,7 @@ class _HomeTabState extends State<HomeTab> {
   bool _dbConfigured = false;
   bool _dbConnected = false;
   List<String> _dbSchemas = const [];
+  AgentGoogleStatusData _googleStatus = const AgentGoogleStatusData();
   String _customSystemPrompt = '';
   bool _configured = true;
   bool _statusLoaded = false;
@@ -137,6 +138,7 @@ class _HomeTabState extends State<HomeTab> {
         _dbConfigured = status.dbConfigured;
         _dbConnected = status.dbConnected;
         _dbSchemas = status.dbSchemas;
+        _googleStatus = status.google;
         _defaultModel = status.defaultModel;
         if (status.models.isNotEmpty) {
           _models = status.models;
@@ -386,6 +388,7 @@ class _HomeTabState extends State<HomeTab> {
       context: context,
       isScrollControlled: true,
       builder: (ctx) => _AgentSettingsSheet(
+        api: widget.api,
         models: _models,
         defaultModel: _defaultModel,
         initialModel: _selectedModel,
@@ -394,6 +397,12 @@ class _HomeTabState extends State<HomeTab> {
         dbConfigured: _dbConfigured,
         dbConnected: _dbConnected,
         dbSchemas: _dbSchemas,
+        initialGoogleStatus: _googleStatus,
+        onGoogleStatusChanged: (next) {
+          if (mounted) {
+            setState(() => _googleStatus = next);
+          }
+        },
         initialSystemPrompt: _customSystemPrompt,
       ),
     );
@@ -665,6 +674,39 @@ class _HomeTabState extends State<HomeTab> {
                                     fontSize: 13,
                                     fontWeight: FontWeight.w700,
                                     color: cs.onPrimaryContainer,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (_dbToolsEnabled && _googleStatus.connected)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.tertiaryContainer.withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.mail_outline_rounded,
+                                  size: 15,
+                                  color: cs.tertiary,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Gmail·Drive',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: cs.onTertiaryContainer,
                                   ),
                                 ),
                               ],
@@ -1087,6 +1129,7 @@ class _AgentSettingsResult {
 
 class _AgentSettingsSheet extends StatefulWidget {
   const _AgentSettingsSheet({
+    required this.api,
     required this.models,
     required this.defaultModel,
     required this.initialModel,
@@ -1095,9 +1138,12 @@ class _AgentSettingsSheet extends StatefulWidget {
     required this.dbConfigured,
     required this.dbConnected,
     required this.dbSchemas,
+    required this.initialGoogleStatus,
+    required this.onGoogleStatusChanged,
     required this.initialSystemPrompt,
   });
 
+  final ChoaApiClient api;
   final List<AgentModelOption> models;
   final String defaultModel;
   final String initialModel;
@@ -1106,31 +1152,155 @@ class _AgentSettingsSheet extends StatefulWidget {
   final bool dbConfigured;
   final bool dbConnected;
   final List<String> dbSchemas;
+  final AgentGoogleStatusData initialGoogleStatus;
+  final ValueChanged<AgentGoogleStatusData> onGoogleStatusChanged;
   final String initialSystemPrompt;
 
   @override
   State<_AgentSettingsSheet> createState() => _AgentSettingsSheetState();
 }
 
-class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
+class _AgentSettingsSheetState extends State<_AgentSettingsSheet>
+    with WidgetsBindingObserver {
   late String _model;
   late bool _webSearch;
   late bool _dbTools;
+  late AgentGoogleStatusData _googleStatus;
+  bool _googleBusy = false;
+  String? _googleNotice;
   late TextEditingController _promptCtrl;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _model = widget.initialModel;
     _webSearch = widget.initialWebSearch;
     _dbTools = widget.initialDbTools;
+    _googleStatus = widget.initialGoogleStatus;
     _promptCtrl = TextEditingController(text: widget.initialSystemPrompt);
+    _refreshGoogleStatus(silent: true);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _promptCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshGoogleStatus(silent: true);
+    }
+  }
+
+  Future<void> _refreshGoogleStatus({bool silent = false}) async {
+    if (!silent && mounted) {
+      setState(() {
+        _googleBusy = true;
+        _googleNotice = null;
+      });
+    }
+    try {
+      final next = await widget.api.getAgentGoogleStatus();
+      if (!mounted) return;
+      setState(() => _googleStatus = next);
+      widget.onGoogleStatusChanged(next);
+    } catch (e) {
+      if (!silent && mounted) {
+        setState(() => _googleNotice = 'Google 연동 상태 확인 실패: $e');
+      }
+    } finally {
+      if (!silent && mounted) {
+        setState(() => _googleBusy = false);
+      }
+    }
+  }
+
+  Future<void> _connectGoogle() async {
+    if (_googleBusy) return;
+    setState(() {
+      _googleBusy = true;
+      _googleNotice = null;
+    });
+    try {
+      final authUrl = await widget.api.getAgentGoogleAuthUrl();
+      final uri = Uri.tryParse(authUrl);
+      if (uri == null) {
+        throw const ChoaApiException(
+          statusCode: 500,
+          message: '유효하지 않은 Google 인증 URL입니다.',
+        );
+      }
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!mounted) return;
+      if (launched) {
+        setState(() {
+          _googleNotice = '브라우저에서 Google 로그인을 완료한 뒤 앱으로 돌아오면 자동으로 반영됩니다.';
+        });
+      } else {
+        setState(() {
+          _googleNotice = '외부 브라우저를 열지 못했습니다.';
+        });
+      }
+    } on ChoaApiException catch (e) {
+      if (mounted) {
+        setState(() => _googleNotice = e.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _googleNotice = 'Google 연결을 시작하지 못했습니다.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _googleBusy = false);
+      }
+    }
+  }
+
+  Future<void> _disconnectGoogle() async {
+    if (_googleBusy) return;
+    setState(() {
+      _googleBusy = true;
+      _googleNotice = null;
+    });
+    try {
+      final next = await widget.api.disconnectAgentGoogle();
+      if (!mounted) return;
+      setState(() {
+        _googleStatus = next;
+        _googleNotice = 'Google 계정 연결을 해제했습니다.';
+      });
+      widget.onGoogleStatusChanged(next);
+    } on ChoaApiException catch (e) {
+      if (mounted) {
+        setState(() => _googleNotice = e.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _googleNotice = 'Google 연결 해제 중 오류가 발생했습니다.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _googleBusy = false);
+      }
+    }
+  }
+
+  String _googleStatusText() {
+    if (_googleStatus.connected) {
+      final label = _googleStatus.email ?? 'Google 계정';
+      return '● 연결됨 ($label) · Gmail · Drive';
+    }
+    if (_googleStatus.configured) {
+      return '○ 미연결 — 연결 후 Gmail · Drive 실시간 조회 가능';
+    }
+    return '○ 설정 필요 — ${_googleStatus.missingReason ?? "public.app_settings 확인 필요"}';
   }
 
   String _dbStatusText() {
@@ -1321,6 +1491,110 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet> {
                           ),
                           contentPadding:
                               const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Material(
+                        color: cs.surfaceContainerHighest
+                            .withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      'Google 연동 (Gmail · Drive)',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '연동 상태 새로고침',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: _googleBusy
+                                        ? null
+                                        : () => _refreshGoogleStatus(),
+                                    icon: const Icon(
+                                      Icons.refresh_rounded,
+                                      size: 18,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                'Choa AI가 내 Gmail 메일과 Google Drive 문서를 실시간으로 검색·읽기·요약합니다.',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _googleStatusText(),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: _googleStatus.connected
+                                      ? cs.primary
+                                      : cs.onSurfaceVariant,
+                                ),
+                              ),
+                              if (_googleNotice != null) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  _googleNotice!,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: cs.tertiary,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  if (_googleStatus.connected)
+                                    OutlinedButton.icon(
+                                      onPressed: _googleBusy
+                                          ? null
+                                          : _connectGoogle,
+                                      icon: const Icon(
+                                        Icons.sync_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('계정 다시 연결'),
+                                    )
+                                  else
+                                    FilledButton.icon(
+                                      onPressed:
+                                          (_googleBusy ||
+                                                  !_googleStatus.configured)
+                                              ? null
+                                              : _connectGoogle,
+                                      icon: const Icon(
+                                        Icons.link_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Google 계정 연결'),
+                                    ),
+                                  if (_googleStatus.connected)
+                                    TextButton(
+                                      onPressed: _googleBusy
+                                          ? null
+                                          : _disconnectGoogle,
+                                      child: const Text('연결 해제'),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: 12),

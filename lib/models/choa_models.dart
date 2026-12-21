@@ -943,6 +943,34 @@ class AgentModelOption {
   }
 }
 
+class AgentGoogleStatusData {
+  const AgentGoogleStatusData({
+    this.configured = false,
+    this.connected = false,
+    this.email,
+    this.missingReason,
+    this.redirectUri = '',
+  });
+
+  final bool configured;
+  final bool connected;
+  final String? email;
+  final String? missingReason;
+  final String redirectUri;
+
+  factory AgentGoogleStatusData.fromJson(Map<String, dynamic> json) {
+    final rawEmail = (json['email'] ?? '').toString().trim();
+    final rawReason = (json['missingReason'] ?? '').toString().trim();
+    return AgentGoogleStatusData(
+      configured: json['configured'] == true,
+      connected: json['connected'] == true,
+      email: rawEmail.isEmpty ? null : rawEmail,
+      missingReason: rawReason.isEmpty ? null : rawReason,
+      redirectUri: (json['redirectUri'] ?? '').toString().trim(),
+    );
+  }
+}
+
 class AgentStatusData {
   const AgentStatusData({
     required this.configured,
@@ -952,6 +980,7 @@ class AgentStatusData {
     this.dbConnected = false,
     this.dbSchemas = const [],
     this.stockApiEnabled = false,
+    this.google = const AgentGoogleStatusData(),
   });
 
   final bool configured;
@@ -961,6 +990,7 @@ class AgentStatusData {
   final bool dbConnected;
   final List<String> dbSchemas;
   final bool stockApiEnabled;
+  final AgentGoogleStatusData google;
 
   factory AgentStatusData.fromJson(Map<String, dynamic> json) {
     final raw = (json['models'] as List<dynamic>?) ?? const [];
@@ -979,6 +1009,7 @@ class AgentStatusData {
             ? rawDefault
             : models.first.id;
     final rawSchemas = (json['dbSchemas'] as List<dynamic>?) ?? const [];
+    final rawGoogle = json['google'];
     return AgentStatusData(
       configured: json['configured'] == true,
       defaultModel: defaultModel,
@@ -990,6 +1021,9 @@ class AgentStatusData {
           .where((e) => e.isNotEmpty)
           .toList(),
       stockApiEnabled: json['stockApiEnabled'] == true,
+      google: rawGoogle is Map<String, dynamic>
+          ? AgentGoogleStatusData.fromJson(rawGoogle)
+          : const AgentGoogleStatusData(),
     );
   }
 }

@@ -693,6 +693,41 @@ class ChoaApiClient {
     return AgentStatusData.fromJson(json);
   }
 
+  Future<AgentGoogleStatusData> getAgentGoogleStatus() async {
+    final json = await _requestJson(
+      'GET',
+      '/api/agent/google/status',
+      usePortalHost: true,
+    );
+    return AgentGoogleStatusData.fromJson(json);
+  }
+
+  Future<String> getAgentGoogleAuthUrl() async {
+    final json = await _requestJson(
+      'GET',
+      '/api/agent/google/auth',
+      query: const {'source': 'app', 'format': 'json'},
+      usePortalHost: true,
+    );
+    final url = (json['authUrl'] ?? '').toString().trim();
+    if (url.isEmpty) {
+      throw ChoaApiException(
+        statusCode: 503,
+        message: (json['message'] ?? 'Google 인증 URL을 생성하지 못했습니다.').toString(),
+      );
+    }
+    return url;
+  }
+
+  Future<AgentGoogleStatusData> disconnectAgentGoogle() async {
+    final json = await _requestJson(
+      'POST',
+      '/api/agent/google/disconnect',
+      usePortalHost: true,
+    );
+    return AgentGoogleStatusData.fromJson(json);
+  }
+
   Stream<AgentStreamEvent> streamAgentChat({
     required List<AgentChatMessage> messages,
     String? model,
