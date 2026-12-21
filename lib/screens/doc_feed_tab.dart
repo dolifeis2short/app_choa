@@ -127,7 +127,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     );
   }
 
-  DateTime _resolvePillWindowStart({int count = 7}) {
+  DateTime _resolvePillWindowStart({int count = 5}) {
     final today = _todayKst();
     final span = count - 1;
     final defaultStart = today.subtract(Duration(days: span));
@@ -174,7 +174,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     return nextStart;
   }
 
-  List<DateTime> _recentDaysKst({int count = 7}) {
+  List<DateTime> _recentDaysKst({int count = 5}) {
     final start = _resolvePillWindowStart(count: count);
     return List<DateTime>.generate(
       count,
@@ -196,29 +196,25 @@ class _DocFeedTabState extends State<DocFeedTab> {
   }
 
   String _dateLabel() {
-    if (_activePreset == '1d' && _dateFrom.isNotEmpty) {
-      return '1일 · $_dateFrom';
-    }
-    if (_activePreset == '7d' && _dateFrom.isNotEmpty && _dateTo.isNotEmpty) {
-      return '1주일 (${_dateFrom.substring(5)}~${_dateTo.substring(5)})';
-    }
-    if (_activePreset == '1m' && _dateFrom.isNotEmpty && _dateTo.isNotEmpty) {
-      return '1달 (${_dateFrom.substring(5)}~${_dateTo.substring(5)})';
-    }
+    if (_activePreset == '1d') return '1일';
+    if (_activePreset == '7d') return '1주일';
+    if (_activePreset == '1m') return '1달';
     if (_dateFrom.isNotEmpty || _dateTo.isNotEmpty) {
       if (_dateFrom.isNotEmpty && _dateTo.isNotEmpty) {
         return _dateFrom == _dateTo
-            ? _dateFrom
-            : '${_dateFrom.substring(5)} ~ ${_dateTo.substring(5)}';
+            ? _dateFrom.substring(5)
+            : '${_dateFrom.substring(5)}~${_dateTo.substring(5)}';
       }
-      return _dateFrom.isNotEmpty ? '$_dateFrom ~' : '~ $_dateTo';
+      return _dateFrom.isNotEmpty
+          ? '${_dateFrom.substring(5)}~'
+          : '~${_dateTo.substring(5)}';
     }
     if (RegExp(r'^\d{4}-\d{2}$').hasMatch(_selectedMonth)) {
       final parts = _selectedMonth.split('-');
       final m = int.tryParse(parts[1]) ?? 1;
-      return '${parts[0]}년 $m월';
+      return '${parts[0].substring(2)}.$m월';
     }
-    return '전체 기간';
+    return '전체';
   }
 
   void _applyPreset(String preset) {
@@ -845,7 +841,6 @@ class _DocFeedTabState extends State<DocFeedTab> {
     final cs = theme.colorScheme;
     final data = _data;
     final items = data?.items ?? const <DocPostItem>[];
-    final totalFiltered = data?.effectiveTotal ?? items.length;
     final totalPages = data?.totalPages ?? 1;
     final hasPagination = data != null && totalPages > 1;
     final categories = <String>[
@@ -1158,32 +1153,6 @@ class _DocFeedTabState extends State<DocFeedTab> {
                   selected: true,
                   visualDensity: VisualDensity.compact,
                   onDeleted: widget.onClearTag,
-                ),
-              ],
-              if (data != null) ...[
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        totalPages > 1
-                            ? '총 $totalFiltered개의 글 · ${data.page}/$totalPages 페이지 (전체 ${data.totalAll})'
-                            : '$totalFiltered개의 글 (전체 ${data.totalAll})',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '최대 $_pageSize개/페이지',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ],
