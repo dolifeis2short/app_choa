@@ -2578,6 +2578,68 @@ void main() {
       expect(mealX, lessThan(incomeX));
     },
   );
+
+  testWidgets(
+    'Top service switcher opens work.choa.info basic workspace page cleanly',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+        'choa_last_username': 'choadev',
+      });
+
+      final seenHosts = <String, String>{};
+      final baseMock = _createMockHttpClient(seenHosts: seenHosts);
+      final mockClient = MockClient((http.Request req) async {
+        if (req.url.path == '/api/me') {
+          return http.Response(
+            jsonEncode({
+              'authenticated': true,
+              'username': 'choadev',
+              'displayName': '초아',
+              'tokenPreview': 'mock_tok..._123',
+              'expiresAt': '2026-12-22T00:00:00Z',
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/work/status') {
+          seenHosts['/api/work/status'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'service': 'work.choa.info',
+              'schema': 'work',
+              'stage': 'foundation',
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return baseMock.send(req).then(http.Response.fromStream);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(ChoaApp(api: api));
+      await tester.pumpAndSettle();
+
+      // Tap Work pill in top service switcher
+      expect(find.text('Work'), findsOneWidget);
+      await tester.tap(find.text('Work'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('work.choa.info'), findsOneWidget);
+      expect(find.text('Choa Work'), findsOneWidget);
+      expect(find.text('업무 공간이 준비되었습니다'), findsOneWidget);
+      expect(find.text('● 정상 연결'), findsOneWidget);
+      expect(seenHosts['/api/work/status'], 'work.choa.info');
+    },
+  );
 }
 
 

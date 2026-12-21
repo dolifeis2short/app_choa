@@ -29,8 +29,8 @@ class ChoaApiException implements Exception {
 }
 
 /// REST API client for choa.info (portal auth), stock.choa.info (stock APIs),
-/// fin.choa.info (personal ledger APIs), and doc.choa.info (memo & blog APIs)
-/// with shared CHOA_SESSION_TOKEN cookie.
+/// fin.choa.info (personal ledger APIs), doc.choa.info (memo & blog APIs),
+/// and work.choa.info (workspace APIs) with shared CHOA_SESSION_TOKEN cookie.
 class ChoaApiClient {
   ChoaApiClient({
     String? baseUrl,
@@ -38,6 +38,7 @@ class ChoaApiClient {
     String? stockBaseUrl,
     String? finBaseUrl,
     String? docBaseUrl,
+    String? workBaseUrl,
     http.Client? httpClient,
     this.streamClientFactory,
   })  : _portalBaseUrl = _stripTrailingSlash(
@@ -48,6 +49,8 @@ class ChoaApiClient {
             finBaseUrl ?? baseUrl ?? AppConfig.finBaseUrl),
         _docBaseUrl = _stripTrailingSlash(
             docBaseUrl ?? baseUrl ?? AppConfig.docBaseUrl),
+        _workBaseUrl = _stripTrailingSlash(
+            workBaseUrl ?? baseUrl ?? AppConfig.workBaseUrl),
         _http = httpClient ?? http.Client();
 
   static String _stripTrailingSlash(String url) =>
@@ -60,6 +63,7 @@ class ChoaApiClient {
   final String _stockBaseUrl;
   final String _finBaseUrl;
   final String _docBaseUrl;
+  final String _workBaseUrl;
   final http.Client _http;
   final http.Client Function()? streamClientFactory;
 
@@ -70,6 +74,7 @@ class ChoaApiClient {
   void Function()? onUnauthorized;
 
   String get docBaseUrl => _docBaseUrl;
+  String get workBaseUrl => _workBaseUrl;
   String? get lastUsername => _lastUsername;
   String? get sessionToken => _sessionToken;
   bool get hasSessionToken => _sessionToken != null && _sessionToken!.isNotEmpty;
@@ -137,12 +142,15 @@ class ChoaApiClient {
     bool usePortalHost = false,
     bool useFinHost = false,
     bool useDocHost = false,
+    bool useWorkHost = false,
   ]) {
-    final hostBase = useDocHost
-        ? _docBaseUrl
-        : useFinHost
-            ? _finBaseUrl
-            : (usePortalHost ? _portalBaseUrl : _stockBaseUrl);
+    final hostBase = useWorkHost
+        ? _workBaseUrl
+        : useDocHost
+            ? _docBaseUrl
+            : useFinHost
+                ? _finBaseUrl
+                : (usePortalHost ? _portalBaseUrl : _stockBaseUrl);
     final parsed = Uri.parse('$hostBase$path');
     if (queryParameters == null || queryParameters.isEmpty) return parsed;
     return parsed.replace(queryParameters: queryParameters);
@@ -157,10 +165,12 @@ class ChoaApiClient {
     bool usePortalHost = false,
     bool useFinHost = false,
     bool useDocHost = false,
+    bool useWorkHost = false,
     Duration? timeout,
   }) async {
     await init();
-    final uri = _uri(path, query, usePortalHost, useFinHost, useDocHost);
+    final uri =
+        _uri(path, query, usePortalHost, useFinHost, useDocHost, useWorkHost);
     final headers = _buildHeaders(jsonBody: body != null);
     final effectiveTimeout = timeout ?? AppConfig.requestTimeout;
 
@@ -1650,6 +1660,16 @@ class ChoaApiClient {
       useDocHost: true,
     );
     return DocCategoryDeleteResult.fromJson(json);
+  }
+
+  Future<Map<String, dynamic>> getWorkStatus() async {
+    return _requestJson(
+      'GET',
+      '/api/work/status',
+      useWorkHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 6),
+    );
   }
 }
 

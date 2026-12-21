@@ -27,16 +27,18 @@ import 'orderbook_tab.dart';
 import 'portfolio_tab.dart';
 import 'service_webview_tab.dart';
 import 'watchlist_tab.dart';
+import 'work_home_tab.dart';
 
 enum ChoaService {
   home,
   stock,
   fin,
   doc,
+  work,
 }
 
-/// Unified choa.info 100% Native main shell with top service switcher (Home / Stock / Fin / Doc)
-/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (5 tabs), Fin (5 tabs), & Doc (4 tabs).
+/// Unified choa.info 100% Native main shell with top service switcher (Home / Stock / Fin / Doc / Work)
+/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (6 tabs), Fin (5 tabs), & Doc (4 tabs).
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({
     super.key,
@@ -243,6 +245,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
       return;
     }
 
+    if (_service == ChoaService.work) {
+      setState(() => _service = ChoaService.home);
+      return;
+    }
+
     if (_service == ChoaService.stock) {
       if (_stockTabIndex != 0) {
         setState(() => _stockTabIndex = 0);
@@ -276,6 +283,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       ChoaService.stock => 'stock.choa.info',
       ChoaService.fin => 'fin.choa.info',
       ChoaService.doc => 'doc.choa.info',
+      ChoaService.work => 'work.choa.info',
     };
   }
 
@@ -285,6 +293,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       ChoaService.stock => const Color(0xFF2563EB),
       ChoaService.fin => const Color(0xFF16A34A),
       ChoaService.doc => const Color(0xFF7C3AED),
+      ChoaService.work => const Color(0xFFD97706),
     };
   }
 
@@ -599,11 +608,17 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 ),
               ],
             ),
+            WorkHomeTab(
+              api: widget.api,
+              isActive: _service == ChoaService.work,
+              onSelectService: _selectService,
+            ),
           ],
         ),
-        bottomNavigationBar: _service == ChoaService.home
-            ? null
-            : NavigationBarTheme(
+        bottomNavigationBar:
+            _service == ChoaService.home || _service == ChoaService.work
+                ? null
+                : NavigationBarTheme(
                 data: theme.navigationBarTheme.copyWith(
                   indicatorColor: accent.withValues(alpha: 0.14),
                   iconTheme: WidgetStateProperty.resolveWith((states) {
@@ -786,11 +801,17 @@ class _TopServiceSwitcherBar extends StatelessWidget {
         icon: Icons.menu_book_rounded,
         accent: Color(0xFF7C3AED),
       ),
+      (
+        service: ChoaService.work,
+        label: 'Work',
+        icon: Icons.work_outline_rounded,
+        accent: Color(0xFFD97706),
+      ),
     ];
 
     return Container(
       height: 50,
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
@@ -801,7 +822,7 @@ class _TopServiceSwitcherBar extends StatelessWidget {
       child: Row(
         children: [
           for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const SizedBox(width: 6),
+            if (i > 0) const SizedBox(width: 4),
             Expanded(
               child: _ServiceTabPill(
                 label: items[i].label,
@@ -854,15 +875,15 @@ class _ServiceTabPill extends StatelessWidget {
 
     return Material(
       color: bg,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(11),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(11),
         onTap: onTap,
         child: Container(
           height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(11),
             border: Border.all(
               color: selected
                   ? accent.withValues(alpha: 0.48)
@@ -872,15 +893,15 @@ class _ServiceTabPill extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 17.5, color: fg),
-              const SizedBox(width: 4),
+              Icon(icon, size: 15.5, color: fg),
+              const SizedBox(width: 3),
               Flexible(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13.5,
+                    fontSize: 12.2,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                     color: fg,
                   ),
