@@ -21,6 +21,7 @@ import androidx.health.connect.client.records.HeightRecord
 import androidx.health.connect.client.records.HydrationRecord
 import androidx.health.connect.client.records.NutritionRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
+import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
@@ -29,6 +30,7 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -44,16 +46,22 @@ import kotlin.math.roundToInt
 
 /**
  * Full-spectrum Android Jetpack Health Connect helper for Choa Me.
- * Reads ALL supported Garmin Connect & Samsung Health records:
- * steps, distance, floors, elevation, total/active calories, exercise sessions
- * (with per-session distance/calories/avg HR), speed, VO2 Max, sleep + stages
- * (deep/light/REM/awake), HR (min/avg/max), resting HR, HRV, SpO2, respiratory
- * rate, blood pressure, blood glucose, weight, body fat, height, BMR,
- * hydration, and nutrition.
+ *
+ * Source priority policy (Garmin-First):
+ *   1. Garmin Connect (`garmin`) — always prioritized because the watch is worn
+ *      continuously even when the phone is left behind.
+ *   2. Samsung Health (`samsung_health`) — automatic fallback ONLY for metrics
+ *      or dates where Garmin has no recorded data (e.g., BP, glucose, body scale).
+ *   3. Other Health Connect sources (`health_connect`).
+ *
+ * Overlapping workouts from lower-priority sources within ±15 minutes of a
+ * Garmin workout are deduplicated automatically.
  */
 object HealthConnectManager {
     private val KST_ZONE: ZoneId = ZoneId.of("Asia/Seoul")
     private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+    private val DEFAULT_GARMIN_ORIGIN = DataOrigin("com.garmin.android.apps.connectmobile")
+    private const val WORKOUT_OVERLAP_TOLERANCE_SEC = 15L * 60L
 
     val DATA_READ_PERMISSIONS: Set<String> = setOf(
         HealthPermission.getReadPermission(StepsRecord::class),
@@ -195,6 +203,25 @@ object HealthConnectManager {
         }
     }
 
+    /** Strict source priority: Garmin (1) > Samsung Health (2) > Other (3). */
+    private fun sourceRank(packageName: String?): Int {
+        return when (mapSource(packageName)) {
+            "garmin" -> 1
+            "samsung_health" -> 2
+            else -> 3
+        }
+    }
+
+    /**
+     * For a given date's records of a single metric, keep ONLY records from the
+     * highest-priority source present on that date (Garmin first, Samsung fallback).
+     */
+    private fun <T : Record> pickHighestPriorityRecords(records: List<T>): List<T> {
+        if (records.isEmpty()) return emptyList()
+        val bestRank = records.minOf { sourceRank(it.metadata.dataOrigin.packageName) }
+        return records.filter { sourceRank(it.metadata.dataOrigin.packageName) == bestRank }
+    }
+
     private fun mapExerciseType(type: Int): Pair<String, String> {
         return when (type) {
             ExerciseSessionRecord.EXERCISE_TYPE_RUNNING,
@@ -292,31 +319,76 @@ object HealthConnectManager {
             buckets.getOrPut(dateStr) { DailyBucket(date = dateStr) }
 
         val detectedSources = mutableSetOf<String>()
+        val garminOrigins = mutableSetOf<DataOrigin>(DEFAULT_GARMIN_ORIGIN)
         fun recordOrigin(bucket: DailyBucket, pkg: String?) {
             val src = mapSource(pkg)
             bucket.sources.add(src)
             detectedSources.add(src)
+            if (src == "garmin" && !pkg.isNullOrBlank()) {
+                garminOrigins.add(DataOrigin(pkg))
+            }
         }
 
-        // 1. Steps (deduplicated daily aggregate)
+        // Discover any Garmin DataOrigin package names from Steps/HR records first
         if (granted.contains(HealthPermission.getReadPermission(StepsRecord::class))) {
             try {
-                val stepBuckets = client.aggregateGroupByPeriod(
+                val allBuckets = client.aggregateGroupByPeriod(
                     AggregateGroupByPeriodRequest(
                         metrics = setOf(StepsRecord.COUNT_TOTAL),
                         timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
                         timeRangeSlicer = Period.ofDays(1),
                     )
                 )
-                for (b in stepBuckets) {
+                for (b in allBuckets) {
+                    for (origin in b.result.dataOrigins) {
+                        if (mapSource(origin.packageName) == "garmin") {
+                            garminOrigins.add(origin)
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // 1. Steps — Garmin-only aggregate FIRST, fallback to other sources ONLY for days without Garmin steps
+        if (granted.contains(HealthPermission.getReadPermission(StepsRecord::class))) {
+            val garminStepDates = mutableSetOf<String>()
+            try {
+                val gBuckets = client.aggregateGroupByPeriod(
+                    AggregateGroupByPeriodRequest(
+                        metrics = setOf(StepsRecord.COUNT_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
+                        timeRangeSlicer = Period.ofDays(1),
+                        dataOriginFilter = garminOrigins,
+                    )
+                )
+                for (b in gBuckets) {
                     val count = b.result[StepsRecord.COUNT_TOTAL]?.toInt()
                     if (count != null && count > 0) {
                         val d = b.startTime.toLocalDate().format(DATE_FMT)
                         val bucket = bucketOf(d)
                         bucket.steps = count
-                        for (origin in b.result.dataOrigins) {
-                            recordOrigin(bucket, origin.packageName)
-                        }
+                        garminStepDates.add(d)
+                        recordOrigin(bucket, DEFAULT_GARMIN_ORIGIN.packageName)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            try {
+                val fallbackBuckets = client.aggregateGroupByPeriod(
+                    AggregateGroupByPeriodRequest(
+                        metrics = setOf(StepsRecord.COUNT_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
+                        timeRangeSlicer = Period.ofDays(1),
+                    )
+                )
+                for (b in fallbackBuckets) {
+                    val d = b.startTime.toLocalDate().format(DATE_FMT)
+                    if (garminStepDates.contains(d)) continue
+                    val count = b.result[StepsRecord.COUNT_TOTAL]?.toInt()
+                    if (count != null && count > 0) {
+                        val bucket = bucketOf(d)
+                        bucket.steps = count
+                        for (origin in b.result.dataOrigins) recordOrigin(bucket, origin.packageName)
                     }
                 }
             } catch (_: Exception) {
@@ -324,30 +396,58 @@ object HealthConnectManager {
                     val resp = client.readRecords(
                         ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                     )
-                    for (r in resp.records) {
-                        val d = r.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                        val bucket = bucketOf(d)
-                        bucket.steps = (bucket.steps ?: 0) + r.count.toInt()
-                        recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                    }
+                    resp.records.groupBy { it.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                        .forEach { (d, dayRecs) ->
+                            if (garminStepDates.contains(d)) return@forEach
+                            val preferred = pickHighestPriorityRecords(dayRecs)
+                            val sum = preferred.sumOf { it.count.toInt() }
+                            if (sum > 0) {
+                                val bucket = bucketOf(d)
+                                bucket.steps = sum
+                                preferred.forEach { recordOrigin(bucket, it.metadata.dataOrigin.packageName) }
+                            }
+                        }
                 } catch (_: Exception) {}
             }
         }
 
-        // 2. Distance (deduplicated daily aggregate)
+        // 2. Distance — Garmin-only FIRST, fallback ONLY on days without Garmin distance
         if (granted.contains(HealthPermission.getReadPermission(DistanceRecord::class))) {
+            val garminDistDates = mutableSetOf<String>()
             try {
-                val distBuckets = client.aggregateGroupByPeriod(
+                val gBuckets = client.aggregateGroupByPeriod(
+                    AggregateGroupByPeriodRequest(
+                        metrics = setOf(DistanceRecord.DISTANCE_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
+                        timeRangeSlicer = Period.ofDays(1),
+                        dataOriginFilter = garminOrigins,
+                    )
+                )
+                for (b in gBuckets) {
+                    val km = b.result[DistanceRecord.DISTANCE_TOTAL]?.inKilometers
+                    if (km != null && km > 0.0) {
+                        val d = b.startTime.toLocalDate().format(DATE_FMT)
+                        val bucket = bucketOf(d)
+                        bucket.distanceKm = km
+                        garminDistDates.add(d)
+                        recordOrigin(bucket, DEFAULT_GARMIN_ORIGIN.packageName)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            try {
+                val fallbackBuckets = client.aggregateGroupByPeriod(
                     AggregateGroupByPeriodRequest(
                         metrics = setOf(DistanceRecord.DISTANCE_TOTAL),
                         timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
                         timeRangeSlicer = Period.ofDays(1),
                     )
                 )
-                for (b in distBuckets) {
+                for (b in fallbackBuckets) {
+                    val d = b.startTime.toLocalDate().format(DATE_FMT)
+                    if (garminDistDates.contains(d)) continue
                     val km = b.result[DistanceRecord.DISTANCE_TOTAL]?.inKilometers
                     if (km != null && km > 0.0) {
-                        val d = b.startTime.toLocalDate().format(DATE_FMT)
                         val bucket = bucketOf(d)
                         bucket.distanceKm = km
                         for (origin in b.result.dataOrigins) recordOrigin(bucket, origin.packageName)
@@ -356,18 +456,19 @@ object HealthConnectManager {
             } catch (_: Exception) {}
         }
 
-        // 3. Floors Climbed & Elevation Gained (Garmin Watch!)
+        // 3. Floors Climbed & Elevation Gained (Garmin priority per day)
         if (granted.contains(HealthPermission.getReadPermission(FloorsClimbedRecord::class))) {
             try {
                 val resp = client.readRecords(
                     ReadRecordsRequest(FloorsClimbedRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    val d = r.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.floorsClimbed += r.floors
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        bucket.floorsClimbed = preferred.sumOf { it.floors }
+                        preferred.forEach { recordOrigin(bucket, it.metadata.dataOrigin.packageName) }
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(ElevationGainedRecord::class))) {
@@ -375,29 +476,53 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(ElevationGainedRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    val d = r.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.elevationGainedM += r.elevation.inMeters
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        bucket.elevationGainedM = preferred.sumOf { it.elevation.inMeters }
+                        preferred.forEach { recordOrigin(bucket, it.metadata.dataOrigin.packageName) }
+                    }
             } catch (_: Exception) {}
         }
 
-        // 4. Active & Total Calories (deduplicated daily aggregate)
+        // 4. Active & Total Calories — Garmin-only FIRST, fallback on missing dates
         if (granted.contains(HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class))) {
+            val garminActiveCalDates = mutableSetOf<String>()
             try {
-                val calBuckets = client.aggregateGroupByPeriod(
+                val gBuckets = client.aggregateGroupByPeriod(
+                    AggregateGroupByPeriodRequest(
+                        metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
+                        timeRangeSlicer = Period.ofDays(1),
+                        dataOriginFilter = garminOrigins,
+                    )
+                )
+                for (b in gBuckets) {
+                    val kcal = b.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+                    if (kcal != null && kcal > 0.0) {
+                        val d = b.startTime.toLocalDate().format(DATE_FMT)
+                        val bucket = bucketOf(d)
+                        bucket.activeKcal = kcal
+                        garminActiveCalDates.add(d)
+                        recordOrigin(bucket, DEFAULT_GARMIN_ORIGIN.packageName)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            try {
+                val fallbackBuckets = client.aggregateGroupByPeriod(
                     AggregateGroupByPeriodRequest(
                         metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
                         timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
                         timeRangeSlicer = Period.ofDays(1),
                     )
                 )
-                for (b in calBuckets) {
+                for (b in fallbackBuckets) {
+                    val d = b.startTime.toLocalDate().format(DATE_FMT)
+                    if (garminActiveCalDates.contains(d)) continue
                     val kcal = b.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
                     if (kcal != null && kcal > 0.0) {
-                        val d = b.startTime.toLocalDate().format(DATE_FMT)
                         val bucket = bucketOf(d)
                         bucket.activeKcal = kcal
                         for (origin in b.result.dataOrigins) recordOrigin(bucket, origin.packageName)
@@ -406,18 +531,41 @@ object HealthConnectManager {
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class))) {
+            val garminTotalCalDates = mutableSetOf<String>()
             try {
-                val calBuckets = client.aggregateGroupByPeriod(
+                val gBuckets = client.aggregateGroupByPeriod(
+                    AggregateGroupByPeriodRequest(
+                        metrics = setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
+                        timeRangeSlicer = Period.ofDays(1),
+                        dataOriginFilter = garminOrigins,
+                    )
+                )
+                for (b in gBuckets) {
+                    val kcal = b.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
+                    if (kcal != null && kcal > 0.0) {
+                        val d = b.startTime.toLocalDate().format(DATE_FMT)
+                        val bucket = bucketOf(d)
+                        bucket.totalKcal = kcal
+                        garminTotalCalDates.add(d)
+                        recordOrigin(bucket, DEFAULT_GARMIN_ORIGIN.packageName)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            try {
+                val fallbackBuckets = client.aggregateGroupByPeriod(
                     AggregateGroupByPeriodRequest(
                         metrics = setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL),
                         timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
                         timeRangeSlicer = Period.ofDays(1),
                     )
                 )
-                for (b in calBuckets) {
+                for (b in fallbackBuckets) {
+                    val d = b.startTime.toLocalDate().format(DATE_FMT)
+                    if (garminTotalCalDates.contains(d)) continue
                     val kcal = b.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
                     if (kcal != null && kcal > 0.0) {
-                        val d = b.startTime.toLocalDate().format(DATE_FMT)
                         val bucket = bucketOf(d)
                         bucket.totalKcal = kcal
                         for (origin in b.result.dataOrigins) recordOrigin(bucket, origin.packageName)
@@ -426,7 +574,7 @@ object HealthConnectManager {
             } catch (_: Exception) {}
         }
 
-        // 5. Sleep Sessions + Stages (Deep / Light / REM / Awake)
+        // 5. Sleep Sessions + Stages — strict Garmin priority per wake-up date (prevents double counting!)
         if (granted.contains(HealthPermission.getReadPermission(SleepSessionRecord::class))) {
             try {
                 val resp = client.readRecords(
@@ -435,42 +583,49 @@ object HealthConnectManager {
                         TimeRangeFilter.between(startInstant.minusSeconds(12 * 3600), endInstant),
                     )
                 )
-                for (r in resp.records) {
-                    val wakeDate = r.endTime.atZone(KST_ZONE).toLocalDate()
-                    if (wakeDate.isBefore(startDate)) continue
-                    val d = wakeDate.format(DATE_FMT)
-                    val mins = Duration.between(r.startTime, r.endTime).toMinutes().toInt()
-                    if (mins <= 0) continue
-                    val bucket = bucketOf(d)
-                    bucket.sleepMinutes = (bucket.sleepMinutes ?: 0) + mins
-                    for (stage in r.stages) {
-                        val sMin = Duration.between(stage.startTime, stage.endTime).toMinutes().toInt().coerceAtLeast(0)
-                        when (stage.stage) {
-                            SleepSessionRecord.STAGE_TYPE_DEEP -> bucket.sleepDeepMin += sMin
-                            SleepSessionRecord.STAGE_TYPE_LIGHT -> bucket.sleepLightMin += sMin
-                            SleepSessionRecord.STAGE_TYPE_REM -> bucket.sleepRemMin += sMin
-                            SleepSessionRecord.STAGE_TYPE_AWAKE,
-                            SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED -> bucket.sleepAwakeMin += sMin
+                resp.records
+                    .filter { !it.endTime.atZone(KST_ZONE).toLocalDate().isBefore(startDate) }
+                    .groupBy { it.endTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        for (r in preferred) {
+                            val mins = Duration.between(r.startTime, r.endTime).toMinutes().toInt()
+                            if (mins <= 0) continue
+                            bucket.sleepMinutes = (bucket.sleepMinutes ?: 0) + mins
+                            for (stage in r.stages) {
+                                val sMin = Duration.between(stage.startTime, stage.endTime)
+                                    .toMinutes().toInt().coerceAtLeast(0)
+                                when (stage.stage) {
+                                    SleepSessionRecord.STAGE_TYPE_DEEP -> bucket.sleepDeepMin += sMin
+                                    SleepSessionRecord.STAGE_TYPE_LIGHT -> bucket.sleepLightMin += sMin
+                                    SleepSessionRecord.STAGE_TYPE_REM -> bucket.sleepRemMin += sMin
+                                    SleepSessionRecord.STAGE_TYPE_AWAKE,
+                                    SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED -> bucket.sleepAwakeMin += sMin
+                                }
+                            }
+                            recordOrigin(bucket, r.metadata.dataOrigin.packageName)
                         }
                     }
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
             } catch (_: Exception) {}
         }
 
-        // 6. Heart Rate (avg/min/max), Resting HR, HRV, SpO2, Respiratory Rate, VO2 Max
+        // 6. Heart Rate (avg/min/max), Resting HR, HRV, SpO2, Respiratory Rate, VO2 Max — Garmin priority per day
         if (granted.contains(HealthPermission.getReadPermission(RestingHeartRateRecord::class))) {
             try {
                 val resp = client.readRecords(
                     ReadRecordsRequest(RestingHeartRateRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.restingHrSum += r.beatsPerMinute.toInt()
-                    bucket.restingHrCount += 1
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        for (r in preferred) {
+                            bucket.restingHrSum += r.beatsPerMinute.toInt()
+                            bucket.restingHrCount += 1
+                            recordOrigin(bucket, r.metadata.dataOrigin.packageName)
+                        }
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(HeartRateRecord::class))) {
@@ -478,19 +633,22 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(HeartRateRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    if (r.samples.isEmpty()) continue
-                    val d = r.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    for (s in r.samples) {
-                        val bpm = s.beatsPerMinute.toInt()
-                        bucket.hrSum += bpm
-                        bucket.hrCount += 1
-                        if (bucket.minHr == null || bpm < bucket.minHr!!) bucket.minHr = bpm
-                        if (bucket.maxHr == null || bpm > bucket.maxHr!!) bucket.maxHr = bpm
+                resp.records.groupBy { it.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        for (r in preferred) {
+                            if (r.samples.isEmpty()) continue
+                            for (s in r.samples) {
+                                val bpm = s.beatsPerMinute.toInt()
+                                bucket.hrSum += bpm
+                                bucket.hrCount += 1
+                                if (bucket.minHr == null || bpm < bucket.minHr!!) bucket.minHr = bpm
+                                if (bucket.maxHr == null || bpm > bucket.maxHr!!) bucket.maxHr = bpm
+                            }
+                            recordOrigin(bucket, r.metadata.dataOrigin.packageName)
+                        }
                     }
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class))) {
@@ -498,13 +656,16 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(HeartRateVariabilityRmssdRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.hrvSum += r.heartRateVariabilityMillis
-                    bucket.hrvCount += 1
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        for (r in preferred) {
+                            bucket.hrvSum += r.heartRateVariabilityMillis
+                            bucket.hrvCount += 1
+                            recordOrigin(bucket, r.metadata.dataOrigin.packageName)
+                        }
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(OxygenSaturationRecord::class))) {
@@ -512,13 +673,16 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(OxygenSaturationRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.spo2Sum += r.percentage.value
-                    bucket.spo2Count += 1
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        for (r in preferred) {
+                            bucket.spo2Sum += r.percentage.value
+                            bucket.spo2Count += 1
+                            recordOrigin(bucket, r.metadata.dataOrigin.packageName)
+                        }
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(RespiratoryRateRecord::class))) {
@@ -526,13 +690,16 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(RespiratoryRateRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.respSum += r.rate
-                    bucket.respCount += 1
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        for (r in preferred) {
+                            bucket.respSum += r.rate
+                            bucket.respCount += 1
+                            recordOrigin(bucket, r.metadata.dataOrigin.packageName)
+                        }
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(Vo2MaxRecord::class))) {
@@ -540,28 +707,31 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(Vo2MaxRecord::class, TimeRangeFilter.between(startInstant.minusSeconds(30L * 86400L), endInstant))
                 )
-                for (r in resp.records.sortedBy { it.time }) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.vo2Max = round1(r.vo2MillilitersPerMinuteKilogram)
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs).sortedBy { it.time }
+                        val latest = preferred.lastOrNull() ?: return@forEach
+                        val bucket = bucketOf(d)
+                        bucket.vo2Max = round1(latest.vo2MillilitersPerMinuteKilogram)
+                        recordOrigin(bucket, latest.metadata.dataOrigin.packageName)
+                    }
             } catch (_: Exception) {}
         }
 
-        // 7. Blood Pressure & Blood Glucose
+        // 7. Blood Pressure & Blood Glucose (Garmin priority, Samsung Health fallback)
         if (granted.contains(HealthPermission.getReadPermission(BloodPressureRecord::class))) {
             try {
                 val resp = client.readRecords(
                     ReadRecordsRequest(BloodPressureRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records.sortedBy { it.time }) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.bpSys = r.systolic.inMillimetersOfMercury.roundToInt()
-                    bucket.bpDia = r.diastolic.inMillimetersOfMercury.roundToInt()
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val latest = pickHighestPriorityRecords(dayRecs).maxByOrNull { it.time } ?: return@forEach
+                        val bucket = bucketOf(d)
+                        bucket.bpSys = latest.systolic.inMillimetersOfMercury.roundToInt()
+                        bucket.bpDia = latest.diastolic.inMillimetersOfMercury.roundToInt()
+                        recordOrigin(bucket, latest.metadata.dataOrigin.packageName)
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(BloodGlucoseRecord::class))) {
@@ -569,28 +739,30 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(BloodGlucoseRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records.sortedBy { it.time }) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.bloodGlucoseMgDl = round1(r.level.inMilligramsPerDeciliter)
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val latest = pickHighestPriorityRecords(dayRecs).maxByOrNull { it.time } ?: return@forEach
+                        val bucket = bucketOf(d)
+                        bucket.bloodGlucoseMgDl = round1(latest.level.inMilligramsPerDeciliter)
+                        recordOrigin(bucket, latest.metadata.dataOrigin.packageName)
+                    }
             } catch (_: Exception) {}
         }
 
-        // 8. Body measurements (Weight, Body Fat, Height, BMR) + Hydration + Nutrition
+        // 8. Body measurements + Hydration + Nutrition (Garmin priority per day)
         val bodyLookback = startInstant.minusSeconds(45L * 86400L)
         if (granted.contains(HealthPermission.getReadPermission(WeightRecord::class))) {
             try {
                 val resp = client.readRecords(
                     ReadRecordsRequest(WeightRecord::class, TimeRangeFilter.between(bodyLookback, endInstant))
                 )
-                for (r in resp.records.sortedBy { it.time }) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.weightKg = round2(r.weight.inKilograms)
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val latest = pickHighestPriorityRecords(dayRecs).maxByOrNull { it.time } ?: return@forEach
+                        val bucket = bucketOf(d)
+                        bucket.weightKg = round2(latest.weight.inKilograms)
+                        recordOrigin(bucket, latest.metadata.dataOrigin.packageName)
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(BodyFatRecord::class))) {
@@ -598,12 +770,13 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(BodyFatRecord::class, TimeRangeFilter.between(bodyLookback, endInstant))
                 )
-                for (r in resp.records.sortedBy { it.time }) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.bodyFatPct = round1(r.percentage.value)
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val latest = pickHighestPriorityRecords(dayRecs).maxByOrNull { it.time } ?: return@forEach
+                        val bucket = bucketOf(d)
+                        bucket.bodyFatPct = round1(latest.percentage.value)
+                        recordOrigin(bucket, latest.metadata.dataOrigin.packageName)
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(HeightRecord::class))) {
@@ -611,12 +784,13 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(HeightRecord::class, TimeRangeFilter.between(bodyLookback, endInstant))
                 )
-                for (r in resp.records.sortedBy { it.time }) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.heightCm = round1(r.height.inMeters * 100.0)
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val latest = pickHighestPriorityRecords(dayRecs).maxByOrNull { it.time } ?: return@forEach
+                        val bucket = bucketOf(d)
+                        bucket.heightCm = round1(latest.height.inMeters * 100.0)
+                        recordOrigin(bucket, latest.metadata.dataOrigin.packageName)
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(BasalMetabolicRateRecord::class))) {
@@ -624,12 +798,13 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(BasalMetabolicRateRecord::class, TimeRangeFilter.between(bodyLookback, endInstant))
                 )
-                for (r in resp.records.sortedBy { it.time }) {
-                    val d = r.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.bmrKcal = r.basalMetabolicRate.inKilocaloriesPerDay.roundToInt()
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.time.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val latest = pickHighestPriorityRecords(dayRecs).maxByOrNull { it.time } ?: return@forEach
+                        val bucket = bucketOf(d)
+                        bucket.bmrKcal = latest.basalMetabolicRate.inKilocaloriesPerDay.roundToInt()
+                        recordOrigin(bucket, latest.metadata.dataOrigin.packageName)
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(HydrationRecord::class))) {
@@ -637,12 +812,13 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(HydrationRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    val d = r.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.hydrationL += r.volume.inLiters
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        bucket.hydrationL = preferred.sumOf { it.volume.inLiters }
+                        preferred.forEach { recordOrigin(bucket, it.metadata.dataOrigin.packageName) }
+                    }
             } catch (_: Exception) {}
         }
         if (granted.contains(HealthPermission.getReadPermission(NutritionRecord::class))) {
@@ -650,24 +826,42 @@ object HealthConnectManager {
                 val resp = client.readRecords(
                     ReadRecordsRequest(NutritionRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records) {
-                    val kcal = r.energy?.inKilocalories ?: continue
-                    val d = r.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT)
-                    val bucket = bucketOf(d)
-                    bucket.nutritionKcal += kcal
-                    recordOrigin(bucket, r.metadata.dataOrigin.packageName)
-                }
+                resp.records.groupBy { it.startTime.atZone(KST_ZONE).toLocalDate().format(DATE_FMT) }
+                    .forEach { (d, dayRecs) ->
+                        val preferred = pickHighestPriorityRecords(dayRecs)
+                        val bucket = bucketOf(d)
+                        bucket.nutritionKcal = preferred.sumOf { it.energy?.inKilocalories ?: 0.0 }
+                        preferred.forEach { recordOrigin(bucket, it.metadata.dataOrigin.packageName) }
+                    }
             } catch (_: Exception) {}
         }
 
-        // 9. Workouts (ExerciseSessionRecord) enriched with per-session distance, calories, avg HR
+        // 9. Workouts (ExerciseSessionRecord) — Garmin priority + overlap deduplication against Samsung auto-detect
         val workoutsList = mutableListOf<Map<String, Any?>>()
         if (granted.contains(HealthPermission.getReadPermission(ExerciseSessionRecord::class))) {
             try {
                 val resp = client.readRecords(
                     ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(startInstant, endInstant))
                 )
-                for (r in resp.records.sortedByDescending { it.startTime }.take(25)) {
+                // Sort by source priority first (Garmin before Samsung), then newest first
+                val prioritized = resp.records.sortedWith(
+                    compareBy<ExerciseSessionRecord> { sourceRank(it.metadata.dataOrigin.packageName) }
+                        .thenByDescending { it.startTime }
+                )
+                val keptSessions = mutableListOf<ExerciseSessionRecord>()
+                for (candidate in prioritized) {
+                    val candRank = sourceRank(candidate.metadata.dataOrigin.packageName)
+                    val overlapsHigherPriority = keptSessions.any { kept ->
+                        sourceRank(kept.metadata.dataOrigin.packageName) < candRank &&
+                            !candidate.endTime.plusSeconds(WORKOUT_OVERLAP_TOLERANCE_SEC).isBefore(kept.startTime) &&
+                            !candidate.startTime.minusSeconds(WORKOUT_OVERLAP_TOLERANCE_SEC).isAfter(kept.endTime)
+                    }
+                    if (!overlapsHigherPriority) {
+                        keptSessions.add(candidate)
+                    }
+                }
+
+                for (r in keptSessions.sortedByDescending { it.startTime }.take(25)) {
                     val (typeCode, defaultKoTitle) = mapExerciseType(r.exerciseType)
                     val src = mapSource(r.metadata.dataOrigin.packageName)
                     detectedSources.add(src)
@@ -692,10 +886,12 @@ object HealthConnectManager {
                             metrics.add(HeartRateRecord.BPM_AVG)
                         }
                         if (metrics.isNotEmpty()) {
+                            // Query same-origin first so Garmin workout stats aren't polluted by Samsung phone sensors
                             val agg = client.aggregate(
                                 AggregateRequest(
                                     metrics = metrics,
                                     timeRangeFilter = TimeRangeFilter.between(r.startTime, r.endTime),
+                                    dataOriginFilter = setOf(r.metadata.dataOrigin),
                                 )
                             )
                             val dKm = agg[DistanceRecord.DISTANCE_TOTAL]?.inKilometers
@@ -726,13 +922,13 @@ object HealthConnectManager {
             } catch (_: Exception) {}
         }
 
-        // Convert daily buckets sorted newest-first
+        // Convert daily buckets sorted newest-first (Garmin is always labeled primary when present)
         val sortedDates = buckets.keys.sortedDescending()
         val dailyMetrics = sortedDates.map { dateStr ->
             val b = buckets.getValue(dateStr)
             val primarySource = when {
-                b.sources.contains("garmin") && !b.sources.contains("samsung_health") -> "garmin"
-                b.sources.contains("samsung_health") && !b.sources.contains("garmin") -> "samsung_health"
+                b.sources.contains("garmin") -> "garmin"
+                b.sources.contains("samsung_health") -> "samsung_health"
                 else -> "health_connect"
             }
             val effectiveKcal = when {
@@ -748,7 +944,14 @@ object HealthConnectManager {
             val respRate = if (b.respCount > 0) round1(b.respSum / b.respCount) else null
 
             val rawMeta = linkedMapOf<String, Any?>(
-                "sources" to b.sources.sorted(),
+                "priorityMode" to "garmin_first",
+                "sources" to b.sources.sortedBy {
+                    when (it) {
+                        "garmin" -> 1
+                        "samsung_health" -> 2
+                        else -> 3
+                    }
+                },
             )
             if (b.distanceKm > 0.0) rawMeta["distanceKm"] = round2(b.distanceKm)
             if (b.floorsClimbed > 0.0) rawMeta["floorsClimbed"] = round1(b.floorsClimbed)
@@ -813,9 +1016,16 @@ object HealthConnectManager {
             "grantedCount" to matched.size,
             "totalCount" to DATA_READ_PERMISSIONS.size,
             "backgroundReadGranted" to granted.contains(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND),
+            "priorityMode" to "garmin_first",
             "today" to todayStr,
             "readAt" to LocalDateTime.now(KST_ZONE).toString(),
-            "detectedSources" to detectedSources.sorted(),
+            "detectedSources" to detectedSources.sortedBy {
+                when (it) {
+                    "garmin" -> 1
+                    "samsung_health" -> 2
+                    else -> 3
+                }
+            },
             "todayMetric" to todayMetric,
             "stats" to mapOf(
                 "avgSteps7d" to if (steps7.isNotEmpty()) steps7.average().roundToInt() else null,

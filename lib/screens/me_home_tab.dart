@@ -1049,7 +1049,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 : (hcAvailable ? '권한 필요' : '기기 확인'),
             badgeColor: hcConnected ? const Color(0xFF16A34A) : _accent,
             subtitle: hcConnected
-                ? 'Garmin Connect · 삼성 헬스 23개 전체 지표 읽기 연결됨'
+                ? 'Garmin 시계 최우선 · 삼성 헬스는 가민 미기록 항목만 보조 반영 (23개 지표)'
                 : 'Garmin Connect / 삼성 헬스에서 Health Connect 공유를 켠 뒤 [전체 권한 연결]을 눌러주세요.',
           ),
           const SizedBox(height: 8),
