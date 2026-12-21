@@ -42,10 +42,10 @@ class _DocEditorTabState extends State<DocEditorTab> {
   static const MethodChannel _speechChannel = MethodChannel('choa.info/speech');
 
   final _titleCtrl = TextEditingController();
-  final _categoryCtrl = TextEditingController();
   final _tagsCtrl = TextEditingController();
   final _bodyCtrl = TextEditingController();
 
+  String _selectedCategory = kDocUncategorized;
   String _visibility = 'private'; // private | public
   bool _isPinned = false;
   bool _previewMode = false;
@@ -88,10 +88,11 @@ class _DocEditorTabState extends State<DocEditorTab> {
     _lastShareTimestamp = draft.receivedAtMs;
     _loadedEditId = null;
     _titleCtrl.text = draft.title;
-    _categoryCtrl.text = draft.category;
+    final sharedCat = draft.category.trim();
     _tagsCtrl.text = draft.tags.join(', ');
     _bodyCtrl.text = draft.body;
     setState(() {
+      _selectedCategory = sharedCat.isEmpty ? kDocUncategorized : sharedCat;
       _visibility = 'private';
       _isPinned = false;
       _previewMode = false;
@@ -134,10 +135,10 @@ class _DocEditorTabState extends State<DocEditorTab> {
       if (result.title.isNotEmpty && (curTitle.isEmpty || (replaceGenericTitle && isGenericTitle))) {
         _titleCtrl.text = result.title;
       }
-      if ((_categoryCtrl.text.trim().isEmpty ||
-              _categoryCtrl.text.trim() == kDocUncategorized) &&
+      if ((_selectedCategory.trim().isEmpty ||
+              _selectedCategory.trim() == kDocUncategorized) &&
           result.suggestedCategory.isNotEmpty) {
-        _categoryCtrl.text = result.suggestedCategory;
+        _selectedCategory = result.suggestedCategory.trim();
       }
       if (result.suggestedTags.isNotEmpty) {
         final mergedTags = <String>{
@@ -292,7 +293,8 @@ class _DocEditorTabState extends State<DocEditorTab> {
     }
     _loadedEditId = post.id;
     _titleCtrl.text = post.title;
-    _categoryCtrl.text = post.category;
+    final postCat = post.category.trim();
+    _selectedCategory = postCat.isEmpty ? kDocUncategorized : postCat;
     _tagsCtrl.text = post.tags.join(', ');
     _bodyCtrl.text = post.body;
     _visibility = post.visibility == 'public' ? 'public' : 'private';
@@ -303,10 +305,10 @@ class _DocEditorTabState extends State<DocEditorTab> {
   void _resetForm() {
     _loadedEditId = null;
     _titleCtrl.clear();
-    _categoryCtrl.clear();
     _tagsCtrl.clear();
     _bodyCtrl.clear();
     setState(() {
+      _selectedCategory = kDocUncategorized;
       _visibility = 'private';
       _isPinned = false;
       _previewMode = false;
@@ -316,7 +318,6 @@ class _DocEditorTabState extends State<DocEditorTab> {
   @override
   void dispose() {
     _titleCtrl.dispose();
-    _categoryCtrl.dispose();
     _tagsCtrl.dispose();
     _bodyCtrl.dispose();
     super.dispose();
@@ -413,9 +414,9 @@ class _DocEditorTabState extends State<DocEditorTab> {
     }
 
     final effectiveTitle = title.isEmpty ? '제목 없는 메모' : title;
-    final category = _categoryCtrl.text.trim().isEmpty
+    final category = _selectedCategory.trim().isEmpty
         ? kDocUncategorized
-        : _categoryCtrl.text.trim();
+        : _selectedCategory.trim();
     final tags = _parseTags();
 
     setState(() => _saving = true);
@@ -471,19 +472,45 @@ class _DocEditorTabState extends State<DocEditorTab> {
       api: widget.api,
     );
     if (result == null || !result.mutated || !mounted) return;
-    final cur = _categoryCtrl.text.trim();
+    final cur = _selectedCategory.trim();
     if (cur.isNotEmpty) {
       final remapped = result.renamedMap[cur];
       if (remapped != null && remapped.isNotEmpty) {
-        _categoryCtrl.text = result.deletedNames.contains(remapped)
+        _selectedCategory = result.deletedNames.contains(remapped)
             ? kDocUncategorized
             : remapped;
       } else if (result.deletedNames.contains(cur)) {
-        _categoryCtrl.text = kDocUncategorized;
+        _selectedCategory = kDocUncategorized;
       }
     }
     setState(() {});
     widget.onCategoriesManaged?.call(result);
+  }
+
+  List<String> _selectableCategories(String currentCategory) {
+    final base = widget.availableCategories.isNotEmpty
+        ? widget.availableCategories
+        : kDocDefaultCategories;
+    final ordered = <String>[];
+    final seen = <String>{};
+    void addIfValid(String raw) {
+      final clean = raw.trim();
+      if (clean.isEmpty ||
+          clean == '전체' ||
+          clean == kDocUncategorized ||
+          seen.contains(clean)) {
+        return;
+      }
+      seen.add(clean);
+      ordered.add(clean);
+    }
+
+    for (final cat in base) {
+      addIfValid(cat);
+    }
+    addIfValid(currentCategory);
+    ordered.add(kDocUncategorized);
+    return ordered;
   }
 
   @override
@@ -491,9 +518,10 @@ class _DocEditorTabState extends State<DocEditorTab> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isEditing = widget.editingPost != null;
-    final chipCategories = widget.availableCategories.isNotEmpty
-        ? widget.availableCategories
-        : kDocDefaultCategories;
+    final effectiveCategory = _selectedCategory.trim().isEmpty
+        ? kDocUncategorized
+        : _selectedCategory.trim();
+    final selectableCategories = _selectableCategories(effectiveCategory);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 28),
@@ -550,18 +578,15 @@ class _DocEditorTabState extends State<DocEditorTab> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final cat in chipCategories)
+              for (final cat in selectableCategories)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
                     label: Text(cat),
-                    selected: (_categoryCtrl.text.trim().isEmpty
-                            ? kDocUncategorized
-                            : _categoryCtrl.text.trim()) ==
-                        cat,
+                    selected: effectiveCategory == cat,
                     visualDensity: VisualDensity.compact,
                     onSelected: (_) =>
-                        setState(() => _categoryCtrl.text = cat),
+                        setState(() => _selectedCategory = cat),
                   ),
                 ),
               ActionChip(
@@ -580,19 +605,38 @@ class _DocEditorTabState extends State<DocEditorTab> {
         Row(
           children: [
             Expanded(
-              child: TextField(
-                controller: _categoryCtrl,
-                onChanged: (_) => setState(() {}),
+              child: DropdownButtonFormField<String>(
+                key: ValueKey<String>(
+                  'doc_editor_category_${effectiveCategory}_${selectableCategories.join("|")}',
+                ),
+                initialValue: effectiveCategory,
+                isExpanded: true,
                 decoration: const InputDecoration(
-                  labelText: '카테고리 (미선택 시 미분류)',
-                  hintText: kDocUncategorized,
+                  labelText: '카테고리',
                   isDense: true,
                 ),
+                items: [
+                  for (final cat in selectableCategories)
+                    DropdownMenuItem<String>(
+                      value: cat,
+                      child: Text(
+                        cat,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) {
+                    setState(() => _selectedCategory = v);
+                  }
+                },
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: DropdownButtonFormField<String>(
+                key: ValueKey<String>('doc_editor_visibility_$_visibility'),
                 initialValue: _visibility,
                 isExpanded: true,
                 decoration: const InputDecoration(
