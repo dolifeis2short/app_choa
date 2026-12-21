@@ -560,6 +560,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
                     _docSelectedCategory = cat;
                   }),
                   onClearTag: () => setState(() => _docSelectedTag = ''),
+                  onNewPost: () => setState(() {
+                    _docEditingPost = null;
+                    _docTabIndex = 2;
+                  }),
                   onEditPost: _openDocEditor,
                   onDataMutated: _bumpDocRefresh,
                   onCategoriesUpdated: _handleDocCategoriesUpdated,

@@ -20,6 +20,7 @@ class DocFeedTab extends StatefulWidget {
     required this.selectedTag,
     required this.onCategoryChanged,
     required this.onClearTag,
+    this.onNewPost,
     required this.onEditPost,
     required this.onDataMutated,
     this.onCategoriesUpdated,
@@ -33,6 +34,7 @@ class DocFeedTab extends StatefulWidget {
   final String selectedTag;
   final ValueChanged<String> onCategoryChanged;
   final VoidCallback onClearTag;
+  final VoidCallback? onNewPost;
   final ValueChanged<DocPostItem> onEditPost;
   final VoidCallback onDataMutated;
   final ValueChanged<List<String>>? onCategoriesUpdated;
@@ -127,7 +129,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     );
   }
 
-  DateTime _resolvePillWindowStart({int count = 5}) {
+  DateTime _resolvePillWindowStart({int count = 2}) {
     final today = _todayKst();
     final span = count - 1;
     final defaultStart = today.subtract(Duration(days: span));
@@ -174,7 +176,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     return nextStart;
   }
 
-  List<DateTime> _recentDaysKst({int count = 5}) {
+  List<DateTime> _recentDaysKst({int count = 2}) {
     final start = _resolvePillWindowStart(count: count);
     return List<DateTime>.generate(
       count,
@@ -843,10 +845,23 @@ class _DocFeedTabState extends State<DocFeedTab> {
     final items = data?.items ?? const <DocPostItem>[];
     final totalPages = data?.totalPages ?? 1;
     final hasPagination = data != null && totalPages > 1;
-    final categories = <String>[
+    final rawCategories = <String>[
       '전체',
       ...(data?.allCategories ?? kDocDefaultCategories),
+      if (widget.selectedCategory.trim().isNotEmpty)
+        widget.selectedCategory.trim(),
     ];
+    final categories = <String>[];
+    final seenCats = <String>{};
+    for (final c in rawCategories) {
+      final clean = c.trim();
+      if (clean.isEmpty || seenCats.contains(clean)) continue;
+      seenCats.add(clean);
+      categories.add(clean);
+    }
+    final activeCategoryValue = categories.contains(widget.selectedCategory)
+        ? widget.selectedCategory
+        : '전체';
 
     final statusLabel = switch (_statusFilter) {
       'memo' => '빠른 메모',
@@ -861,51 +876,108 @@ class _DocFeedTabState extends State<DocFeedTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Row 1: Compact search bar + Quick Memo + New Post icon button
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: _onSearchChanged,
-                      onSubmitted: (_) => _load(targetPage: 1),
-                      decoration: InputDecoration(
-                        hintText: '제목 · 내용 · #태그 검색',
-                        prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                        suffixIcon: _searchCtrl.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.close_rounded, size: 18),
-                                onPressed: () {
-                                  _searchCtrl.clear();
-                                  _load(targetPage: 1);
-                                },
-                              )
-                            : null,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
+                    child: SizedBox(
+                      height: 36,
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: _onSearchChanged,
+                        onSubmitted: (_) => _load(targetPage: 1),
+                        style: const TextStyle(fontSize: 13),
+                        decoration: InputDecoration(
+                          hintText: '제목 · 내용 · #태그 검색',
+                          hintStyle: const TextStyle(fontSize: 12.5),
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            size: 17,
+                          ),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 36,
+                          ),
+                          suffixIcon: _searchCtrl.text.isNotEmpty
+                              ? IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 30,
+                                    minHeight: 36,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                  ),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    _load(targetPage: 1);
+                                  },
+                                )
+                              : null,
+                          suffixIconConstraints: const BoxConstraints(
+                            minWidth: 30,
+                            minHeight: 36,
+                          ),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 0,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  FilledButton.tonalIcon(
-                    onPressed: _openQuickMemoSheet,
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      visualDensity: VisualDensity.compact,
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    height: 36,
+                    child: FilledButton.tonalIcon(
+                      onPressed: _openQuickMemoSheet,
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.bolt_rounded, size: 16),
+                      label: const Text(
+                        '메모',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
                     ),
-                    icon: const Icon(Icons.bolt_rounded, size: 17),
-                    label: const Text('메모'),
                   ),
+                  if (widget.onNewPost != null) ...[
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      height: 36,
+                      child: FilledButton.icon(
+                        key: const ValueKey<String>('doc_feed_new_post_btn'),
+                        onPressed: widget.onNewPost,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _docAccent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.edit_square, size: 15),
+                        label: const Text(
+                          '새 글',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 8),
-              // Unified single-row Date / 7-day quick strip / Status / Layout bar
+              const SizedBox(height: 7),
+              // Row 2: Period switcher + 2-day quick strip + layout toggle
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
@@ -914,12 +986,12 @@ class _DocFeedTabState extends State<DocFeedTab> {
                       tooltip: '이전 기간',
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(
-                        minWidth: 28,
+                        minWidth: 26,
                         minHeight: 32,
                       ),
                       padding: EdgeInsets.zero,
                       onPressed: () => _stepMonth(-1),
-                      icon: const Icon(Icons.chevron_left_rounded, size: 19),
+                      icon: const Icon(Icons.chevron_left_rounded, size: 18),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey<String>('doc_date_filter_btn'),
@@ -927,7 +999,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         minimumSize: const Size(0, 32),
-                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
                         side: BorderSide(
                           color: (_selectedMonth.isNotEmpty ||
                                   _dateFrom.isNotEmpty ||
@@ -964,12 +1036,12 @@ class _DocFeedTabState extends State<DocFeedTab> {
                       tooltip: '다음 기간',
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(
-                        minWidth: 28,
+                        minWidth: 26,
                         minHeight: 32,
                       ),
                       padding: EdgeInsets.zero,
                       onPressed: () => _stepMonth(1),
-                      icon: const Icon(Icons.chevron_right_rounded, size: 19),
+                      icon: const Icon(Icons.chevron_right_rounded, size: 18),
                     ),
                     const SizedBox(width: 6),
                     Container(
@@ -982,7 +1054,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          for (final day in _recentDaysKst())
+                          for (final day in _recentDaysKst(count: 2))
                             Builder(
                               builder: (_) {
                                 final ymd = _formatDateYmd(day);
@@ -1035,7 +1107,122 @@ class _DocFeedTabState extends State<DocFeedTab> {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    PopupMenuButton<String>(
+                    ActionChip(
+                      avatar: Icon(
+                        _compactView
+                            ? Icons.view_agenda_outlined
+                            : Icons.view_list_rounded,
+                        size: 15,
+                      ),
+                      label: Text(
+                        _compactView ? '카드' : '목록',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onPressed: () =>
+                          setState(() => _compactView = !_compactView),
+                    ),
+                    if (_hasActiveFilters) ...[
+                      const SizedBox(width: 4),
+                      TextButton(
+                        onPressed: _resetFilters,
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: const Size(0, 32),
+                        ),
+                        child: const Text(
+                          '초기화',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              // Row 3: Category selection dropdown + Manage button + Status selection dropdown
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Container(
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: activeCategoryValue != '전체'
+                              ? _docAccent
+                              : cs.outlineVariant,
+                        ),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          key: const ValueKey<String>(
+                            'doc_feed_category_select',
+                          ),
+                          value: activeCategoryValue,
+                          isExpanded: true,
+                          isDense: true,
+                          icon: const Icon(
+                            Icons.arrow_drop_down_rounded,
+                            size: 18,
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: activeCategoryValue != '전체'
+                                ? _docAccent
+                                : cs.onSurface,
+                          ),
+                          items: [
+                            for (final cat in categories)
+                              DropdownMenuItem<String>(
+                                value: cat,
+                                child: Text(
+                                  cat == '전체' ? '항목: 전체' : cat,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) {
+                              widget.onCategoryChanged(val);
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    height: 34,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey<String>(
+                        'doc_feed_manage_categories_btn',
+                      ),
+                      onPressed: _openCategoryManager,
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 34),
+                        side: BorderSide(color: cs.outlineVariant),
+                      ),
+                      icon: const Icon(Icons.edit_outlined, size: 14),
+                      label: const Text(
+                        '수정',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 2,
+                    child: PopupMenuButton<String>(
                       key: const ValueKey<String>('doc_status_filter_btn'),
                       tooltip: '글 상태 필터',
                       initialValue: _statusFilter,
@@ -1056,10 +1243,11 @@ class _DocFeedTabState extends State<DocFeedTab> {
                         PopupMenuItem(value: 'pinned', child: Text('고정')),
                       ],
                       child: Container(
-                        height: 32,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        height: 34,
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
+                          color: cs.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(9),
                           border: Border.all(
                             color: _statusFilter != 'all'
                                 ? _docAccent
@@ -1067,86 +1255,31 @@ class _DocFeedTabState extends State<DocFeedTab> {
                           ),
                         ),
                         child: Row(
-                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              statusLabel,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color:
-                                    _statusFilter != 'all' ? _docAccent : null,
+                            Expanded(
+                              child: Text(
+                                statusLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: _statusFilter != 'all'
+                                      ? _docAccent
+                                      : cs.onSurface,
+                                ),
                               ),
                             ),
                             const Icon(
                               Icons.arrow_drop_down_rounded,
-                              size: 16,
+                              size: 18,
                             ),
                           ],
                         ),
                       ),
                     ),
-                    if (_hasActiveFilters) ...[
-                      const SizedBox(width: 4),
-                      TextButton(
-                        onPressed: _resetFilters,
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          minimumSize: const Size(0, 32),
-                        ),
-                        child: const Text(
-                          '초기화',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(width: 6),
-                    ActionChip(
-                      avatar: Icon(
-                        _compactView
-                            ? Icons.view_agenda_outlined
-                            : Icons.view_list_rounded,
-                        size: 15,
-                      ),
-                      label: Text(
-                        _compactView ? '카드' : '목록',
-                        style: const TextStyle(fontSize: 11.5),
-                      ),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      onPressed: () =>
-                          setState(() => _compactView = !_compactView),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 6),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final cat in categories)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FilterChip(
-                          label: Text(cat),
-                          selected: widget.selectedCategory == cat,
-                          showCheckmark: false,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) => widget.onCategoryChanged(cat),
-                        ),
-                      ),
-                    ActionChip(
-                      key: const ValueKey<String>(
-                        'doc_feed_manage_categories_btn',
-                      ),
-                      avatar: const Icon(Icons.edit_outlined, size: 15),
-                      label: const Text('수정'),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _openCategoryManager,
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
               if (widget.selectedTag.isNotEmpty) ...[
                 const SizedBox(height: 6),
