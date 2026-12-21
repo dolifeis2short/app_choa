@@ -10,8 +10,10 @@ import 'package:app_choa/screens/fin_assets_tab.dart';
 import 'package:app_choa/screens/fin_fixed_tab.dart';
 import 'package:app_choa/screens/fin_summary_tab.dart';
 import 'package:app_choa/screens/fin_transactions_tab.dart';
+import 'package:app_choa/screens/me_home_tab.dart';
 import 'package:app_choa/services/choa_api_client.dart';
 import 'package:app_choa/services/doc_share_bridge.dart';
+import 'package:app_choa/services/health_connect_bridge.dart';
 import 'package:app_choa/widgets/candlestick_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -2996,12 +2998,170 @@ void main() {
       expect(find.text('me.choa.info'), findsOneWidget);
       expect(find.text('Choa Me'), findsOneWidget);
       expect(find.text('● me.choa.info 정상'), findsOneWidget);
-      expect(find.text('8640보'), findsOneWidget);
+      expect(find.text('8,640보'), findsWidgets);
       expect(find.text('7시간 15분'), findsOneWidget);
       expect(seenHosts['/api/me/status'], 'me.choa.info');
       expect(seenHosts['/api/me/health/summary'], 'me.choa.info');
     },
   );
+
+  testWidgets(
+    'MeHomeTab connects Android Health Connect, renders Samsung Health / Garmin metrics, and syncs to me.choa.info',
+    (WidgetTester tester) async {
+      bool granted = false;
+      bool syncedToServer = false;
+
+      final fakeBridge = _FakeHealthConnectBridge(
+        onGetStatus: () => HealthConnectStatus(
+          sdkStatus: 'available',
+          hasPermissions: granted,
+          grantedCount: granted ? 10 : 0,
+          totalCount: 10,
+        ),
+        onRequestPermissions: () {
+          granted = true;
+          return const HealthConnectStatus(
+            sdkStatus: 'available',
+            hasPermissions: true,
+            grantedCount: 10,
+            totalCount: 10,
+          );
+        },
+        onReadSnapshot: () => const HealthConnectSnapshot(
+          ok: true,
+          sdkStatus: 'available',
+          hasPermissions: true,
+          grantedCount: 10,
+          totalCount: 10,
+          today: '2026-12-21',
+          detectedSources: ['samsung_health', 'garmin'],
+          todayMetric: {
+            'metricDate': '2026-12-21',
+            'source': 'health_connect',
+            'steps': 9420,
+            'sleepMinutes': 440,
+            'restingHr': 56,
+            'activeKcal': 510,
+            'weightKg': 71.2,
+          },
+          stats: {
+            'avgSteps7d': 9420,
+            'avgSleepMinutes7d': 440,
+            'latestRestingHr': 56,
+            'latestWeightKg': 71.2,
+            'totalWorkouts30d': 1,
+          },
+          dailyMetrics: [
+            {
+              'metricDate': '2026-12-21',
+              'source': 'samsung_health',
+              'steps': 9420,
+              'sleepMinutes': 440,
+              'restingHr': 56,
+              'activeKcal': 510,
+              'weightKg': 71.2,
+            },
+          ],
+          workouts: [
+            {
+              'externalId': 'garmin-run-99',
+              'source': 'garmin',
+              'workoutType': 'running',
+              'title': '한강 인터벌 러닝',
+              'startedAt': '2026-12-21T07:00:00+09:00',
+              'durationMinutes': 42,
+              'distanceKm': 6.5,
+              'caloriesKcal': 430,
+              'avgHr': 152,
+            },
+          ],
+        ),
+      );
+
+      final mockClient = MockClient((http.Request req) async {
+        if (req.url.path == '/api/me/health/sync' && req.method == 'POST') {
+          syncedToServer = true;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'syncedMetrics': 1,
+              'syncedWorkouts': 1,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{"ok":false}', 503);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MeHomeTab(
+              api: api,
+              isActive: true,
+              healthBridge: fakeBridge,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initially asks for Health Connect permissions
+      expect(find.text('Health Connect 권한 연결'), findsOneWidget);
+
+      // Tap connect -> grants permissions & immediately renders phone data
+      await tester.tap(find.byKey(const ValueKey<String>('me_hc_connect_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('● Health Connect 연결 (10/10)'), findsOneWidget);
+      expect(find.text('9,420보'), findsWidgets);
+      expect(find.text('7시간 20분'), findsOneWidget);
+      expect(find.text('56 bpm'), findsOneWidget);
+      expect(find.text('71.2 kg'), findsOneWidget);
+      expect(find.text('● 삼성 헬스'), findsOneWidget);
+      expect(find.text('● Garmin'), findsOneWidget);
+
+      // Sync loaded Health Connect data to me.choa.info DB
+      await tester.tap(
+        find.byKey(const ValueKey<String>('me_hc_sync_server_btn')),
+      );
+      await tester.pumpAndSettle();
+      expect(syncedToServer, isTrue);
+    },
+  );
+}
+
+class _FakeHealthConnectBridge extends HealthConnectBridge {
+  const _FakeHealthConnectBridge({
+    required this.onGetStatus,
+    required this.onRequestPermissions,
+    required this.onReadSnapshot,
+  });
+
+  final HealthConnectStatus Function() onGetStatus;
+  final HealthConnectStatus Function() onRequestPermissions;
+  final HealthConnectSnapshot Function() onReadSnapshot;
+
+  @override
+  Future<HealthConnectStatus> getStatus() async => onGetStatus();
+
+  @override
+  Future<HealthConnectStatus> requestPermissions() async =>
+      onRequestPermissions();
+
+  @override
+  Future<bool> openSettings() async => true;
+
+  @override
+  Future<HealthConnectSnapshot> readSnapshot({int days = 14}) async =>
+      onReadSnapshot();
 }
 
 
