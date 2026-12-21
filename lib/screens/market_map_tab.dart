@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -180,9 +181,11 @@ class MarketMapTab extends StatefulWidget {
   State<MarketMapTab> createState() => _MarketMapTabState();
 }
 
-class _MarketMapTabState extends State<MarketMapTab> {
+class _MarketMapTabState extends State<MarketMapTab>
+    with WidgetsBindingObserver {
   static const String _colorPrefKey = 'choa_stock_map_korean_colors_v1';
   static const double _sectorHeaderH = 22.0;
+  static const Duration _autoRefreshInterval = Duration(seconds: 30);
 
   String _group = 'sp500'; // sp500 | etf
   bool _koreanColors = false;
@@ -191,7 +194,11 @@ class _MarketMapTabState extends State<MarketMapTab> {
   String _leaderSort = 'cap'; // cap | gainers | losers
   MarketMapData? _data;
   bool _loading = false;
+  bool _inFlight = false;
   bool _loadedOnce = false;
+  bool _appResumed = true;
+  DateTime? _lastFetchedAt;
+  Timer? _autoRefreshTimer;
   String? _error;
 
   void _selectSector(String nextKey) {
@@ -247,18 +254,61 @@ class _MarketMapTabState extends State<MarketMapTab> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadColorPref();
     if (widget.isActive) {
       _load();
+    }
+    _syncAutoRefreshTimer();
+  }
+
+  @override
+  void dispose() {
+    _autoRefreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    _syncAutoRefreshTimer();
+    if (resumed && widget.isActive && _isStale()) {
+      _load(silent: true);
     }
   }
 
   @override
   void didUpdateWidget(covariant MarketMapTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.isActive && widget.isActive && !_loadedOnce) {
-      _load();
+    if (!oldWidget.isActive && widget.isActive) {
+      if (!_loadedOnce) {
+        _load();
+      } else if (_isStale()) {
+        _load(silent: true);
+      }
     }
+    if (oldWidget.isActive != widget.isActive) {
+      _syncAutoRefreshTimer();
+    }
+  }
+
+  bool _isStale() {
+    final last = _lastFetchedAt;
+    if (last == null) return true;
+    return DateTime.now().difference(last) >= _autoRefreshInterval;
+  }
+
+  void _syncAutoRefreshTimer() {
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = null;
+    if (!widget.isActive || !_appResumed) return;
+    _autoRefreshTimer = Timer.periodic(_autoRefreshInterval, (_) {
+      if (!mounted || !widget.isActive || !_appResumed) return;
+      _load(silent: true);
+    });
   }
 
   Future<void> _loadColorPref() async {
@@ -283,27 +333,35 @@ class _MarketMapTabState extends State<MarketMapTab> {
     }
   }
 
-  Future<void> _load({bool refresh = false}) async {
-    if (_loading) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool refresh = false, bool silent = false}) async {
+    if (_inFlight) return;
+    _inFlight = true;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final res = await widget.api.getMarketMap(
         group: _group,
         refresh: refresh,
       );
       if (!mounted) return;
+      _lastFetchedAt = DateTime.now();
       setState(() {
         _data = res;
         _loadedOnce = true;
+        if (!silent) _error = null;
       });
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
-      setState(() => _error = ex.message);
+      if (!silent) {
+        setState(() => _error = ex.message);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _inFlight = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
@@ -600,7 +658,9 @@ class _MarketMapTabState extends State<MarketMapTab> {
                 ),
                 const Spacer(),
                 Text(
-                  data.source == 'yahoo' ? 'Yahoo 실시간' : data.source,
+                  data.source == 'yahoo'
+                      ? 'Yahoo · 30초 자동'
+                      : '${data.source} · 30초 자동',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: cs.onSurfaceVariant,
                   ),
