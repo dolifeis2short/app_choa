@@ -696,13 +696,13 @@ class _HomeTabState extends State<HomeTab> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
-                                  Icons.mail_outline_rounded,
+                                  Icons.apps_rounded,
                                   size: 15,
                                   color: cs.tertiary,
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  'Gmail·Drive',
+                                  'Google',
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w700,
@@ -1295,10 +1295,10 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet>
   String _googleStatusText() {
     if (_googleStatus.connected) {
       final label = _googleStatus.email ?? 'Google 계정';
-      return '● 연결됨 ($label) · Gmail · Drive';
+      return '● 연결됨 ($label) · Calendar · Todo · Drive · Gmail';
     }
     if (_googleStatus.configured) {
-      return '○ 미연결 — 연결 후 Gmail · Drive 실시간 조회 가능';
+      return '○ 미연결 — 연결 후 Calendar · Todo · Drive · Gmail 실시간 연동 가능';
     }
     return '○ 설정 필요 — ${_googleStatus.missingReason ?? "public.app_settings 확인 필요"}';
   }
@@ -1307,7 +1307,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet>
     if (widget.dbConnected) {
       final schemas = widget.dbSchemas.isNotEmpty
           ? widget.dbSchemas.join(' · ')
-          : 'fin · doc · stock';
+          : 'fin · doc · stock · work';
       return '● PostgreSQL 연결됨 ($schemas) + 실시간 Stock API';
     }
     if (widget.dbConfigured) {
@@ -1507,7 +1507,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet>
                                 children: [
                                   const Expanded(
                                     child: Text(
-                                      'Google 연동 (Gmail · Drive)',
+                                      'Google 연동 (Calendar · Todo · Drive · Gmail)',
                                       style: TextStyle(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w700,
@@ -1528,7 +1528,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet>
                                 ],
                               ),
                               Text(
-                                'Choa AI가 내 Gmail 메일과 Google Drive 문서를 실시간으로 검색·읽기·요약합니다.',
+                                'Choa AI가 내 Google 캘린더·할 일(Tasks) 조회·추가·완료 관리 및 드라이브·Gmail 실시간 조회를 지원합니다.',
                                 style: TextStyle(
                                   fontSize: 13,
                                   color: cs.onSurfaceVariant,
