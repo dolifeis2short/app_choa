@@ -909,111 +909,29 @@ class _DocFeedTabState extends State<DocFeedTab> {
                 ],
               ),
               const SizedBox(height: 8),
-              // Top quick-date 7-day strip (KST) + card/list layout toggle
-              Row(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: cs.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: cs.outlineVariant),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final day in _recentDaysKst())
-                              Builder(
-                                builder: (_) {
-                                  final ymd = _formatDateYmd(day);
-                                  final isToday =
-                                      ymd == _formatDateYmd(_todayKst());
-                                  final isSelected =
-                                      _dateFrom == ymd && _dateTo == ymd;
-                                  final label = isToday
-                                      ? '${day.month}/${day.day} 오늘'
-                                      : '${day.month}/${day.day}';
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 1,
-                                    ),
-                                    child: InkWell(
-                                      key: ValueKey<String>(
-                                        'doc_quick_day_$ymd',
-                                      ),
-                                      borderRadius: BorderRadius.circular(7),
-                                      onTap: () => _toggleQuickDay(day),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 9,
-                                          vertical: 5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: isSelected
-                                              ? _docAccent
-                                              : Colors.transparent,
-                                          borderRadius:
-                                              BorderRadius.circular(7),
-                                        ),
-                                        child: Text(
-                                          label,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: isSelected
-                                                ? Colors.white
-                                                : isToday
-                                                    ? cs.onSurface
-                                                    : cs.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                          ],
-                        ),
+              // Unified single-row Date / 7-day quick strip / Status / Layout bar
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: '이전 기간',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 32,
                       ),
+                      padding: EdgeInsets.zero,
+                      onPressed: () => _stepMonth(-1),
+                      icon: const Icon(Icons.chevron_left_rounded, size: 19),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  ActionChip(
-                    avatar: Icon(
-                      _compactView
-                          ? Icons.view_agenda_outlined
-                          : Icons.view_list_rounded,
-                      size: 15,
-                    ),
-                    label: Text(_compactView ? '카드' : '목록'),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () =>
-                        setState(() => _compactView = !_compactView),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              // Single-row Date / Month & Status Filter Bar
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: '이전 기간',
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    padding: EdgeInsets.zero,
-                    onPressed: () => _stepMonth(-1),
-                    icon: const Icon(Icons.chevron_left_rounded, size: 20),
-                  ),
-                  Expanded(
-                    child: OutlinedButton.icon(
+                    OutlinedButton.icon(
                       key: const ValueKey<String>('doc_date_filter_btn'),
                       onPressed: _openDateFilterSheet,
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
                         side: BorderSide(
                           color: (_selectedMonth.isNotEmpty ||
                                   _dateFrom.isNotEmpty ||
@@ -1024,7 +942,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
                       ),
                       icon: Icon(
                         Icons.calendar_month_outlined,
-                        size: 15,
+                        size: 14,
                         color: (_selectedMonth.isNotEmpty ||
                                 _dateFrom.isNotEmpty ||
                                 _dateTo.isNotEmpty)
@@ -1036,7 +954,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: (_selectedMonth.isNotEmpty ||
                                   _dateFrom.isNotEmpty ||
@@ -1046,77 +964,164 @@ class _DocFeedTabState extends State<DocFeedTab> {
                         ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: '다음 기간',
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    padding: EdgeInsets.zero,
-                    onPressed: () => _stepMonth(1),
-                    icon: const Icon(Icons.chevron_right_rounded, size: 20),
-                  ),
-                  const SizedBox(width: 4),
-                  PopupMenuButton<String>(
-                    key: const ValueKey<String>('doc_status_filter_btn'),
-                    tooltip: '글 상태 필터',
-                    initialValue: _statusFilter,
-                    onSelected: (val) {
-                      setState(() {
-                        _statusFilter = val;
-                        _page = 1;
-                      });
-                      _load(targetPage: 1);
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'all', child: Text('전체')),
-                      PopupMenuItem(value: 'published', child: Text('발행됨')),
-                      PopupMenuItem(value: 'draft', child: Text('임시저장')),
-                      PopupMenuItem(value: 'public', child: Text('외부 공개')),
-                      PopupMenuItem(value: 'private', child: Text('비공개')),
-                      PopupMenuItem(value: 'pinned', child: Text('고정')),
-                    ],
-                    child: Container(
-                      height: 32,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    IconButton(
+                      tooltip: '다음 기간',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 32,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPressed: () => _stepMonth(1),
+                      icon: const Icon(Icons.chevron_right_rounded, size: 19),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.all(2),
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: _statusFilter != 'all'
-                              ? _docAccent
-                              : cs.outlineVariant,
-                        ),
+                        color: cs.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: cs.outlineVariant),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            statusLabel,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: _statusFilter != 'all' ? _docAccent : null,
+                          for (final day in _recentDaysKst())
+                            Builder(
+                              builder: (_) {
+                                final ymd = _formatDateYmd(day);
+                                final isToday =
+                                    ymd == _formatDateYmd(_todayKst());
+                                final isSelected =
+                                    _dateFrom == ymd && _dateTo == ymd;
+                                final label = isToday
+                                    ? '${day.month}/${day.day} 오늘'
+                                    : '${day.month}/${day.day}';
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 1,
+                                  ),
+                                  child: InkWell(
+                                    key: ValueKey<String>(
+                                      'doc_quick_day_$ymd',
+                                    ),
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: () => _toggleQuickDay(day),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isSelected
+                                            ? _docAccent
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        label,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: isSelected
+                                              ? Colors.white
+                                              : isToday
+                                                  ? cs.onSurface
+                                                  : cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
-                          ),
-                          const Icon(Icons.arrow_drop_down_rounded, size: 16),
                         ],
                       ),
                     ),
-                  ),
-                  if (_hasActiveFilters) ...[
-                    const SizedBox(width: 4),
-                    TextButton(
-                      onPressed: _resetFilters,
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        minimumSize: const Size(0, 32),
-                      ),
-                      child: const Text(
-                        '초기화',
-                        style: TextStyle(fontSize: 12),
+                    const SizedBox(width: 6),
+                    PopupMenuButton<String>(
+                      key: const ValueKey<String>('doc_status_filter_btn'),
+                      tooltip: '글 상태 필터',
+                      initialValue: _statusFilter,
+                      onSelected: (val) {
+                        setState(() {
+                          _statusFilter = val;
+                          _page = 1;
+                        });
+                        _load(targetPage: 1);
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'all', child: Text('전체')),
+                        PopupMenuItem(value: 'published', child: Text('발행됨')),
+                        PopupMenuItem(value: 'draft', child: Text('임시저장')),
+                        PopupMenuItem(value: 'public', child: Text('외부 공개')),
+                        PopupMenuItem(value: 'private', child: Text('비공개')),
+                        PopupMenuItem(value: 'pinned', child: Text('고정')),
+                      ],
+                      child: Container(
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _statusFilter != 'all'
+                                ? _docAccent
+                                : cs.outlineVariant,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              statusLabel,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color:
+                                    _statusFilter != 'all' ? _docAccent : null,
+                              ),
+                            ),
+                            const Icon(
+                              Icons.arrow_drop_down_rounded,
+                              size: 16,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
+                    if (_hasActiveFilters) ...[
+                      const SizedBox(width: 4),
+                      TextButton(
+                        onPressed: _resetFilters,
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: const Size(0, 32),
+                        ),
+                        child: const Text(
+                          '초기화',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    ActionChip(
+                      avatar: Icon(
+                        _compactView
+                            ? Icons.view_agenda_outlined
+                            : Icons.view_list_rounded,
+                        size: 15,
+                      ),
+                      label: Text(
+                        _compactView ? '카드' : '목록',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onPressed: () =>
+                          setState(() => _compactView = !_compactView),
+                    ),
                   ],
-                ],
+                ),
               ),
               const SizedBox(height: 6),
               SingleChildScrollView(
