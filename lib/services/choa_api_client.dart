@@ -30,7 +30,8 @@ class ChoaApiException implements Exception {
 
 /// REST API client for choa.info (portal auth), stock.choa.info (stock APIs),
 /// fin.choa.info (personal ledger APIs), doc.choa.info (memo & blog APIs),
-/// and work.choa.info (workspace APIs) with shared CHOA_SESSION_TOKEN cookie.
+/// work.choa.info (workspace APIs), and me.choa.info (health & life APIs)
+/// with shared CHOA_SESSION_TOKEN cookie.
 class ChoaApiClient {
   ChoaApiClient({
     String? baseUrl,
@@ -39,6 +40,7 @@ class ChoaApiClient {
     String? finBaseUrl,
     String? docBaseUrl,
     String? workBaseUrl,
+    String? meBaseUrl,
     http.Client? httpClient,
     this.streamClientFactory,
   })  : _portalBaseUrl = _stripTrailingSlash(
@@ -51,6 +53,8 @@ class ChoaApiClient {
             docBaseUrl ?? baseUrl ?? AppConfig.docBaseUrl),
         _workBaseUrl = _stripTrailingSlash(
             workBaseUrl ?? baseUrl ?? AppConfig.workBaseUrl),
+        _meBaseUrl = _stripTrailingSlash(
+            meBaseUrl ?? baseUrl ?? AppConfig.meBaseUrl),
         _http = httpClient ?? http.Client();
 
   static String _stripTrailingSlash(String url) =>
@@ -64,6 +68,7 @@ class ChoaApiClient {
   final String _finBaseUrl;
   final String _docBaseUrl;
   final String _workBaseUrl;
+  final String _meBaseUrl;
   final http.Client _http;
   final http.Client Function()? streamClientFactory;
 
@@ -75,6 +80,7 @@ class ChoaApiClient {
 
   String get docBaseUrl => _docBaseUrl;
   String get workBaseUrl => _workBaseUrl;
+  String get meBaseUrl => _meBaseUrl;
   String? get lastUsername => _lastUsername;
   String? get sessionToken => _sessionToken;
   bool get hasSessionToken => _sessionToken != null && _sessionToken!.isNotEmpty;
@@ -143,14 +149,17 @@ class ChoaApiClient {
     bool useFinHost = false,
     bool useDocHost = false,
     bool useWorkHost = false,
+    bool useMeHost = false,
   ]) {
-    final hostBase = useWorkHost
-        ? _workBaseUrl
-        : useDocHost
-            ? _docBaseUrl
-            : useFinHost
-                ? _finBaseUrl
-                : (usePortalHost ? _portalBaseUrl : _stockBaseUrl);
+    final hostBase = useMeHost
+        ? _meBaseUrl
+        : useWorkHost
+            ? _workBaseUrl
+            : useDocHost
+                ? _docBaseUrl
+                : useFinHost
+                    ? _finBaseUrl
+                    : (usePortalHost ? _portalBaseUrl : _stockBaseUrl);
     final parsed = Uri.parse('$hostBase$path');
     if (queryParameters == null || queryParameters.isEmpty) return parsed;
     return parsed.replace(queryParameters: queryParameters);
@@ -166,11 +175,19 @@ class ChoaApiClient {
     bool useFinHost = false,
     bool useDocHost = false,
     bool useWorkHost = false,
+    bool useMeHost = false,
     Duration? timeout,
   }) async {
     await init();
-    final uri =
-        _uri(path, query, usePortalHost, useFinHost, useDocHost, useWorkHost);
+    final uri = _uri(
+      path,
+      query,
+      usePortalHost,
+      useFinHost,
+      useDocHost,
+      useWorkHost,
+      useMeHost,
+    );
     final headers = _buildHeaders(jsonBody: body != null);
     final effectiveTimeout = timeout ?? AppConfig.requestTimeout;
 
@@ -1894,6 +1911,58 @@ class ChoaApiClient {
           'channelTitle': channelTitle,
       },
       useWorkHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 12),
+    );
+  }
+
+  // --- Personal Health & Life Hub (me.choa.info /api/me/*) ---
+
+  Future<Map<String, dynamic>> getMeServiceStatus() async {
+    return _requestJson(
+      'GET',
+      '/api/me/status',
+      useMeHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 10),
+    );
+  }
+
+  Future<Map<String, dynamic>> getMeHealthSummary({int days = 14}) async {
+    return _requestJson(
+      'GET',
+      '/api/me/health/summary',
+      query: {'days': '$days'},
+      useMeHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 12),
+    );
+  }
+
+  Future<Map<String, dynamic>> syncMeHealthData({
+    String source = 'health_connect',
+    List<Map<String, Object?>> dailyMetrics = const [],
+    List<Map<String, Object?>> workouts = const [],
+  }) async {
+    return _requestJson(
+      'POST',
+      '/api/me/health/sync',
+      body: {
+        'source': source,
+        'dailyMetrics': dailyMetrics,
+        'workouts': workouts,
+      },
+      useMeHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 15),
+    );
+  }
+
+  Future<Map<String, dynamic>> createMeHealthSample() async {
+    return _requestJson(
+      'POST',
+      '/api/me/health/sample',
+      useMeHost: true,
       skipAuthRedirect: true,
       timeout: const Duration(seconds: 12),
     );

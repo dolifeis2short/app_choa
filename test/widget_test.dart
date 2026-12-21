@@ -2894,6 +2894,114 @@ void main() {
       expect(find.text('📍 판교역'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Top service switcher opens me.choa.info test page cleanly on 360dp S24',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+        'choa_last_username': 'choadev',
+      });
+
+      final seenHosts = <String, String>{};
+      final baseMock = _createMockHttpClient(seenHosts: seenHosts);
+      final mockClient = MockClient((http.Request req) async {
+        if (req.url.path == '/api/me') {
+          return http.Response(
+            jsonEncode({
+              'authenticated': true,
+              'username': 'choadev',
+              'displayName': '초아',
+              'tokenPreview': 'mock_tok..._123',
+              'expiresAt': '2026-12-22T00:00:00Z',
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/me/status') {
+          seenHosts['/api/me/status'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'service': 'me-choa-info',
+              'today': '2026-12-21',
+              'dbConfigured': true,
+              'dbConnected': true,
+              'metricsCount': 1,
+              'workoutsCount': 1,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/me/health/summary') {
+          seenHosts['/api/me/health/summary'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'dbConfigured': true,
+              'today': '2026-12-21',
+              'stats': {
+                'avgSteps7d': 8640,
+                'avgSleepMinutes7d': 435,
+                'latestRestingHr': 58,
+                'latestWeightKg': 71.4,
+                'totalWorkouts30d': 1,
+              },
+              'dailyMetrics': [
+                {
+                  'id': 1,
+                  'metric_date': '2026-12-21',
+                  'source': 'health_connect',
+                  'steps': 8640,
+                  'sleep_minutes': 435,
+                  'resting_hr': 58,
+                  'weight_kg': 71.4,
+                },
+              ],
+              'workouts': [
+                {
+                  'id': 1,
+                  'source': 'garmin',
+                  'workout_type': 'running',
+                  'title': '한강 아침 러닝 (테스트)',
+                  'duration_minutes': 36,
+                  'distance_km': 5.42,
+                  'calories_kcal': 345,
+                  'avg_hr': 148,
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return baseMock.send(req).then(http.Response.fromStream);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(ChoaApp(api: api));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Me'), findsOneWidget);
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('me.choa.info'), findsOneWidget);
+      expect(find.text('Choa Me'), findsOneWidget);
+      expect(find.text('● me.choa.info 정상'), findsOneWidget);
+      expect(find.text('8640보'), findsOneWidget);
+      expect(find.text('7시간 15분'), findsOneWidget);
+      expect(seenHosts['/api/me/status'], 'me.choa.info');
+      expect(seenHosts['/api/me/health/summary'], 'me.choa.info');
+    },
+  );
 }
 
 

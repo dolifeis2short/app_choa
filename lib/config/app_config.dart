@@ -12,6 +12,7 @@ class AppConfig {
   static const String finBaseUrl = 'https://fin.choa.info';
   static const String docBaseUrl = 'https://doc.choa.info';
   static const String workBaseUrl = 'https://work.choa.info';
+  static const String meBaseUrl = 'https://me.choa.info';
   static const String baseUrl = portalBaseUrl;
   static const String sessionCookieName = 'CHOA_SESSION_TOKEN';
   static const String sessionCookieDomain = '.choa.info';

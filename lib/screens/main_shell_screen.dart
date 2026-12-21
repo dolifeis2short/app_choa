@@ -23,6 +23,7 @@ import 'fin_transactions_tab.dart';
 import 'fin_upload_rules_tab.dart';
 import 'home_tab.dart';
 import 'market_map_tab.dart';
+import 'me_home_tab.dart';
 import 'orderbook_tab.dart';
 import 'portfolio_tab.dart';
 import 'service_webview_tab.dart';
@@ -36,6 +37,7 @@ enum ChoaService {
   fin,
   doc,
   work,
+  me,
 }
 
 /// Unified choa.info 100% Native main shell with top service switcher (Home / Stock / Fin / Doc / Work)
@@ -257,6 +259,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
       return;
     }
 
+    if (_service == ChoaService.me) {
+      setState(() => _service = ChoaService.home);
+      return;
+    }
+
     if (_service == ChoaService.stock) {
       if (_stockTabIndex != 0) {
         setState(() => _stockTabIndex = 0);
@@ -291,6 +298,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       ChoaService.fin => 'fin.choa.info',
       ChoaService.doc => 'doc.choa.info',
       ChoaService.work => 'work.choa.info',
+      ChoaService.me => 'me.choa.info',
     };
   }
 
@@ -301,6 +309,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       ChoaService.fin => const Color(0xFF16A34A),
       ChoaService.doc => const Color(0xFF7C3AED),
       ChoaService.work => const Color(0xFFD97706),
+      ChoaService.me => const Color(0xFFE11D48),
     };
   }
 
@@ -656,11 +665,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 ),
               ],
             ),
+            MeHomeTab(
+              api: widget.api,
+              isActive: _service == ChoaService.me,
+            ),
           ],
         ),
-        bottomNavigationBar: _service == ChoaService.home
-            ? null
-            : NavigationBarTheme(
+        bottomNavigationBar:
+            _service == ChoaService.home || _service == ChoaService.me
+                ? null
+                : NavigationBarTheme(
                 data: theme.navigationBarTheme.copyWith(
                   indicatorColor: accent.withValues(alpha: 0.14),
                   iconTheme: WidgetStateProperty.resolveWith((states) {
@@ -893,11 +907,17 @@ class _TopServiceSwitcherBar extends StatelessWidget {
         icon: Icons.work_outline_rounded,
         accent: Color(0xFFD97706),
       ),
+      (
+        service: ChoaService.me,
+        label: 'Me',
+        icon: Icons.favorite_rounded,
+        accent: Color(0xFFE11D48),
+      ),
     ];
 
     return Container(
       height: 50,
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
@@ -908,7 +928,7 @@ class _TopServiceSwitcherBar extends StatelessWidget {
       child: Row(
         children: [
           for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const SizedBox(width: 4),
+            if (i > 0) const SizedBox(width: 3),
             Expanded(
               child: _ServiceTabPill(
                 label: items[i].label,
@@ -967,7 +987,7 @@ class _ServiceTabPill extends StatelessWidget {
         onTap: onTap,
         child: Container(
           height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 2),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(11),
             border: Border.all(
@@ -979,15 +999,15 @@ class _ServiceTabPill extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 15.5, color: fg),
-              const SizedBox(width: 3),
+              Icon(icon, size: 13.5, color: fg),
+              const SizedBox(width: 2),
               Flexible(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.2,
+                    fontSize: 11.2,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                     color: fg,
                   ),
