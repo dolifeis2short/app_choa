@@ -3215,6 +3215,120 @@ void main() {
       expect(find.text('삼성 헬스 자동 걷기'), findsNothing);
     },
   );
+
+  testWidgets(
+    'MeHomeTab automatically saves received Garmin Health Connect data to DB on initial load for web display',
+    (WidgetTester tester) async {
+      int syncCalls = 0;
+      Map<String, dynamic>? syncedPayload;
+
+      final fakeBridge = _FakeHealthConnectBridge(
+        onGetStatus: () => const HealthConnectStatus(
+          sdkStatus: 'available',
+          hasPermissions: true,
+          grantedCount: 23,
+          totalCount: 23,
+          backgroundReadSupported: true,
+          backgroundReadGranted: true,
+          syncState: HealthAutoSyncState(enabled: false),
+        ),
+        onRequestPermissions: () => const HealthConnectStatus(
+          sdkStatus: 'available',
+          hasPermissions: true,
+          grantedCount: 23,
+          totalCount: 23,
+        ),
+        onConfigureAutoSync: ({bool? enabled}) =>
+            HealthAutoSyncState(enabled: enabled ?? true),
+        onReadSnapshot: () => const HealthConnectSnapshot(
+          ok: true,
+          sdkStatus: 'available',
+          hasPermissions: true,
+          grantedCount: 23,
+          totalCount: 23,
+          today: '2026-12-21',
+          detectedSources: ['garmin'],
+          todayMetric: {
+            'metricDate': '2026-12-21',
+            'source': 'garmin',
+            'steps': 8800,
+            'restingHr': 55,
+          },
+          stats: {
+            'avgSteps7d': 8800,
+            'latestRestingHr': 55,
+            'totalWorkouts30d': 0,
+          },
+          dailyMetrics: [
+            {
+              'metricDate': '2026-12-21',
+              'source': 'garmin',
+              'steps': 8800,
+              'restingHr': 55,
+            },
+          ],
+          workouts: [],
+        ),
+      );
+
+      final mockClient = MockClient((http.Request req) async {
+        if (req.url.path == '/api/me/health/sync' && req.method == 'POST') {
+          syncCalls += 1;
+          syncedPayload = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'ok': true, 'syncedMetrics': 1, 'syncedWorkouts': 0}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/me/status') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'dbConnected': true,
+              'metricsCount': syncCalls > 0 ? 1 : 0,
+              'workoutsCount': 0,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/me/health/summary') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'dailyMetrics': [],
+              'workouts': [],
+              'stats': {},
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{"ok":false}', 404);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MeHomeTab(
+              api: api,
+              isActive: true,
+              healthBridge: fakeBridge,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(syncCalls, 1);
+      expect((syncedPayload?['dailyMetrics'] as List<dynamic>).length, 1);
+      expect(find.textContaining('DB 저장 완료'), findsOneWidget);
+      expect(find.textContaining('me.choa.info 반영'), findsOneWidget);
+    },
+  );
 }
 
 class _FakeHealthConnectBridge extends HealthConnectBridge {

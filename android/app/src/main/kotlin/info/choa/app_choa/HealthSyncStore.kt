@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
 object HealthSyncStore {
     private const val PREFS_NAME = "choa_health_sync_prefs"
     private const val KEY_ENABLED = "auto_sync_enabled"
+    private const val KEY_ENABLED_SET = "auto_sync_enabled_explicitly_set"
     private const val KEY_ENDPOINT = "endpoint_url"
     private const val KEY_SESSION_TOKEN = "session_token"
     private const val KEY_LAST_SYNC_AT = "last_sync_at"
@@ -49,12 +50,18 @@ object HealthSyncStore {
     ): Map<String, Any?> {
         val p = prefs(context)
         val ed = p.edit()
-        if (enabled != null) ed.putBoolean(KEY_ENABLED, enabled)
+        if (enabled != null) {
+            ed.putBoolean(KEY_ENABLED, enabled)
+            ed.putBoolean(KEY_ENABLED_SET, true)
+        } else if (!p.getBoolean(KEY_ENABLED_SET, false)) {
+            // Enable periodic DB sync by default once the app configures Health Connect
+            ed.putBoolean(KEY_ENABLED, true)
+        }
         if (!endpointUrl.isNullOrBlank()) ed.putString(KEY_ENDPOINT, endpointUrl.trim())
         if (sessionToken != null) ed.putString(KEY_SESSION_TOKEN, sessionToken.trim())
         ed.apply()
 
-        val effectiveEnabled = p.getBoolean(KEY_ENABLED, false)
+        val effectiveEnabled = p.getBoolean(KEY_ENABLED, true)
         if (effectiveEnabled) {
             schedulePeriodicSync(context)
         } else {
@@ -66,7 +73,7 @@ object HealthSyncStore {
     fun getSyncStateMap(context: Context): Map<String, Any?> {
         val p = prefs(context)
         return mapOf(
-            "enabled" to p.getBoolean(KEY_ENABLED, false),
+            "enabled" to p.getBoolean(KEY_ENABLED, !p.getBoolean(KEY_ENABLED_SET, false)),
             "intervalMinutes" to 15,
             "foregroundIntervalMinutes" to 10,
             "endpointUrl" to (p.getString(KEY_ENDPOINT, DEFAULT_ENDPOINT) ?: DEFAULT_ENDPOINT),
@@ -167,8 +174,10 @@ object HealthSyncStore {
             return mapOf("ok" to false, "message" to msg, "syncState" to getSyncStateMap(context))
         }
 
-        val dailyMetrics = (snapshot["dailyMetrics"] as? List<*>) ?: emptyList<Any>()
-        val workouts = (snapshot["workouts"] as? List<*>) ?: emptyList<Any>()
+        val dailyMetrics = ((snapshot["dailyMetrics"] as? List<*>) ?: emptyList<Any>())
+            .filterNot { (it as? Map<*, *>)?.get("source") == "samsung_health" }
+        val workouts = ((snapshot["workouts"] as? List<*>) ?: emptyList<Any>())
+            .filterNot { (it as? Map<*, *>)?.get("source") == "samsung_health" }
 
         val payload = JSONObject().apply {
             put("source", "health_connect")
@@ -200,13 +209,20 @@ object HealthSyncStore {
             }
 
             if (statusCode in 200..299) {
-                val msg = "자동 동기화 성공 (일별 ${dailyMetrics.size}건 · 운동 ${workouts.size}건)"
-                recordResult(context, true, msg, dailyMetrics.size, workouts.size)
+                var savedMetrics = dailyMetrics.size
+                var savedWorkouts = workouts.size
+                try {
+                    val parsed = JSONObject(responseText)
+                    if (parsed.has("syncedMetrics")) savedMetrics = parsed.optInt("syncedMetrics", savedMetrics)
+                    if (parsed.has("syncedWorkouts")) savedWorkouts = parsed.optInt("syncedWorkouts", savedWorkouts)
+                } catch (_: Exception) {}
+                val msg = "DB 저장 완료 (일별 ${savedMetrics}건 · 운동 ${savedWorkouts}건)"
+                recordResult(context, true, msg, savedMetrics, savedWorkouts)
                 mapOf(
                     "ok" to true,
                     "statusCode" to statusCode,
-                    "syncedMetrics" to dailyMetrics.size,
-                    "syncedWorkouts" to workouts.size,
+                    "syncedMetrics" to savedMetrics,
+                    "syncedWorkouts" to savedWorkouts,
                     "message" to msg,
                     "syncState" to getSyncStateMap(context),
                 )

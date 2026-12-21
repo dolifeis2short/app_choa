@@ -38,13 +38,15 @@ class _MeHomeTabState extends State<MeHomeTab> {
   bool _loading = false;
   bool _requestingPermission = false;
   bool _syncingToServer = false;
-  bool _autoSyncEnabled = false;
+  bool _autoSyncEnabled = true;
   String? _notice;
+  bool? _lastDbSyncOk;
+  String? _lastDbSyncMessage;
 
   Timer? _foregroundTimer;
   HealthConnectStatus? _hcStatus;
   HealthConnectSnapshot? _hcSnapshot;
-  HealthAutoSyncState _syncState = const HealthAutoSyncState(enabled: false);
+  HealthAutoSyncState _syncState = const HealthAutoSyncState(enabled: true);
 
   Map<String, dynamic>? _serverStatus;
   Map<String, dynamic>? _serverSummary;
@@ -129,10 +131,11 @@ class _MeHomeTabState extends State<MeHomeTab> {
     if (!mounted) return;
     setState(() => _loading = false);
 
-    // Keep native background WorkManager token fresh and auto-push when enabled.
+    // Whenever Health Connect data is received on-device, automatically save it to
+    // me.choa.info PostgreSQL DB so web reflects the latest Garmin data right away.
     if (_hcStatus?.hasPermissions == true) {
       await _pushTokenToNativeSync();
-      if (_autoSyncEnabled && _hcSnapshot != null && _hcSnapshot!.ok) {
+      if (_hcSnapshot != null && _hcSnapshot!.ok) {
         await _syncSnapshotToServer(silent: true);
       }
     }
@@ -310,17 +313,39 @@ class _MeHomeTabState extends State<MeHomeTab> {
           )
           .toList();
 
+      if (metricsPayload.isEmpty && workoutsPayload.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _syncingToServer = false;
+          _lastDbSyncOk = true;
+          _lastDbSyncMessage = '저장할 신규 Garmin 데이터가 없습니다.';
+          if (!silent) {
+            _notice = '저장할 신규 Garmin 데이터가 없습니다.';
+          }
+        });
+        return;
+      }
+
       final res = await widget.api.syncMeHealthData(
         source: 'health_connect',
         dailyMetrics: metricsPayload,
         workouts: workoutsPayload,
       );
+      final syncedM = res['syncedMetrics'] ?? metricsPayload.length;
+      final syncedW = res['syncedWorkouts'] ?? workoutsPayload.length;
+      final now = DateTime.now();
+      final hh = now.hour.toString().padLeft(2, '0');
+      final mm = now.minute.toString().padLeft(2, '0');
+      final ss = now.second.toString().padLeft(2, '0');
+      final syncSummary =
+          'DB 저장 완료 ($hh:$mm:$ss · 일별 $syncedM건 · 운동 $syncedW건 → me.choa.info 반영)';
       if (!mounted) return;
       setState(() {
         _syncingToServer = false;
+        _lastDbSyncOk = true;
+        _lastDbSyncMessage = syncSummary;
         if (!silent) {
-          _notice =
-              'me.choa.info DB 동기화 완료 (일별 ${res['syncedMetrics'] ?? metricsPayload.length}건 · 운동 ${res['syncedWorkouts'] ?? workoutsPayload.length}건)';
+          _notice = syncSummary;
         }
       });
       await _refreshServerData();
@@ -328,6 +353,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
       if (!mounted) return;
       setState(() {
         _syncingToServer = false;
+        _lastDbSyncOk = false;
+        _lastDbSyncMessage = 'DB 저장 실패: $e';
         if (!silent) {
           _notice = '서버 동기화 실패 (me.choa.info 배포 전이라면 기기 데이터만 먼저 표시됩니다): $e';
         }
@@ -717,6 +744,18 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     ),
                   ],
                 ),
+                if (_lastDbSyncMessage != null) ...[
+                  const SizedBox(height: 5),
+                  Text(
+                    _lastDbSyncMessage!,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: _lastDbSyncOk == true
+                          ? const Color(0xFF16A34A)
+                          : _accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
                 if (_syncState.lastSyncAt != null) ...[
                   const SizedBox(height: 4),
                   Text(

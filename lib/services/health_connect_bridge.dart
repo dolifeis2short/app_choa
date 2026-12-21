@@ -292,6 +292,29 @@ class HealthConnectBridge {
     return HealthAutoSyncState(enabled: enabled ?? false);
   }
 
+  Future<Map<String, dynamic>> syncNow({int days = 7}) async {
+    if (!_isAndroidNative) {
+      return const {'ok': false, 'message': 'Android 전용 기능입니다.'};
+    }
+    try {
+      final raw = await _channel
+          .invokeMethod<Object?>('syncNow', {'days': days})
+          .timeout(_timeout, onTimeout: () => null);
+      if (raw is Map<Object?, Object?>) {
+        final out = <String, dynamic>{};
+        for (final entry in raw.entries) {
+          if (entry.key != null) out[entry.key.toString()] = entry.value;
+        }
+        return out;
+      }
+    } on MissingPluginException {
+      // ignore
+    } on PlatformException catch (e) {
+      return {'ok': false, 'message': e.message ?? '동기화 실패'};
+    }
+    return const {'ok': false, 'message': '동기화 응답이 없습니다.'};
+  }
+
   Future<bool> openSettings() async {
     if (!_isAndroidNative) return false;
     try {
