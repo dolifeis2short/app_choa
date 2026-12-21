@@ -27,6 +27,7 @@ import 'orderbook_tab.dart';
 import 'portfolio_tab.dart';
 import 'service_webview_tab.dart';
 import 'watchlist_tab.dart';
+import 'work_detail_tabs.dart';
 import 'work_home_tab.dart';
 
 enum ChoaService {
@@ -38,7 +39,7 @@ enum ChoaService {
 }
 
 /// Unified choa.info 100% Native main shell with top service switcher (Home / Stock / Fin / Doc / Work)
-/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (6 tabs), Fin (5 tabs), & Doc (4 tabs).
+/// and Galaxy S24 thumb-friendly native bottom NavigationBar for Stock (6 tabs), Fin (5 tabs), Doc (4 tabs), & Work (6 tabs).
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({
     super.key,
@@ -69,6 +70,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
   int _stockTabIndex = 0;
   int _finTabIndex = 0;
   int _docTabIndex = 0;
+  int _workTabIndex = 0;
+  String? _workMapsPrefillDestination;
   String? _finSelectedMonth;
   String? _finDefaultMonth;
   String? _finFilterCategory;
@@ -246,6 +249,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
     }
 
     if (_service == ChoaService.work) {
+      if (_workTabIndex != 0) {
+        setState(() => _workTabIndex = 0);
+        return;
+      }
       setState(() => _service = ChoaService.home);
       return;
     }
@@ -612,17 +619,48 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 ),
               ],
             ),
-            WorkHomeTab(
-              api: widget.api,
-              isActive: _service == ChoaService.work,
-              onSelectService: _selectService,
+            IndexedStack(
+              index: _workTabIndex,
+              children: [
+                WorkHomeTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.work && _workTabIndex == 0,
+                  onSelectWorkTab: (idx) => setState(() => _workTabIndex = idx),
+                ),
+                WorkCalendarTodoTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.work && _workTabIndex == 1,
+                  onOpenLocationInMaps: (loc) => setState(() {
+                    _workMapsPrefillDestination = loc;
+                    _workTabIndex = 5;
+                  }),
+                ),
+                WorkGmailTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.work && _workTabIndex == 2,
+                ),
+                WorkDriveTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.work && _workTabIndex == 3,
+                ),
+                WorkYouTubeTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.work && _workTabIndex == 4,
+                ),
+                WorkMapsTab(
+                  api: widget.api,
+                  isActive: _service == ChoaService.work && _workTabIndex == 5,
+                  prefillDestination: _workMapsPrefillDestination,
+                  onPrefillConsumed: () =>
+                      setState(() => _workMapsPrefillDestination = null),
+                ),
+              ],
             ),
           ],
         ),
-        bottomNavigationBar:
-            _service == ChoaService.home || _service == ChoaService.work
-                ? null
-                : NavigationBarTheme(
+        bottomNavigationBar: _service == ChoaService.home
+            ? null
+            : NavigationBarTheme(
                 data: theme.navigationBarTheme.copyWith(
                   indicatorColor: accent.withValues(alpha: 0.14),
                   iconTheme: WidgetStateProperty.resolveWith((states) {
@@ -635,7 +673,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   labelTextStyle: WidgetStateProperty.resolveWith((states) {
                     final selected = states.contains(WidgetState.selected);
                     return TextStyle(
-                      fontSize: _service == ChoaService.stock ? 11.0 : 12.5,
+                      fontSize: _service == ChoaService.stock ||
+                              _service == ChoaService.work
+                          ? 11.0
+                          : 12.5,
                       fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                       color: selected ? accent : cs.onSurfaceVariant,
                     );
@@ -730,33 +771,74 @@ class _MainShellScreenState extends State<MainShellScreen> {
                               ),
                             ],
                           )
-                        : NavigationBar(
-                            selectedIndex: _docTabIndex,
-                            onDestinationSelected: (idx) =>
-                                setState(() => _docTabIndex = idx),
-                            destinations: const [
-                              NavigationDestination(
-                                icon: Icon(Icons.article_outlined),
-                                selectedIcon: Icon(Icons.article_rounded),
-                                label: '피드',
+                        : _service == ChoaService.doc
+                            ? NavigationBar(
+                                selectedIndex: _docTabIndex,
+                                onDestinationSelected: (idx) =>
+                                    setState(() => _docTabIndex = idx),
+                                destinations: const [
+                                  NavigationDestination(
+                                    icon: Icon(Icons.article_outlined),
+                                    selectedIcon: Icon(Icons.article_rounded),
+                                    label: '피드',
+                                  ),
+                                  NavigationDestination(
+                                    icon: Icon(Icons.folder_outlined),
+                                    selectedIcon: Icon(Icons.folder_rounded),
+                                    label: '탐색',
+                                  ),
+                                  NavigationDestination(
+                                    icon: Icon(Icons.edit_note_outlined),
+                                    selectedIcon: Icon(Icons.edit_note_rounded),
+                                    label: '글쓰기',
+                                  ),
+                                  NavigationDestination(
+                                    icon: Icon(Icons.bookmarks_outlined),
+                                    selectedIcon: Icon(Icons.bookmarks_rounded),
+                                    label: '보관함',
+                                  ),
+                                ],
+                              )
+                            : NavigationBar(
+                                selectedIndex: _workTabIndex,
+                                onDestinationSelected: (idx) =>
+                                    setState(() => _workTabIndex = idx),
+                                destinations: const [
+                                  NavigationDestination(
+                                    icon: Icon(Icons.dashboard_outlined),
+                                    selectedIcon: Icon(Icons.dashboard_rounded),
+                                    label: '요약',
+                                  ),
+                                  NavigationDestination(
+                                    icon: Icon(Icons.calendar_month_outlined),
+                                    selectedIcon:
+                                        Icon(Icons.calendar_month_rounded),
+                                    label: '일정·할일',
+                                  ),
+                                  NavigationDestination(
+                                    icon: Icon(Icons.mail_outline_rounded),
+                                    selectedIcon: Icon(Icons.mail_rounded),
+                                    label: '메일',
+                                  ),
+                                  NavigationDestination(
+                                    icon: Icon(Icons.folder_outlined),
+                                    selectedIcon: Icon(Icons.folder_rounded),
+                                    label: '드라이브',
+                                  ),
+                                  NavigationDestination(
+                                    icon:
+                                        Icon(Icons.play_circle_outline_rounded),
+                                    selectedIcon:
+                                        Icon(Icons.play_circle_rounded),
+                                    label: '유튜브',
+                                  ),
+                                  NavigationDestination(
+                                    icon: Icon(Icons.map_outlined),
+                                    selectedIcon: Icon(Icons.map_rounded),
+                                    label: '지도',
+                                  ),
+                                ],
                               ),
-                              NavigationDestination(
-                                icon: Icon(Icons.folder_outlined),
-                                selectedIcon: Icon(Icons.folder_rounded),
-                                label: '탐색',
-                              ),
-                              NavigationDestination(
-                                icon: Icon(Icons.edit_note_outlined),
-                                selectedIcon: Icon(Icons.edit_note_rounded),
-                                label: '글쓰기',
-                              ),
-                              NavigationDestination(
-                                icon: Icon(Icons.bookmarks_outlined),
-                                selectedIcon: Icon(Icons.bookmarks_rounded),
-                                label: '보관함',
-                              ),
-                            ],
-                          ),
               ),
       ),
     );

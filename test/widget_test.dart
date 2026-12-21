@@ -2700,6 +2700,137 @@ void main() {
             headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }
+        if (req.url.path == '/api/work/google/tasks') {
+          seenHosts['/api/work/google/tasks'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'count': 1,
+              'tasks': [
+                {
+                  'id': 't1',
+                  'title': '캘린더 테스트 완료',
+                  'listTitle': '업무',
+                  'status': 'needsAction',
+                  'due': '2026-12-22T00:00:00Z',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/work/google/gmail') {
+          seenHosts['/api/work/google/gmail'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'count': 1,
+              'messages': [
+                {
+                  'id': 'm1',
+                  'subject': '주간 회의 안내',
+                  'from': 'pm@example.com',
+                  'date': 'Mon, 21 Dec 2026',
+                  'snippet': '오늘 10시 판교역 회의실에서 진행됩니다.',
+                  'unread': true,
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/work/google/drive') {
+          seenHosts['/api/work/google/drive'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'count': 1,
+              'files': [
+                {
+                  'id': 'f1',
+                  'name': '업무계획.gdoc',
+                  'mimeType': 'application/vnd.google-apps.document',
+                  'modifiedTime': '2026-12-21T03:00:00Z',
+                  'owner': '초아',
+                  'webViewLink': 'https://docs.google.com/document/d/f1',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/work/google/youtube') {
+          seenHosts['/api/work/google/youtube'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'playlists': [
+                {
+                  'id': 'pl1',
+                  'title': 'AI 강의',
+                  'itemCount': 7,
+                  'url': 'https://www.youtube.com/playlist?list=pl1',
+                },
+              ],
+              'videos': [
+                {
+                  'id': 'vid1',
+                  'title': 'AI 에이전트 정리',
+                  'channelTitle': 'Tech Lab',
+                  'duration': '12:00',
+                  'url': 'https://www.youtube.com/watch?v=vid1',
+                },
+              ],
+              'subscriptions': [
+                {
+                  'id': 'sub1',
+                  'title': 'Google Developers',
+                  'channelId': 'ch1',
+                  'url': 'https://www.youtube.com/channel/ch1',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/work/google/maps/place') {
+          seenHosts['/api/work/google/maps/place'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'places': [
+                {
+                  'id': 'p1',
+                  'name': '판교역',
+                  'address': '경기도 성남시 분당구 판교역로 160',
+                  'rating': 4.5,
+                  'mapsUri': 'https://maps.google.com/?cid=999',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/work/google/maps/route') {
+          seenHosts['/api/work/google/maps/route'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'found': true,
+              'origin': '서울역',
+              'destination': '판교역',
+              'durationText': '33분',
+              'distanceText': '21.4 km',
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
         return baseMock.send(req).then(http.Response.fromStream);
       });
 
@@ -2712,7 +2843,7 @@ void main() {
       await tester.pumpWidget(ChoaApp(api: api));
       await tester.pumpAndSettle();
 
-      // Tap Work pill in top service switcher
+      // Tap Work pill in top service switcher -> opens Tab 0 (요약)
       expect(find.text('Work'), findsOneWidget);
       await tester.tap(find.text('Work'));
       await tester.pumpAndSettle();
@@ -2720,10 +2851,47 @@ void main() {
       expect(find.text('work.choa.info'), findsOneWidget);
       expect(find.text('Choa Work'), findsOneWidget);
       expect(find.text('● 6/6 연동 정상'), findsOneWidget);
-      expect(find.text('YouTube'), findsOneWidget);
-      expect(find.text('Maps'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.text('요약'), findsOneWidget);
+      expect(find.text('일정·할일'), findsOneWidget);
+      expect(find.text('메일'), findsOneWidget);
+      expect(find.text('드라이브'), findsOneWidget);
+      expect(find.text('유튜브'), findsOneWidget);
+      expect(find.text('지도'), findsOneWidget);
       expect(seenHosts['/api/work/google/check'], 'work.choa.info');
+
+      // Tap Calendar summary card -> jumps to Tab 1 (일정·할일)
+      await tester.tap(find.byKey(const ValueKey<String>('work_summary_card_calendar')));
+      await tester.pumpAndSettle();
       expect(seenHosts['/api/work/google/calendar'], 'work.choa.info');
+      expect(seenHosts['/api/work/google/tasks'], 'work.choa.info');
+      expect(find.text('주간 업무 회의'), findsOneWidget);
+      expect(find.text('캘린더 테스트 완료'), findsOneWidget);
+
+      // Switch to Tab 2 (메일)
+      await tester.tap(find.text('메일'));
+      await tester.pumpAndSettle();
+      expect(seenHosts['/api/work/google/gmail'], 'work.choa.info');
+      expect(find.text('주간 회의 안내'), findsOneWidget);
+
+      // Switch to Tab 3 (드라이브)
+      await tester.tap(find.text('드라이브'));
+      await tester.pumpAndSettle();
+      expect(seenHosts['/api/work/google/drive'], 'work.choa.info');
+      expect(find.text('업무계획.gdoc'), findsOneWidget);
+
+      // Switch to Tab 4 (유튜브)
+      await tester.tap(find.text('유튜브'));
+      await tester.pumpAndSettle();
+      expect(seenHosts['/api/work/google/youtube'], 'work.choa.info');
+      expect(find.text('AI 에이전트 정리'), findsOneWidget);
+      expect(find.text('Doc 저장'), findsOneWidget);
+
+      // Switch to Tab 5 (지도)
+      await tester.tap(find.text('지도'));
+      await tester.pumpAndSettle();
+      expect(find.text('Google Maps · 장소 & 이동시간'), findsOneWidget);
+      expect(find.text('📍 판교역'), findsOneWidget);
     },
   );
 }

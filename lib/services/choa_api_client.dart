@@ -1788,6 +1788,97 @@ class ChoaApiClient {
     }
   }
 
+  Future<Map<String, dynamic>> getWorkTasks({
+    bool includeCompleted = false,
+    int limit = 30,
+  }) async {
+    final query = <String, String>{
+      'includeCompleted': includeCompleted ? 'true' : 'false',
+      'limit': '$limit',
+    };
+    try {
+      return await _requestJson(
+        'GET',
+        '/api/work/google/tasks',
+        query: query,
+        useWorkHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 15),
+      );
+    } catch (_) {
+      return _requestJson(
+        'GET',
+        '/api/agent/google/tasks',
+        query: query,
+        usePortalHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 15),
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> getWorkGmail({
+    String? query,
+    int limit = 20,
+  }) async {
+    final params = <String, String>{
+      'limit': '$limit',
+      if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+    };
+    return _requestJson(
+      'GET',
+      '/api/work/google/gmail',
+      query: params,
+      useWorkHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 15),
+    );
+  }
+
+  Future<Map<String, dynamic>> getWorkDrive({
+    String? query,
+    String? type,
+    int limit = 20,
+  }) async {
+    final params = <String, String>{
+      'limit': '$limit',
+      if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+      if (type != null && type.trim().isNotEmpty && type != 'all')
+        'type': type.trim(),
+    };
+    return _requestJson(
+      'GET',
+      '/api/work/google/drive',
+      query: params,
+      useWorkHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 15),
+    );
+  }
+
+  Future<Map<String, dynamic>> getWorkYouTube({int limit = 12}) async {
+    final params = {'limit': '$limit'};
+    try {
+      return await _requestJson(
+        'GET',
+        '/api/work/google/youtube',
+        query: params,
+        useWorkHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 15),
+      );
+    } catch (_) {
+      return _requestJson(
+        'GET',
+        '/api/agent/google/youtube',
+        query: params,
+        usePortalHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 15),
+      );
+    }
+  }
+
   Future<Map<String, dynamic>> archiveWorkYouTubeVideo({
     required String title,
     required String url,
