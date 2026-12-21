@@ -2603,14 +2603,77 @@ void main() {
             headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }
-        if (req.url.path == '/api/work/status') {
-          seenHosts['/api/work/status'] = req.url.host;
+        if (req.url.path == '/api/work/google/check') {
+          seenHosts['/api/work/google/check'] = req.url.host;
           return http.Response(
             jsonEncode({
               'ok': true,
-              'service': 'work.choa.info',
-              'schema': 'work',
-              'stage': 'foundation',
+              'checkedAt': '2026-12-21T05:00:00Z',
+              'status': {
+                'configured': true,
+                'connected': true,
+                'email': 'choa.work@gmail.com',
+                'missingServices': const <String>[],
+              },
+              'services': {
+                'calendar': {
+                  'ok': true,
+                  'code': 'OK',
+                  'count': 1,
+                  'summary': '기본 캘린더 · 향후 14일 일정 1건',
+                  'items': const [],
+                },
+                'tasks': {
+                  'ok': true,
+                  'code': 'OK',
+                  'count': 1,
+                  'summary': '목록 1개 · 미완료 할 일 1건',
+                  'items': [
+                    {'id': 't1', 'title': '캘린더 테스트 완료', 'listTitle': '업무'},
+                  ],
+                },
+                'drive': {
+                  'ok': true,
+                  'code': 'OK',
+                  'count': 1,
+                  'summary': '최근 수정 파일 1건 조회됨',
+                  'items': [
+                    {'id': 'f1', 'name': '업무계획.gdoc', 'owner': '초아'},
+                  ],
+                },
+                'gmail': {
+                  'ok': true,
+                  'code': 'OK',
+                  'count': 1,
+                  'summary': '최근 메일 1건 (안 읽음 1건)',
+                  'items': [
+                    {'id': 'm1', 'subject': '주간 회의 안내', 'from': 'pm@example.com'},
+                  ],
+                },
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/work/google/calendar') {
+          seenHosts['/api/work/google/calendar'] = req.url.host;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'calendarSummary': '초아 캘린더',
+              'count': 1,
+              'events': [
+                {
+                  'id': 'ev1',
+                  'summary': '주간 업무 회의',
+                  'date': '2026-12-21',
+                  'start': '2026-12-21T10:00:00+09:00',
+                  'end': '2026-12-21T11:00:00+09:00',
+                  'allDay': false,
+                  'location': 'Zoom',
+                },
+              ],
             }),
             200,
             headers: {'content-type': 'application/json; charset=utf-8'},
@@ -2635,9 +2698,11 @@ void main() {
 
       expect(find.text('work.choa.info'), findsOneWidget);
       expect(find.text('Choa Work'), findsOneWidget);
-      expect(find.text('업무 공간이 준비되었습니다'), findsOneWidget);
-      expect(find.text('● 정상 연결'), findsOneWidget);
-      expect(seenHosts['/api/work/status'], 'work.choa.info');
+      expect(find.text('● 4/4 연동 정상'), findsOneWidget);
+      expect(find.text('Google Calendar'), findsOneWidget);
+      expect(find.text('주간 업무 회의'), findsOneWidget);
+      expect(seenHosts['/api/work/google/check'], 'work.choa.info');
+      expect(seenHosts['/api/work/google/calendar'], 'work.choa.info');
     },
   );
 }

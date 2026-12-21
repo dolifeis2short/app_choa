@@ -1671,6 +1671,51 @@ class ChoaApiClient {
       timeout: const Duration(seconds: 6),
     );
   }
+
+  Future<Map<String, dynamic>> getWorkGoogleCheck() async {
+    try {
+      return await _requestJson(
+        'GET',
+        '/api/work/google/check',
+        useWorkHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 15),
+      );
+    } catch (_) {
+      return _requestJson(
+        'GET',
+        '/api/agent/google/check',
+        usePortalHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 15),
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> getWorkCalendar({String? month}) async {
+    final query = (month != null && month.trim().isNotEmpty)
+        ? {'month': month.trim()}
+        : null;
+    try {
+      return await _requestJson(
+        'GET',
+        '/api/work/google/calendar',
+        query: query,
+        useWorkHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 15),
+      );
+    } catch (_) {
+      return _requestJson(
+        'GET',
+        '/api/agent/google/calendar',
+        query: query,
+        usePortalHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 15),
+      );
+    }
+  }
 }
 
 
