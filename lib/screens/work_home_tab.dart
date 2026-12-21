@@ -35,6 +35,8 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
   List<Map<String, dynamic>> _calendarEvents = const [];
   String _calendarSummary = '기본 캘린더';
   String? _calendarError;
+  final Map<String, Map<String, dynamic>> _routeCache = {};
+  final Set<String> _routeLoading = {};
 
   @override
   void initState() {
@@ -555,67 +557,241 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                   )
                 else
                   for (final ev in _calendarEvents.take(12)) ...[
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: cs.surface,
-                        borderRadius: BorderRadius.circular(11),
-                        border: Border.all(
-                          color: cs.outlineVariant.withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 3,
+                    Builder(
+                      builder: (context) {
+                        final location =
+                            ((ev['location'] as String?) ?? '').trim();
+                        final routeInfo =
+                            location.isNotEmpty ? _routeCache[location] : null;
+                        final routeBusy = location.isNotEmpty &&
+                            _routeLoading.contains(location);
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: cs.surface,
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(
+                              color: cs.outlineVariant.withValues(alpha: 0.45),
                             ),
-                            decoration: BoxDecoration(
-                              color: _accent.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Text(
-                              ((ev['date'] as String?) ?? '').length >= 10
-                                  ? (ev['date'] as String).substring(5, 10)
-                                  : '--',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: _accent,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _accent.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  ((ev['date'] as String?) ?? '').length >= 10
+                                      ? (ev['date'] as String).substring(5, 10)
+                                      : '--',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: _accent,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  (ev['summary'] as String?) ?? '(제목 없음)',
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      (ev['summary'] as String?) ?? '(제목 없음)',
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      [
+                                        _formatEventTime(ev),
+                                        if (location.isNotEmpty) location,
+                                      ].join(' · '),
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    if (location.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          ActionChip(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            avatar: const Icon(
+                                              Icons.map_outlined,
+                                              size: 15,
+                                            ),
+                                            label: const Text(
+                                              '지도',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                            onPressed: () {
+                                              final uri = Uri.parse(
+                                                'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(location)}',
+                                              );
+                                              launchUrl(
+                                                uri,
+                                                mode: LaunchMode
+                                                    .externalApplication,
+                                              );
+                                            },
+                                          ),
+                                          ActionChip(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            avatar: Icon(
+                                              routeBusy
+                                                  ? Icons
+                                                      .hourglass_top_rounded
+                                                  : Icons
+                                                      .directions_transit_outlined,
+                                              size: 15,
+                                            ),
+                                            label: Text(
+                                              routeBusy
+                                                  ? '계산 중...'
+                                                  : '예상 이동시간',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                            onPressed: routeBusy
+                                                ? null
+                                                : () async {
+                                                    setState(() {
+                                                      _routeLoading
+                                                          .add(location);
+                                                    });
+                                                    try {
+                                                      final data = await widget
+                                                          .api
+                                                          .getAgentMapsRoute(
+                                                        destination: location,
+                                                      );
+                                                      if (!mounted) return;
+                                                      setState(() {
+                                                        _routeCache[location] =
+                                                            data;
+                                                      });
+                                                    } catch (e) {
+                                                      if (!mounted) return;
+                                                      setState(() {
+                                                        _routeCache[location] =
+                                                            {
+                                                          'ok': false,
+                                                          'note':
+                                                              '이동시간 조회 실패: $e',
+                                                          'directionsUrl':
+                                                              'https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(location)}&travelmode=transit',
+                                                        };
+                                                      });
+                                                    } finally {
+                                                      if (mounted) {
+                                                        setState(() {
+                                                          _routeLoading
+                                                              .remove(location);
+                                                        });
+                                                      }
+                                                    }
+                                                  },
+                                          ),
+                                        ],
+                                      ),
+                                      if (routeInfo != null) ...[
+                                        const SizedBox(height: 5),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: cs.primaryContainer
+                                                .withValues(alpha: 0.45),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  routeInfo['found'] == true &&
+                                                          routeInfo[
+                                                                  'durationText'] !=
+                                                              null
+                                                      ? '🚇 ${routeInfo['origin'] ?? '출발지'} → ${routeInfo['durationText']} (${routeInfo['distanceText'] ?? ''})'
+                                                      : (routeInfo['note'] ??
+                                                              routeInfo[
+                                                                  'message'] ??
+                                                              'Google 지도에서 길찾기를 확인하세요.')
+                                                          .toString(),
+                                                  style: theme
+                                                      .textTheme.labelSmall
+                                                      ?.copyWith(
+                                                    fontSize: 12,
+                                                    color: cs.onSurface,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (((routeInfo['directionsUrl']
+                                                          as String?) ??
+                                                      '')
+                                                  .isNotEmpty)
+                                                TextButton(
+                                                  style: TextButton.styleFrom(
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 6,
+                                                    ),
+                                                  ),
+                                                  onPressed: () {
+                                                    final uri = Uri.tryParse(
+                                                      routeInfo['directionsUrl']
+                                                          as String,
+                                                    );
+                                                    if (uri != null) {
+                                                      launchUrl(
+                                                        uri,
+                                                        mode: LaunchMode
+                                                            .externalApplication,
+                                                      );
+                                                    }
+                                                  },
+                                                  child: const Text(
+                                                    '길찾기 ↗',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ],
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  [
-                                    _formatEventTime(ev),
-                                    if (((ev['location'] as String?) ?? '')
-                                        .isNotEmpty)
-                                      ev['location'] as String,
-                                  ].join(' · '),
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                   ],
               ],

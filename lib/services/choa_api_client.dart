@@ -738,6 +738,23 @@ class ChoaApiClient {
     return AgentGoogleStatusData.fromJson(json);
   }
 
+  Future<Map<String, dynamic>> getAgentMapsRoute({
+    required String destination,
+    String? origin,
+    String mode = 'TRANSIT',
+  }) async {
+    return _requestJson(
+      'GET',
+      '/api/agent/google/maps/route',
+      query: {
+        'destination': destination,
+        if (origin != null && origin.trim().isNotEmpty) 'origin': origin.trim(),
+        'mode': mode,
+      },
+      usePortalHost: true,
+    );
+  }
+
   Stream<AgentStreamEvent> streamAgentChat({
     required List<AgentChatMessage> messages,
     String? model,

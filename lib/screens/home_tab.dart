@@ -1507,7 +1507,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet>
                                 children: [
                                   const Expanded(
                                     child: Text(
-                                      'Google 연동 (Calendar · Todo · Drive · Gmail)',
+                                      'Google 연동 (Calendar · Todo · Drive · Gmail · YouTube · Maps)',
                                       style: TextStyle(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w700,
@@ -1528,7 +1528,7 @@ class _AgentSettingsSheetState extends State<_AgentSettingsSheet>
                                 ],
                               ),
                               Text(
-                                'Choa AI가 내 Google 캘린더·할 일(Tasks) 조회·추가·완료 관리 및 드라이브·Gmail 실시간 조회를 지원합니다.',
+                                'Choa AI가 내 캘린더·할 일(Tasks) 조회/관리, 드라이브·Gmail·YouTube 재생목록/영상 요약(Doc 저장), Google 지도·이동시간 조회를 지원합니다.',
                                 style: TextStyle(
                                   fontSize: 13,
                                   color: cs.onSurfaceVariant,
