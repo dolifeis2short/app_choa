@@ -3006,60 +3006,106 @@ void main() {
   );
 
   testWidgets(
-    'MeHomeTab connects Android Health Connect, renders Samsung Health / Garmin metrics, and syncs to me.choa.info',
+    'MeHomeTab connects Android Health Connect, renders full Garmin / Samsung metrics + sleep stages, and auto-syncs to me.choa.info',
     (WidgetTester tester) async {
       bool granted = false;
+      bool autoSyncConfigured = false;
       bool syncedToServer = false;
 
       final fakeBridge = _FakeHealthConnectBridge(
         onGetStatus: () => HealthConnectStatus(
           sdkStatus: 'available',
           hasPermissions: granted,
-          grantedCount: granted ? 10 : 0,
-          totalCount: 10,
+          grantedCount: granted ? 23 : 0,
+          totalCount: 23,
+          backgroundReadSupported: true,
+          backgroundReadGranted: granted,
+          syncState: HealthAutoSyncState(enabled: autoSyncConfigured),
         ),
         onRequestPermissions: () {
           granted = true;
           return const HealthConnectStatus(
             sdkStatus: 'available',
             hasPermissions: true,
-            grantedCount: 10,
-            totalCount: 10,
+            grantedCount: 23,
+            totalCount: 23,
+            backgroundReadSupported: true,
+            backgroundReadGranted: true,
           );
+        },
+        onConfigureAutoSync: ({bool? enabled}) {
+          if (enabled != null) autoSyncConfigured = enabled;
+          return HealthAutoSyncState(enabled: autoSyncConfigured);
         },
         onReadSnapshot: () => const HealthConnectSnapshot(
           ok: true,
           sdkStatus: 'available',
           hasPermissions: true,
-          grantedCount: 10,
-          totalCount: 10,
+          grantedCount: 23,
+          totalCount: 23,
+          backgroundReadGranted: true,
           today: '2026-12-21',
-          detectedSources: ['samsung_health', 'garmin'],
+          detectedSources: ['garmin', 'samsung_health'],
           todayMetric: {
             'metricDate': '2026-12-21',
-            'source': 'health_connect',
+            'source': 'garmin',
             'steps': 9420,
             'sleepMinutes': 440,
             'restingHr': 56,
+            'avgHr': 72,
             'activeKcal': 510,
             'weightKg': 71.2,
+            'bodyFatPct': 17.8,
+            'rawMeta': {
+              'sources': ['garmin', 'samsung_health'],
+              'distanceKm': 7.45,
+              'floorsClimbed': 14.0,
+              'totalKcal': 2280,
+              'minHr': 48,
+              'maxHr': 156,
+              'sleepDeepMin': 95,
+              'sleepLightMin': 225,
+              'sleepRemMin': 105,
+              'sleepAwakeMin': 15,
+              'spo2Pct': 98.0,
+              'hrvMs': 64.5,
+              'vo2Max': 47.2,
+            },
           },
           stats: {
             'avgSteps7d': 9420,
             'avgSleepMinutes7d': 440,
             'latestRestingHr': 56,
             'latestWeightKg': 71.2,
+            'latestBodyFatPct': 17.8,
             'totalWorkouts30d': 1,
           },
           dailyMetrics: [
             {
               'metricDate': '2026-12-21',
-              'source': 'samsung_health',
+              'source': 'garmin',
               'steps': 9420,
               'sleepMinutes': 440,
               'restingHr': 56,
+              'avgHr': 72,
               'activeKcal': 510,
               'weightKg': 71.2,
+              'bodyFatPct': 17.8,
+              'rawMeta': {
+                'sources': ['garmin', 'samsung_health'],
+                'distanceKm': 7.45,
+                'floorsClimbed': 14.0,
+                'totalKcal': 2280,
+                'minHr': 48,
+                'maxHr': 156,
+                'sleepDeepMin': 95,
+                'sleepLightMin': 225,
+                'sleepRemMin': 105,
+                'sleepAwakeMin': 15,
+                'spo2Pct': 98.0,
+                'hrvMs': 64.5,
+                'vo2Max': 47.2,
+              },
             },
           ],
           workouts: [
@@ -3113,27 +3159,32 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Initially asks for Health Connect permissions
-      expect(find.text('Health Connect 권한 연결'), findsOneWidget);
+      // Initially asks for full Health Connect permissions
+      expect(find.text('Health Connect 전체 권한 연결'), findsOneWidget);
 
-      // Tap connect -> grants permissions & immediately renders phone data
+      // Tap connect -> grants permissions, enables auto-sync, renders Garmin metrics & syncs to DB
       await tester.tap(find.byKey(const ValueKey<String>('me_hc_connect_btn')));
       await tester.pumpAndSettle();
 
-      expect(find.text('● Health Connect 연결 (10/10)'), findsOneWidget);
+      expect(find.text('● Health Connect (23/23)'), findsOneWidget);
       expect(find.text('9,420보'), findsWidgets);
-      expect(find.text('7시간 20분'), findsOneWidget);
-      expect(find.text('56 bpm'), findsOneWidget);
-      expect(find.text('71.2 kg'), findsOneWidget);
-      expect(find.text('● 삼성 헬스'), findsOneWidget);
+      expect(find.text('거리 7.45 km'), findsOneWidget);
+      expect(find.text('오른 층수 14층'), findsOneWidget);
       expect(find.text('● Garmin'), findsOneWidget);
-
-      // Sync loaded Health Connect data to me.choa.info DB
-      await tester.tap(
-        find.byKey(const ValueKey<String>('me_hc_sync_server_btn')),
-      );
-      await tester.pumpAndSettle();
+      expect(find.text('● 삼성 헬스'), findsOneWidget);
+      expect(autoSyncConfigured, isTrue);
       expect(syncedToServer, isTrue);
+
+      // Scroll down to verify KPI boxes, sleep stages breakdown, and vitals chips
+      await tester.scrollUntilVisible(
+        find.text('깊은 수면 95분'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('7시간 20분'), findsWidgets);
+      expect(find.text('56 bpm'), findsOneWidget);
+      expect(find.text('71.2kg (17.8%)'), findsOneWidget);
+      expect(find.text('깊은 수면 95분'), findsOneWidget);
     },
   );
 }
@@ -3142,11 +3193,13 @@ class _FakeHealthConnectBridge extends HealthConnectBridge {
   const _FakeHealthConnectBridge({
     required this.onGetStatus,
     required this.onRequestPermissions,
+    required this.onConfigureAutoSync,
     required this.onReadSnapshot,
   });
 
   final HealthConnectStatus Function() onGetStatus;
   final HealthConnectStatus Function() onRequestPermissions;
+  final HealthAutoSyncState Function({bool? enabled}) onConfigureAutoSync;
   final HealthConnectSnapshot Function() onReadSnapshot;
 
   @override
@@ -3155,6 +3208,14 @@ class _FakeHealthConnectBridge extends HealthConnectBridge {
   @override
   Future<HealthConnectStatus> requestPermissions() async =>
       onRequestPermissions();
+
+  @override
+  Future<HealthAutoSyncState> configureAutoSync({
+    bool? enabled,
+    String? endpointUrl,
+    String? sessionToken,
+  }) async =>
+      onConfigureAutoSync(enabled: enabled);
 
   @override
   Future<bool> openSettings() async => true;

@@ -198,7 +198,9 @@ class MainActivity : FlutterFragmentActivity() {
                                     "sdkStatus" to sdkStatus,
                                     "hasPermissions" to false,
                                     "grantedCount" to 0,
-                                    "totalCount" to HealthConnectManager.READ_PERMISSIONS.size,
+                                    "totalCount" to HealthConnectManager.DATA_READ_PERMISSIONS.size,
+                                    "backgroundReadSupported" to false,
+                                    "backgroundReadGranted" to false,
                                 )
                             )
                             return@setMethodCallHandler
@@ -209,10 +211,47 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         try {
                             pendingHealthPermissionResult = result
-                            healthPermissionLauncher.launch(HealthConnectManager.READ_PERMISSIONS)
+                            val perms = HealthConnectManager.getRequestablePermissions(applicationContext)
+                            healthPermissionLauncher.launch(perms)
                         } catch (e: Exception) {
                             pendingHealthPermissionResult = null
                             result.error("LAUNCH_FAILED", e.message ?: "권한 화면을 열지 못했습니다.", null)
+                        }
+                    }
+                    "requestBackgroundPermission" -> {
+                        if (pendingHealthPermissionResult != null) {
+                            result.error("BUSY", "이미 권한 요청이 진행 중입니다.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            pendingHealthPermissionResult = result
+                            healthPermissionLauncher.launch(
+                                setOf(androidx.health.connect.client.permission.HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
+                            )
+                        } catch (e: Exception) {
+                            pendingHealthPermissionResult = null
+                            result.error("LAUNCH_FAILED", e.message ?: "백그라운드 권한 요청 실패", null)
+                        }
+                    }
+                    "configureAutoSync" -> {
+                        val enabled = call.argument<Boolean>("enabled")
+                        val endpointUrl = call.argument<String>("endpointUrl")
+                        val sessionToken = call.argument<String>("sessionToken")
+                        val state = HealthSyncStore.configure(
+                            context = applicationContext,
+                            enabled = enabled,
+                            endpointUrl = endpointUrl,
+                            sessionToken = sessionToken,
+                        )
+                        result.success(state)
+                    }
+                    "syncNow" -> {
+                        val days = call.argument<Int>("days") ?: 14
+                        activityScope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                HealthSyncStore.runSyncNow(applicationContext, days)
+                            }
+                            result.success(res)
                         }
                     }
                     "openSettings" -> {

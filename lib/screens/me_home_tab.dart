@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -5,9 +7,12 @@ import '../services/choa_api_client.dart';
 import '../services/health_connect_bridge.dart';
 
 /// Native Choa Me screen (me.choa.info + Android Health Connect).
-/// Reads Samsung Health & Garmin Connect records directly from Android Health
-/// Connect on-device, displays today & 14-day health metrics + workouts, and
-/// optionally syncs them up to me.choa.info DB (`POST /api/me/health/sync`).
+/// Reads ALL Garmin Connect & Samsung Health records from Android Health
+/// Connect (23 data types: steps, distance, floors, elevation, calories,
+/// sleep stages, HR min/avg/max, resting HR, HRV, SpO2, respiratory rate,
+/// VO2 Max, BP, glucose, weight, body fat, height, BMR, hydration, nutrition,
+/// and workouts), displays them immediately on-device, and auto-syncs to
+/// `me.choa.info` DB (10-min foreground timer + 15-min background WorkManager).
 class MeHomeTab extends StatefulWidget {
   const MeHomeTab({
     super.key,
@@ -27,15 +32,19 @@ class MeHomeTab extends StatefulWidget {
 class _MeHomeTabState extends State<MeHomeTab> {
   static const Color _accent = Color(0xFFE11D48);
   static const int _stepGoal = 10000;
+  static const Duration _foregroundSyncInterval = Duration(minutes: 10);
 
   bool _loadedOnce = false;
   bool _loading = false;
   bool _requestingPermission = false;
   bool _syncingToServer = false;
+  bool _autoSyncEnabled = false;
   String? _notice;
 
+  Timer? _foregroundTimer;
   HealthConnectStatus? _hcStatus;
   HealthConnectSnapshot? _hcSnapshot;
+  HealthAutoSyncState _syncState = const HealthAutoSyncState(enabled: false);
 
   Map<String, dynamic>? _serverStatus;
   Map<String, dynamic>? _serverSummary;
@@ -49,10 +58,58 @@ class _MeHomeTabState extends State<MeHomeTab> {
   }
 
   @override
+  void dispose() {
+    _foregroundTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant MeHomeTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !oldWidget.isActive && !_loadedOnce) {
-      _refreshAll();
+    if (widget.isActive && !oldWidget.isActive) {
+      if (!_loadedOnce) {
+        _refreshAll();
+      }
+      _syncForegroundTimer();
+    } else if (!widget.isActive && oldWidget.isActive) {
+      _foregroundTimer?.cancel();
+      _foregroundTimer = null;
+    }
+  }
+
+  void _syncForegroundTimer() {
+    _foregroundTimer?.cancel();
+    _foregroundTimer = null;
+    if (!widget.isActive || !_autoSyncEnabled) return;
+    _foregroundTimer = Timer.periodic(_foregroundSyncInterval, (_) {
+      if (!mounted || !widget.isActive) return;
+      _autoReadAndPush();
+    });
+  }
+
+  Future<void> _pushTokenToNativeSync({bool? enabled}) async {
+    try {
+      await widget.api.init();
+      final state = await widget.healthBridge.configureAutoSync(
+        enabled: enabled,
+        endpointUrl: '${widget.api.meBaseUrl}/api/me/health/sync',
+        sessionToken: widget.api.sessionToken,
+      );
+      if (!mounted) return;
+      setState(() {
+        _syncState = state;
+        _autoSyncEnabled = state.enabled;
+      });
+      _syncForegroundTimer();
+    } catch (_) {
+      // ignore in non-Android test environments
+    }
+  }
+
+  Future<void> _autoReadAndPush() async {
+    await _refreshHealthConnect();
+    if (_hcSnapshot != null && _hcSnapshot!.ok) {
+      await _syncSnapshotToServer(silent: true);
     }
   }
 
@@ -69,8 +126,15 @@ class _MeHomeTabState extends State<MeHomeTab> {
       _refreshServerData(),
     ]);
 
-    if (mounted) {
-      setState(() => _loading = false);
+    if (!mounted) return;
+    setState(() => _loading = false);
+
+    // Keep native background WorkManager token fresh and auto-push when enabled.
+    if (_hcStatus?.hasPermissions == true) {
+      await _pushTokenToNativeSync();
+      if (_autoSyncEnabled && _hcSnapshot != null && _hcSnapshot!.ok) {
+        await _syncSnapshotToServer(silent: true);
+      }
     }
   }
 
@@ -84,10 +148,13 @@ class _MeHomeTabState extends State<MeHomeTab> {
       if (!mounted) return;
       setState(() {
         _hcStatus = status;
+        _syncState = status.syncState;
+        _autoSyncEnabled = status.syncState.enabled;
         if (snap != null && snap.ok) {
           _hcSnapshot = snap;
         }
       });
+      _syncForegroundTimer();
     } catch (_) {
       // Keep UI resilient on non-Android/test environments.
     }
@@ -124,21 +191,30 @@ class _MeHomeTabState extends State<MeHomeTab> {
       if (!mounted) return;
       setState(() {
         _hcStatus = status;
+        _syncState = status.syncState;
         if (snap != null && snap.ok) {
           _hcSnapshot = snap;
           _notice =
-              'Health Connect 연결 완료! 일별 기록 ${snap.dailyMetrics.length}건 · 운동 ${snap.workouts.length}건을 불러왔습니다.';
+              'Health Connect 전체 항목 연결 완료 (${status.grantedCount}/${status.totalCount})! 일별 ${snap.dailyMetrics.length}일 · 운동 ${snap.workouts.length}건을 불러왔습니다.';
         } else if (!status.isAvailable) {
           _notice = status.sdkStatus == 'update_required'
               ? 'Health Connect 앱 업데이트가 필요합니다.'
               : '이 기기에서 Health Connect를 사용할 수 없습니다.';
         } else if (!status.hasPermissions) {
           _notice =
-              '권한이 허용되지 않았습니다. [헬스 커넥트 설정]에서 Choa 읽기 권한을 켜주세요.';
+              '권한이 허용되지 않았습니다. [헬스 커넥트 설정]에서 Choa 읽기 권한을 모두 켜주세요.';
         } else {
           _notice = snap?.message ?? '권한 연결은 완료되었지만 저장된 건강 데이터가 아직 없습니다.';
         }
       });
+
+      // Automatically enable periodic sync once permissions are granted.
+      if (status.isAvailable && status.hasPermissions) {
+        await _pushTokenToNativeSync(enabled: true);
+        if (snap != null && snap.ok) {
+          await _syncSnapshotToServer(silent: true);
+        }
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _notice = 'Health Connect 권한 요청 실패: $e');
@@ -147,22 +223,52 @@ class _MeHomeTabState extends State<MeHomeTab> {
     }
   }
 
-  Future<void> _syncSnapshotToServer() async {
+  Future<void> _requestBackgroundPermission() async {
+    if (_requestingPermission) return;
+    setState(() {
+      _requestingPermission = true;
+      _notice = null;
+    });
+    try {
+      final status = await widget.healthBridge.requestBackgroundPermission();
+      if (!mounted) return;
+      setState(() {
+        _hcStatus = status;
+        _notice = status.backgroundReadGranted
+            ? '백그라운드 읽기 권한이 허용되었습니다. 앱을 닫아도 15분마다 DB에 자동 동기화됩니다.'
+            : '백그라운드 읽기 권한은 [헬스 커넥트 설정 → 앱 권한 → Choa → 추가 액세스]에서도 켤 수 있습니다.';
+      });
+    } finally {
+      if (mounted) setState(() => _requestingPermission = false);
+    }
+  }
+
+  Future<void> _toggleAutoSync(bool value) async {
+    setState(() => _autoSyncEnabled = value);
+    await _pushTokenToNativeSync(enabled: value);
+    if (value && _hcSnapshot != null && _hcSnapshot!.ok) {
+      await _syncSnapshotToServer(silent: true);
+    }
+  }
+
+  Future<void> _syncSnapshotToServer({bool silent = false}) async {
     if (_syncingToServer) return;
     setState(() {
       _syncingToServer = true;
-      _notice = null;
+      if (!silent) _notice = null;
     });
     try {
       var snap = _hcSnapshot;
       if (snap == null && (_hcStatus?.hasPermissions ?? false)) {
         snap = await widget.healthBridge.readSnapshot(days: 14);
       }
-      if (snap == null || (!snap.ok)) {
+      if (snap == null || !snap.ok) {
         if (!mounted) return;
         setState(() {
           _syncingToServer = false;
-          _notice = '먼저 [Health Connect 연결]로 기기의 건강 데이터를 불러와 주세요.';
+          if (!silent) {
+            _notice = '먼저 [Health Connect 전체 연결]로 기기의 건강 데이터를 불러와 주세요.';
+          }
         });
         return;
       }
@@ -179,7 +285,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
               'activeKcal': m['activeKcal'] ?? m['active_kcal'],
               'weightKg': m['weightKg'] ?? m['weight_kg'],
               'bodyFatPct': m['bodyFatPct'] ?? m['body_fat_pct'],
-              'rawMeta': m['rawMeta'] ?? const <String, Object?>{},
+              'rawMeta': m['rawMeta'] ?? m['raw_meta'] ?? const <String, Object?>{},
             },
           )
           .toList();
@@ -210,17 +316,27 @@ class _MeHomeTabState extends State<MeHomeTab> {
       if (!mounted) return;
       setState(() {
         _syncingToServer = false;
-        _notice =
-            'me.choa.info 서버 DB 동기화 완료 (일별 ${res['syncedMetrics'] ?? metricsPayload.length}건 · 운동 ${res['syncedWorkouts'] ?? workoutsPayload.length}건)';
+        if (!silent) {
+          _notice =
+              'me.choa.info DB 동기화 완료 (일별 ${res['syncedMetrics'] ?? metricsPayload.length}건 · 운동 ${res['syncedWorkouts'] ?? workoutsPayload.length}건)';
+        }
       });
       await _refreshServerData();
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _syncingToServer = false;
-        _notice = '서버 동기화 실패 (me.choa.info 배포 전이라면 기기 데이터만 먼저 표시됩니다): $e';
+        if (!silent) {
+          _notice = '서버 동기화 실패 (me.choa.info 배포 전이라면 기기 데이터만 먼저 표시됩니다): $e';
+        }
       });
     }
+  }
+
+  Map<String, dynamic> _metaOf(Map<String, dynamic>? row) {
+    final raw = row?['rawMeta'] ?? row?['raw_meta'];
+    if (raw is Map<String, dynamic>) return raw;
+    return const {};
   }
 
   String _formatSleep(dynamic minutes) {
@@ -233,8 +349,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
   String _sourceLabel(String? source) {
     return switch (source) {
-      'samsung_health' => '삼성 헬스',
       'garmin' => 'Garmin',
+      'samsung_health' => '삼성 헬스',
       'health_connect' => 'Health Connect',
       _ => source ?? 'Health Connect',
     };
@@ -249,6 +365,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
       'swimming' => Icons.pool_rounded,
       'strength' => Icons.fitness_center_rounded,
       'yoga' || 'pilates' => Icons.self_improvement_rounded,
+      'golf' => Icons.golf_course_rounded,
       _ => Icons.sports_score_rounded,
     };
   }
@@ -269,12 +386,13 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final hcAvailable = _hcStatus?.isAvailable == true;
     final hcConnected = _hcStatus?.hasPermissions == true;
     final hcGranted = _hcStatus?.grantedCount ?? 0;
-    final hcTotal = _hcStatus?.totalCount ?? 10;
+    final hcTotal = _hcStatus?.totalCount ?? 23;
+    final bgSupported = _hcStatus?.backgroundReadSupported == true;
+    final bgGranted = _hcStatus?.backgroundReadGranted == true;
 
     final serverOk = _serverStatus?['ok'] == true;
     final serverDbOk = _serverStatus?['dbConnected'] == true;
 
-    // Prefer live on-device Health Connect data when available; fall back to server DB.
     final usingLocalHc = _hcSnapshot != null && _hcSnapshot!.ok;
     final stats = usingLocalHc
         ? _hcSnapshot!.stats
@@ -292,37 +410,101 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final todayMetric = usingLocalHc
         ? _hcSnapshot!.todayMetric
         : (dailyMetrics.isNotEmpty ? dailyMetrics.first : null);
+    final todayMeta = _metaOf(todayMetric);
     final detectedSources = usingLocalHc
         ? _hcSnapshot!.detectedSources
         : const <String>[];
+
+    // Pick latest non-null extended metrics across recent days for dashboard display
+    Map<String, dynamic>? latestSleepRow;
+    for (final m in dailyMetrics) {
+      if ((m['sleepMinutes'] ?? m['sleep_minutes']) is num) {
+        latestSleepRow = m;
+        break;
+      }
+    }
+    final sleepMeta = _metaOf(latestSleepRow);
+    final sleepTotalMin =
+        (latestSleepRow?['sleepMinutes'] ?? latestSleepRow?['sleep_minutes'])
+            as num?;
+    final sleepDeep = (sleepMeta['sleepDeepMin'] as num?)?.toInt() ?? 0;
+    final sleepLight = (sleepMeta['sleepLightMin'] as num?)?.toInt() ?? 0;
+    final sleepRem = (sleepMeta['sleepRemMin'] as num?)?.toInt() ?? 0;
+    final sleepAwake = (sleepMeta['sleepAwakeMin'] as num?)?.toInt() ?? 0;
+    final hasSleepStages =
+        (sleepDeep + sleepLight + sleepRem + sleepAwake) > 0;
+
+    dynamic findLatestMeta(String key) {
+      for (final m in dailyMetrics) {
+        final v = _metaOf(m)[key];
+        if (v != null) return v;
+      }
+      return null;
+    }
 
     final todaySteps = (todayMetric?['steps'] as num?)?.toInt();
     final stepProgress =
         todaySteps != null ? (todaySteps / _stepGoal).clamp(0.0, 1.0) : 0.0;
     final todayKcal =
         (todayMetric?['activeKcal'] ?? todayMetric?['active_kcal']) as num?;
-    final latestSleep = todayMetric?['sleepMinutes'] ??
-        todayMetric?['sleep_minutes'] ??
-        stats['avgSleepMinutes7d'];
-    final latestHr = todayMetric?['restingHr'] ??
+    final todayTotalKcal = todayMeta['totalKcal'] as num?;
+    final todayDistKm = todayMeta['distanceKm'] as num?;
+    final todayFloors = todayMeta['floorsClimbed'] as num?;
+    final todayElevM = todayMeta['elevationGainedM'] as num?;
+
+    final latestRestingHr = todayMetric?['restingHr'] ??
         todayMetric?['resting_hr'] ??
-        todayMetric?['avgHr'] ??
-        todayMetric?['avg_hr'] ??
         stats['latestRestingHr'];
+    final latestAvgHr = todayMetric?['avgHr'] ?? todayMetric?['avg_hr'];
+    final latestMinHr = todayMeta['minHr'] ?? findLatestMeta('minHr');
+    final latestMaxHr = todayMeta['maxHr'] ?? findLatestMeta('maxHr');
+    final latestSpo2 = findLatestMeta('spo2Pct');
+    final latestHrv = findLatestMeta('hrvMs');
+    final latestResp = findLatestMeta('respiratoryRate');
+    final latestVo2 = findLatestMeta('vo2Max');
+    final latestBpSys = findLatestMeta('bpSys');
+    final latestBpDia = findLatestMeta('bpDia');
+    final latestGlucose = findLatestMeta('bloodGlucoseMgDl');
+
     final latestWeight = todayMetric?['weightKg'] ??
         todayMetric?['weight_kg'] ??
         stats['latestWeightKg'];
+    final latestBodyFat = todayMetric?['bodyFatPct'] ??
+        todayMetric?['body_fat_pct'] ??
+        stats['latestBodyFatPct'];
+    final latestBmr = findLatestMeta('bmrKcal');
+    final latestHydration = todayMeta['hydrationL'] ?? findLatestMeta('hydrationL');
 
     final statusPillText = _loading
         ? '불러오는 중...'
         : hcConnected
-            ? '● Health Connect 연결 ($hcGranted/$hcTotal)'
+            ? '● Health Connect ($hcGranted/$hcTotal)'
             : serverOk && serverDbOk
                 ? '● me.choa.info 정상'
                 : hcAvailable
                     ? 'Health Connect 권한 필요'
                     : 'me.choa.info';
     final statusPillGreen = hcConnected || (serverOk && serverDbOk);
+
+    // Build extra vitals chips (only shown when data exists)
+    final vitalChips = <(String, String)>[
+      if (latestRestingHr is num) ('안정시 심박', '${latestRestingHr.round()} bpm'),
+      if (latestAvgHr is num) ('평균 심박', '${latestAvgHr.round()} bpm'),
+      if (latestMinHr is num && latestMaxHr is num)
+        ('심박 범위', '${latestMinHr.round()}~${latestMaxHr.round()} bpm'),
+      if (latestSpo2 is num) ('혈중산소 SpO2', '${latestSpo2.toStringAsFixed(1)}%'),
+      if (latestHrv is num) ('HRV', '${latestHrv.toStringAsFixed(1)} ms'),
+      if (latestResp is num) ('호흡수', '${latestResp.toStringAsFixed(1)}/분'),
+      if (latestVo2 is num) ('VO2 Max', latestVo2.toStringAsFixed(1)),
+      if (latestBpSys is num && latestBpDia is num)
+        ('혈압', '${latestBpSys.round()}/${latestBpDia.round()} mmHg'),
+      if (latestGlucose is num)
+        ('혈당', '${latestGlucose.toStringAsFixed(0)} mg/dL'),
+      if (latestBodyFat is num) ('체지방률', '${latestBodyFat.toStringAsFixed(1)}%'),
+      if (latestBmr is num) ('기초대사량', '${_formatNumber(latestBmr)} kcal'),
+      if (latestHydration is num)
+        ('수분 섭취', '${latestHydration.toStringAsFixed(2)} L'),
+    ];
 
     return RefreshIndicator(
       color: _accent,
@@ -377,8 +559,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     const SizedBox(height: 3),
                     Text(
                       usingLocalHc
-                          ? '기기 Health Connect 실시간 데이터 (${_hcSnapshot?.today ?? '오늘'})'
-                          : '삼성 헬스 · Garmin Connect · Health Connect',
+                          ? 'Garmin · 삼성 헬스 전체 지표 (${_hcSnapshot?.today ?? '오늘'})'
+                          : 'Garmin Connect · 삼성 헬스 · Health Connect',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: cs.onSurfaceVariant,
                         fontWeight: FontWeight.w600,
@@ -420,16 +602,26 @@ class _MeHomeTabState extends State<MeHomeTab> {
                   _requestingPermission
                       ? '권한 확인 중...'
                       : (hcConnected
-                          ? '폰 건강 데이터 새로고침'
-                          : 'Health Connect 권한 연결'),
+                          ? '폰 전체 데이터 새로고침'
+                          : 'Health Connect 전체 권한 연결'),
                 ),
               ),
               if (hcConnected)
                 OutlinedButton.icon(
                   key: const ValueKey<String>('me_hc_sync_server_btn'),
-                  onPressed: _syncingToServer ? null : _syncSnapshotToServer,
+                  onPressed: _syncingToServer
+                      ? null
+                      : () => _syncSnapshotToServer(silent: false),
                   icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                  label: Text(_syncingToServer ? '동기화 중...' : '서버 DB 동기화'),
+                  label: Text(_syncingToServer ? '동기화 중...' : 'DB 즉시 동기화'),
+                ),
+              if (hcConnected && bgSupported && !bgGranted)
+                OutlinedButton.icon(
+                  onPressed: _requestingPermission
+                      ? null
+                      : _requestBackgroundPermission,
+                  icon: const Icon(Icons.schedule_rounded, size: 16),
+                  label: const Text('백그라운드 권한 허용'),
                 ),
               OutlinedButton.icon(
                 onPressed: () => widget.healthBridge.openSettings(),
@@ -465,17 +657,79 @@ class _MeHomeTabState extends State<MeHomeTab> {
             ),
           ],
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Today Hero Steps Card
+          // Auto-Sync Control Card (10m foreground + 15m background WorkManager)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.55),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.autorenew_rounded, size: 18, color: _accent),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '자동 DB 동기화 (웹 연동)',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            '앱 실행 중 10분 · 백그라운드 15분마다 me.choa.info DB에 자동 적재',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 11.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      key: const ValueKey<String>('me_auto_sync_switch'),
+                      value: _autoSyncEnabled,
+                      activeThumbColor: _accent,
+                      onChanged: _toggleAutoSync,
+                    ),
+                  ],
+                ),
+                if (_syncState.lastSyncAt != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '최근 백그라운드 동기화: ${_syncState.lastSyncAt} · ${_syncState.lastSyncMessage ?? (_syncState.lastSyncOk ? '성공' : '실패')}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: _syncState.lastSyncOk
+                          ? const Color(0xFF16A34A)
+                          : cs.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          // Today Activity Hero Card (Steps + Distance + Floors + Calories)
           Container(
             padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
               color: cs.surfaceContainerLow,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: _accent.withValues(alpha: 0.35),
-              ),
+              border: Border.all(color: _accent.withValues(alpha: 0.35)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -491,8 +745,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     Expanded(
                       child: Text(
                         todayMetric != null
-                            ? '오늘 걸음수 (${todayMetric['metricDate'] ?? todayMetric['metric_date'] ?? ''})'
-                            : '오늘 걸음수',
+                            ? '오늘 활동 (${todayMetric['metricDate'] ?? todayMetric['metric_date'] ?? ''})'
+                            : '오늘 활동',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleSmall?.copyWith(
@@ -533,6 +787,17 @@ class _MeHomeTabState extends State<MeHomeTab> {
                           ),
                         ),
                       ),
+                    if (todayTotalKcal != null && todayTotalKcal != todayKcal)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          '총 ${_formatNumber(todayTotalKcal)} kcal',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -545,30 +810,25 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     backgroundColor: _accent.withValues(alpha: 0.14),
                   ),
                 ),
-                if (detectedSources.isNotEmpty) ...[
+                if (todayDistKm != null ||
+                    todayFloors != null ||
+                    todayElevM != null ||
+                    detectedSources.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 6,
-                    runSpacing: 4,
+                    runSpacing: 5,
                     children: [
+                      if (todayDistKm != null)
+                        _MiniChip(label: '거리 ${todayDistKm.toStringAsFixed(2)} km'),
+                      if (todayFloors != null)
+                        _MiniChip(label: '오른 층수 ${todayFloors.toStringAsFixed(0)}층'),
+                      if (todayElevM != null)
+                        _MiniChip(label: '상승고도 ${todayElevM.round()} m'),
                       for (final src in detectedSources)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _accent.withValues(alpha: 0.11),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '● ${_sourceLabel(src)}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: _accent,
-                            ),
-                          ),
+                        _MiniChip(
+                          label: '● ${_sourceLabel(src)}',
+                          highlight: true,
                         ),
                     ],
                   ),
@@ -591,18 +851,20 @@ class _MeHomeTabState extends State<MeHomeTab> {
               _KpiBox(
                 icon: Icons.bedtime_outlined,
                 label: '최근 수면',
-                value: _formatSleep(latestSleep),
+                value: _formatSleep(sleepTotalMin ?? stats['avgSleepMinutes7d']),
               ),
               _KpiBox(
                 icon: Icons.favorite_outline_rounded,
                 label: '심박수',
-                value: latestHr is num ? '${latestHr.round()} bpm' : '-',
+                value: (latestRestingHr ?? latestAvgHr) is num
+                    ? '${((latestRestingHr ?? latestAvgHr) as num).round()} bpm'
+                    : '-',
               ),
               _KpiBox(
                 icon: Icons.monitor_weight_outlined,
-                label: '최근 체중',
+                label: '체중 · 체지방',
                 value: latestWeight is num
-                    ? '${latestWeight.toStringAsFixed(1)} kg'
+                    ? '${latestWeight.toStringAsFixed(1)}kg${latestBodyFat is num ? ' (${latestBodyFat.toStringAsFixed(1)}%)' : ''}'
                     : '-',
               ),
               _KpiBox(
@@ -615,19 +877,180 @@ class _MeHomeTabState extends State<MeHomeTab> {
             ],
           ),
 
-          const SizedBox(height: 16),
+          // Sleep Stages Breakdown Card (Garmin / Samsung Health)
+          if (hasSleepStages) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.55),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.nights_stay_outlined,
+                        size: 17,
+                        color: Color(0xFF4F46E5),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '수면 단계 분석 (${latestSleepRow?['metricDate'] ?? latestSleepRow?['metric_date'] ?? ''})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _formatSleep(sleepTotalMin),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF4F46E5),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: SizedBox(
+                      height: 9,
+                      child: Row(
+                        children: [
+                          if (sleepDeep > 0)
+                            Expanded(
+                              flex: sleepDeep,
+                              child: Container(color: const Color(0xFF312E81)),
+                            ),
+                          if (sleepLight > 0)
+                            Expanded(
+                              flex: sleepLight,
+                              child: Container(color: const Color(0xFF6366F1)),
+                            ),
+                          if (sleepRem > 0)
+                            Expanded(
+                              flex: sleepRem,
+                              child: Container(color: const Color(0xFF06B6D4)),
+                            ),
+                          if (sleepAwake > 0)
+                            Expanded(
+                              flex: sleepAwake,
+                              child: Container(color: const Color(0xFFF59E0B)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    children: [
+                      if (sleepDeep > 0)
+                        _StageLegend(
+                          color: const Color(0xFF312E81),
+                          label: '깊은 수면 $sleepDeep분',
+                        ),
+                      if (sleepLight > 0)
+                        _StageLegend(
+                          color: const Color(0xFF6366F1),
+                          label: '얕은 수면 $sleepLight분',
+                        ),
+                      if (sleepRem > 0)
+                        _StageLegend(
+                          color: const Color(0xFF06B6D4),
+                          label: 'REM $sleepRem분',
+                        ),
+                      if (sleepAwake > 0)
+                        _StageLegend(
+                          color: const Color(0xFFF59E0B),
+                          label: '깸 $sleepAwake분',
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
 
-          // Connection Summary Card
+          // Extended Vitals & Body Metrics Chips
+          if (vitalChips.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.55),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '심박 · 활력징후 · 신체 지표',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: [
+                      for (final (label, val) in vitalChips)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: cs.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: cs.outlineVariant.withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Text(
+                            '$label $val',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 14),
+
+          // Connection Summary Cards
           _StatusTile(
             icon: Icons.health_and_safety_outlined,
             title: 'Android Health Connect',
             badge: hcConnected
-                ? '● 허용 ($hcGranted/$hcTotal)'
+                ? '● 허용 ($hcGranted/$hcTotal)${bgGranted ? ' · 백그라운드 ON' : ''}'
                 : (hcAvailable ? '권한 필요' : '기기 확인'),
             badgeColor: hcConnected ? const Color(0xFF16A34A) : _accent,
             subtitle: hcConnected
-                ? '삼성 헬스 · Garmin Connect 데이터를 기기에서 바로 불러옵니다.'
-                : '삼성 헬스 / Garmin 앱에서 Health Connect 연결을 켠 뒤 [권한 연결]을 눌러주세요.',
+                ? 'Garmin Connect · 삼성 헬스 23개 전체 지표 읽기 연결됨'
+                : 'Garmin Connect / 삼성 헬스에서 Health Connect 공유를 켠 뒤 [전체 권한 연결]을 눌러주세요.',
           ),
           const SizedBox(height: 8),
           _StatusTile(
@@ -640,7 +1063,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 serverOk && serverDbOk ? const Color(0xFF16A34A) : _accent,
             subtitle: serverOk && serverDbOk
                 ? 'me 스키마 정상 (일별 ${_serverStatus?['metricsCount'] ?? 0}건 · 운동 ${_serverStatus?['workoutsCount'] ?? 0}건)'
-                : '서버 미연결 시에도 폰의 Health Connect 데이터는 정상 표시됩니다.',
+                : '서버 배포 후 자동 동기화가 켜져 있으면 웹(me.choa.info)에 실시간 반영됩니다.',
           ),
 
           const SizedBox(height: 18),
@@ -657,7 +1080,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 ),
               ),
               Text(
-                usingLocalHc ? '기기 데이터' : '서버 DB',
+                usingLocalHc ? '기기 Health Connect' : '서버 DB',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: cs.onSurfaceVariant,
                 ),
@@ -677,8 +1100,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
               ),
               child: Text(
                 hcConnected
-                    ? '최근 14일간 Health Connect에 기록된 데이터가 없습니다. 삼성 헬스 또는 Garmin Connect 설정에서 Health Connect 동기화를 켜주세요.'
-                    : '상단의 [Health Connect 권한 연결] 버튼을 눌러 삼성 헬스 · 가민 건강 데이터를 불러오세요.',
+                    ? '최근 14일간 Health Connect에 기록된 데이터가 없습니다. Garmin Connect(설정 → 연결된 앱 → Health Connect)에서 공유를 켜주세요.'
+                    : '상단의 [Health Connect 전체 권한 연결] 버튼을 눌러 가민 · 삼성 헬스 데이터를 불러오세요.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: cs.onSurfaceVariant,
                   height: 1.4,
@@ -687,77 +1110,86 @@ class _MeHomeTabState extends State<MeHomeTab> {
             )
           else
             for (final m in dailyMetrics.take(14)) ...[
-              Container(
-                margin: const EdgeInsets.only(bottom: 7),
-                padding: const EdgeInsets.all(11),
-                decoration: BoxDecoration(
-                  color: cs.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: cs.outlineVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            (m['metricDate'] ?? m['metric_date'] ?? '-')
-                                .toString(),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            [
-                              if (m['steps'] is num)
-                                '👣 ${_formatNumber(m['steps'] as num)}보',
-                              if ((m['sleepMinutes'] ?? m['sleep_minutes'])
-                                  is num)
-                                '🌙 ${_formatSleep(m['sleepMinutes'] ?? m['sleep_minutes'])}',
-                              if ((m['restingHr'] ??
-                                      m['resting_hr'] ??
-                                      m['avgHr'] ??
-                                      m['avg_hr'])
-                                  is num)
-                                '❤️ ${(m['restingHr'] ?? m['resting_hr'] ?? m['avgHr'] ?? m['avg_hr'])}bpm',
-                              if ((m['activeKcal'] ?? m['active_kcal']) is num)
-                                '🔥 ${_formatNumber((m['activeKcal'] ?? m['active_kcal']) as num)}kcal',
-                              if ((m['weightKg'] ?? m['weight_kg']) is num)
-                                '⚖️ ${((m['weightKg'] ?? m['weight_kg']) as num).toStringAsFixed(1)}kg',
-                            ].join(' · '),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: cs.onSurfaceVariant,
-                              height: 1.35,
-                            ),
-                          ),
-                        ],
+              Builder(
+                builder: (context) {
+                  final meta = _metaOf(m);
+                  final parts = <String>[
+                    if (m['steps'] is num)
+                      '👣 ${_formatNumber(m['steps'] as num)}보',
+                    if (meta['distanceKm'] is num)
+                      '📏 ${(meta['distanceKm'] as num).toStringAsFixed(2)}km',
+                    if (meta['floorsClimbed'] is num)
+                      '🏢 ${(meta['floorsClimbed'] as num).toStringAsFixed(0)}층',
+                    if ((m['sleepMinutes'] ?? m['sleep_minutes']) is num)
+                      '🌙 ${_formatSleep(m['sleepMinutes'] ?? m['sleep_minutes'])}',
+                    if ((m['restingHr'] ??
+                            m['resting_hr'] ??
+                            m['avgHr'] ??
+                            m['avg_hr'])
+                        is num)
+                      '❤️ ${(m['restingHr'] ?? m['resting_hr'] ?? m['avgHr'] ?? m['avg_hr'])}bpm',
+                    if ((m['activeKcal'] ?? m['active_kcal']) is num)
+                      '🔥 ${_formatNumber((m['activeKcal'] ?? m['active_kcal']) as num)}kcal',
+                    if ((m['weightKg'] ?? m['weight_kg']) is num)
+                      '⚖️ ${((m['weightKg'] ?? m['weight_kg']) as num).toStringAsFixed(1)}kg',
+                  ];
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 7),
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: cs.outlineVariant.withValues(alpha: 0.5),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _accent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        _sourceLabel(m['source'] as String?),
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: _accent,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                (m['metricDate'] ?? m['metric_date'] ?? '-')
+                                    .toString(),
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                parts.isEmpty ? '기록됨' : parts.join(' · '),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            _sourceLabel(m['source'] as String?),
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: _accent,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
             ],
 
@@ -871,6 +1303,68 @@ class _MeHomeTabState extends State<MeHomeTab> {
             ],
         ],
       ),
+    );
+  }
+}
+
+class _MiniChip extends StatelessWidget {
+  const _MiniChip({required this.label, this.highlight = false});
+
+  final String label;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: highlight
+            ? const Color(0xFFE11D48).withValues(alpha: 0.12)
+            : cs.surface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: highlight
+              ? const Color(0xFFE11D48).withValues(alpha: 0.3)
+              : cs.outlineVariant.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          color: highlight ? const Color(0xFFE11D48) : cs.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _StageLegend extends StatelessWidget {
+  const _StageLegend({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+        ),
+      ],
     );
   }
 }

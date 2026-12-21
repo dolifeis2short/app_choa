@@ -3,6 +3,52 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
+/// Persisted auto-sync state managed natively via WorkManager + SharedPreferences.
+class HealthAutoSyncState {
+  const HealthAutoSyncState({
+    required this.enabled,
+    this.intervalMinutes = 15,
+    this.foregroundIntervalMinutes = 10,
+    this.endpointUrl = 'https://me.choa.info/api/me/health/sync',
+    this.hasSessionToken = false,
+    this.lastSyncAt,
+    this.lastSyncOk = false,
+    this.lastSyncMessage,
+    this.lastMetricsCount = 0,
+    this.lastWorkoutsCount = 0,
+  });
+
+  final bool enabled;
+  final int intervalMinutes;
+  final int foregroundIntervalMinutes;
+  final String endpointUrl;
+  final bool hasSessionToken;
+  final String? lastSyncAt;
+  final bool lastSyncOk;
+  final String? lastSyncMessage;
+  final int lastMetricsCount;
+  final int lastWorkoutsCount;
+
+  factory HealthAutoSyncState.fromMap(Map<Object?, Object?>? raw) {
+    if (raw == null) return const HealthAutoSyncState(enabled: false);
+    return HealthAutoSyncState(
+      enabled: raw['enabled'] == true,
+      intervalMinutes: (raw['intervalMinutes'] as num?)?.toInt() ?? 15,
+      foregroundIntervalMinutes:
+          (raw['foregroundIntervalMinutes'] as num?)?.toInt() ?? 10,
+      endpointUrl: (raw['endpointUrl'] ??
+              'https://me.choa.info/api/me/health/sync')
+          .toString(),
+      hasSessionToken: raw['hasSessionToken'] == true,
+      lastSyncAt: raw['lastSyncAt']?.toString(),
+      lastSyncOk: raw['lastSyncOk'] == true,
+      lastSyncMessage: raw['lastSyncMessage']?.toString(),
+      lastMetricsCount: (raw['lastMetricsCount'] as num?)?.toInt() ?? 0,
+      lastWorkoutsCount: (raw['lastWorkoutsCount'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 /// Status snapshot of Android Health Connect on this device.
 class HealthConnectStatus {
   const HealthConnectStatus({
@@ -10,6 +56,9 @@ class HealthConnectStatus {
     required this.hasPermissions,
     required this.grantedCount,
     required this.totalCount,
+    this.backgroundReadSupported = false,
+    this.backgroundReadGranted = false,
+    this.syncState = const HealthAutoSyncState(enabled: false),
     this.error,
   });
 
@@ -17,23 +66,32 @@ class HealthConnectStatus {
   final bool hasPermissions;
   final int grantedCount;
   final int totalCount;
+  final bool backgroundReadSupported;
+  final bool backgroundReadGranted;
+  final HealthAutoSyncState syncState;
   final String? error;
 
   bool get isAvailable => sdkStatus == 'available';
   bool get allGranted => totalCount > 0 && grantedCount >= totalCount;
 
   factory HealthConnectStatus.fromMap(Map<Object?, Object?> raw) {
+    final rawSync = raw['syncState'];
     return HealthConnectStatus(
       sdkStatus: (raw['sdkStatus'] ?? 'unavailable').toString(),
       hasPermissions: raw['hasPermissions'] == true,
       grantedCount: (raw['grantedCount'] as num?)?.toInt() ?? 0,
-      totalCount: (raw['totalCount'] as num?)?.toInt() ?? 10,
+      totalCount: (raw['totalCount'] as num?)?.toInt() ?? 23,
+      backgroundReadSupported: raw['backgroundReadSupported'] == true,
+      backgroundReadGranted: raw['backgroundReadGranted'] == true,
+      syncState: HealthAutoSyncState.fromMap(
+        rawSync is Map<Object?, Object?> ? rawSync : null,
+      ),
       error: raw['error']?.toString(),
     );
   }
 }
 
-/// Snapshot of local Health Connect data (Samsung Health / Garmin Connect).
+/// Snapshot of local Health Connect data (Garmin Connect / Samsung Health).
 class HealthConnectSnapshot {
   const HealthConnectSnapshot({
     required this.ok,
@@ -46,6 +104,7 @@ class HealthConnectSnapshot {
     required this.stats,
     required this.dailyMetrics,
     required this.workouts,
+    this.backgroundReadGranted = false,
     this.todayMetric,
     this.readAt,
     this.message,
@@ -56,6 +115,7 @@ class HealthConnectSnapshot {
   final bool hasPermissions;
   final int grantedCount;
   final int totalCount;
+  final bool backgroundReadGranted;
   final String today;
   final String? readAt;
   final List<String> detectedSources;
@@ -95,7 +155,8 @@ class HealthConnectSnapshot {
       sdkStatus: (map['sdkStatus'] ?? 'unavailable').toString(),
       hasPermissions: map['hasPermissions'] == true,
       grantedCount: (map['grantedCount'] as num?)?.toInt() ?? 0,
-      totalCount: (map['totalCount'] as num?)?.toInt() ?? 10,
+      totalCount: (map['totalCount'] as num?)?.toInt() ?? 23,
+      backgroundReadGranted: map['backgroundReadGranted'] == true,
       today: (map['today'] ?? '').toString(),
       readAt: map['readAt']?.toString(),
       detectedSources: rawSources.map((e) => e.toString()).toList(),
@@ -118,7 +179,7 @@ class HealthConnectBridge {
 
   static const MethodChannel _channel =
       MethodChannel('choa.info/health_connect');
-  static const Duration _timeout = Duration(seconds: 20);
+  static const Duration _timeout = Duration(seconds: 25);
 
   static bool get _isAndroidNative => !kIsWeb && Platform.isAndroid;
 
@@ -128,7 +189,7 @@ class HealthConnectBridge {
         sdkStatus: 'unavailable',
         hasPermissions: false,
         grantedCount: 0,
-        totalCount: 10,
+        totalCount: 23,
       );
     }
     try {
@@ -145,7 +206,7 @@ class HealthConnectBridge {
         sdkStatus: 'unavailable',
         hasPermissions: false,
         grantedCount: 0,
-        totalCount: 10,
+        totalCount: 23,
         error: e.message,
       );
     }
@@ -153,7 +214,7 @@ class HealthConnectBridge {
       sdkStatus: 'unavailable',
       hasPermissions: false,
       grantedCount: 0,
-      totalCount: 10,
+      totalCount: 23,
     );
   }
 
@@ -163,7 +224,7 @@ class HealthConnectBridge {
         sdkStatus: 'unavailable',
         hasPermissions: false,
         grantedCount: 0,
-        totalCount: 10,
+        totalCount: 23,
       );
     }
     try {
@@ -180,11 +241,55 @@ class HealthConnectBridge {
         sdkStatus: 'available',
         hasPermissions: false,
         grantedCount: 0,
-        totalCount: 10,
+        totalCount: 23,
         error: e.message,
       );
     }
     return getStatus();
+  }
+
+  Future<HealthConnectStatus> requestBackgroundPermission() async {
+    if (!_isAndroidNative) return getStatus();
+    try {
+      final raw = await _channel
+          .invokeMethod<Object?>('requestBackgroundPermission')
+          .timeout(const Duration(seconds: 60), onTimeout: () => null);
+      if (raw is Map<Object?, Object?>) {
+        return HealthConnectStatus.fromMap(raw);
+      }
+    } on MissingPluginException {
+      // ignore
+    } on PlatformException {
+      // ignore
+    }
+    return getStatus();
+  }
+
+  Future<HealthAutoSyncState> configureAutoSync({
+    bool? enabled,
+    String? endpointUrl,
+    String? sessionToken,
+  }) async {
+    if (!_isAndroidNative) {
+      return HealthAutoSyncState(enabled: enabled ?? false);
+    }
+    try {
+      final raw = await _channel
+          .invokeMethod<Object?>('configureAutoSync', {
+            'enabled': ?enabled,
+            'endpointUrl': ?endpointUrl,
+            'sessionToken': ?sessionToken,
+          })
+          .timeout(const Duration(seconds: 8), onTimeout: () => null);
+      if (raw is Map<Object?, Object?>) {
+        return HealthAutoSyncState.fromMap(raw);
+      }
+    } on MissingPluginException {
+      // ignore
+    } on PlatformException {
+      // ignore
+    }
+    return HealthAutoSyncState(enabled: enabled ?? false);
   }
 
   Future<bool> openSettings() async {
@@ -208,7 +313,7 @@ class HealthConnectBridge {
         sdkStatus: 'unavailable',
         hasPermissions: false,
         grantedCount: 0,
-        totalCount: 10,
+        totalCount: 23,
         today: '',
         detectedSources: [],
         stats: {},
@@ -232,7 +337,7 @@ class HealthConnectBridge {
         sdkStatus: 'available',
         hasPermissions: false,
         grantedCount: 0,
-        totalCount: 10,
+        totalCount: 23,
         today: '',
         detectedSources: const [],
         stats: const {},
@@ -246,7 +351,7 @@ class HealthConnectBridge {
       sdkStatus: 'unavailable',
       hasPermissions: false,
       grantedCount: 0,
-      totalCount: 10,
+      totalCount: 23,
       today: '',
       detectedSources: [],
       stats: {},
