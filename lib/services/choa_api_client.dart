@@ -1133,10 +1133,10 @@ class ChoaApiClient {
         .toList();
   }
 
-  Future<FinCategoryRule> createFinRule({
+  Future<({FinCategoryRule item, int appliedCount})> createFinRule({
     required String keyword,
     required String category,
-    String txType = 'expense',
+    String? txType,
   }) async {
     final json = await _requestJson(
       'POST',
@@ -1144,17 +1144,49 @@ class ChoaApiClient {
       body: {
         'keyword': keyword.trim(),
         'category': category.trim(),
-        'txType': txType,
+        'txType': ?txType,
       },
       useFinHost: true,
     );
     final item = json['item'];
     if (item is Map<String, dynamic>) {
-      return FinCategoryRule.fromJson(item);
+      return (
+        item: FinCategoryRule.fromJson(item),
+        appliedCount: (json['appliedCount'] as num?)?.toInt() ?? 0,
+      );
     }
     throw const ChoaApiException(
       statusCode: 500,
       message: '규칙 저장 응답을 해석하지 못했습니다.',
+    );
+  }
+
+  Future<({FinCategoryRule item, int appliedCount})> updateFinRule({
+    required int id,
+    required String keyword,
+    required String category,
+    String? txType,
+  }) async {
+    final json = await _requestJson(
+      'PUT',
+      '/api/fin/rules/$id',
+      body: {
+        'keyword': keyword.trim(),
+        'category': category.trim(),
+        'txType': ?txType,
+      },
+      useFinHost: true,
+    );
+    final item = json['item'];
+    if (item is Map<String, dynamic>) {
+      return (
+        item: FinCategoryRule.fromJson(item),
+        appliedCount: (json['appliedCount'] as num?)?.toInt() ?? 0,
+      );
+    }
+    throw const ChoaApiException(
+      statusCode: 500,
+      message: '규칙 수정 응답을 해석하지 못했습니다.',
     );
   }
 

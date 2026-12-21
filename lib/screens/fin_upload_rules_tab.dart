@@ -36,7 +36,7 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
   final _keywordCtrl = TextEditingController();
   final _ruleSearchCtrl = TextEditingController();
   final _notifBridge = CardNotificationBridge();
-  String _ruleCategory = kFinDefaultCategories.first;
+  String _ruleCategory = 'ALL';
   String _ruleFilterCategory = 'ALL';
   String _ruleSearchQuery = '';
 
@@ -340,24 +340,119 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
   Future<void> _addRule() async {
     final kw = _keywordCtrl.text.trim();
     if (kw.isEmpty || _addingRule) return;
+    if (_ruleCategory == 'ALL' || _ruleCategory.trim().isEmpty) {
+      setState(() {
+        _error = '규칙을 추가할 카테고리를 선택해 주세요.';
+      });
+      return;
+    }
     setState(() {
       _addingRule = true;
       _error = null;
     });
     try {
-      await widget.api.createFinRule(
+      final res = await widget.api.createFinRule(
         keyword: kw,
         category: _ruleCategory,
       );
       _keywordCtrl.clear();
       if (!mounted) return;
-      setState(() => _notice = '규칙 "$kw" → $_ruleCategory 추가됨');
+      final appliedPart = res.appliedCount > 0
+          ? ' (기존 거래 ${res.appliedCount}건 DB 자동 반영)'
+          : '';
+      setState(() => _notice = '규칙 "$kw" → $_ruleCategory 저장 완료$appliedPart');
+      if (res.appliedCount > 0) {
+        widget.onDataMutated();
+      }
       await _load();
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
       setState(() => _error = ex.message);
     } finally {
       if (mounted) setState(() => _addingRule = false);
+    }
+  }
+
+  Future<void> _editRuleDialog(FinCategoryRule rule) async {
+    final kwCtrl = TextEditingController(text: rule.keyword);
+    final cats = <String>[
+      ..._effectiveCategories,
+      if (!_effectiveCategories.contains(rule.category)) rule.category,
+    ];
+    String selectedCat = rule.category;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('자동 분류 규칙 수정'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: kwCtrl,
+                decoration: const InputDecoration(
+                  labelText: '가맹점 키워드',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: selectedCat,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: '적용 카테고리',
+                  isDense: true,
+                ),
+                items: [
+                  for (final c in cats)
+                    DropdownMenuItem(value: c, child: Text(c)),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => selectedCat = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('취소'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('저장 및 DB 반영'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final nextKw = kwCtrl.text.trim();
+    kwCtrl.dispose();
+    if (saved != true || !mounted || nextKw.isEmpty) return;
+
+    setState(() => _error = null);
+    try {
+      final res = await widget.api.updateFinRule(
+        id: rule.id,
+        keyword: nextKw,
+        category: selectedCat,
+      );
+      if (!mounted) return;
+      final appliedPart = res.appliedCount > 0
+          ? ' (기존 거래 ${res.appliedCount}건 DB 자동 반영)'
+          : ' (기존 변경 대상 없음)';
+      setState(
+        () => _notice = '규칙 "$nextKw" → $selectedCat 수정 완료$appliedPart',
+      );
+      if (res.appliedCount > 0) {
+        widget.onDataMutated();
+      }
+      await _load();
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _error = ex.message);
     }
   }
 
@@ -384,7 +479,7 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
       final res = await widget.api.applyFinRules();
       if (!mounted) return;
       setState(() {
-        _notice = '미분류 ${res.scanned}건 검사 → ${res.updated}건 자동 분류 완료';
+        _notice = '전체 ${res.scanned}건 검사 → ${res.updated}건 자동 분류 완료';
       });
       if (res.updated > 0) {
         widget.onDataMutated();
@@ -755,7 +850,7 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                         ),
                         icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
                         label: Text(
-                          _applyingRules ? '적용 중...' : '미분류 일괄 적용',
+                          _applyingRules ? '적용 중...' : '전체 일괄 적용',
                           style: const TextStyle(fontSize: 12),
                         ),
                       ),
@@ -782,9 +877,11 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                       Expanded(
                         flex: 4,
                         child: DropdownButtonFormField<String>(
-                          initialValue: _effectiveCategories.contains(_ruleCategory)
+                          key: ValueKey<String>(_ruleCategory),
+                          initialValue: _ruleCategory == 'ALL' ||
+                                  _effectiveCategories.contains(_ruleCategory)
                               ? _ruleCategory
-                              : _effectiveCategories.first,
+                              : 'ALL',
                           isExpanded: true,
                           decoration: const InputDecoration(
                             isDense: true,
@@ -794,6 +891,14 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                             ),
                           ),
                           items: [
+                            const DropdownMenuItem(
+                              value: 'ALL',
+                              child: Text(
+                                '전체',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12.5),
+                              ),
+                            ),
                             for (final c in _effectiveCategories)
                               DropdownMenuItem(
                                 value: c,
@@ -863,9 +968,10 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                                         '전체 (${_rules.length})',
                                         style: const TextStyle(fontSize: 12),
                                       ),
-                                      onSelected: (_) => setState(
-                                        () => _ruleFilterCategory = 'ALL',
-                                      ),
+                                      onSelected: (_) => setState(() {
+                                        _ruleFilterCategory = 'ALL';
+                                        _ruleCategory = 'ALL';
+                                      }),
                                     ),
                                   ),
                                   for (final c in orderedCats)
@@ -962,19 +1068,9 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                                           '${r.keyword} → ${r.category}',
                                           style: const TextStyle(fontSize: 12),
                                         ),
+                                        tooltip: '탭하여 규칙 수정 및 DB 자동 반영',
                                         visualDensity: VisualDensity.compact,
-                                        onPressed: () => setState(() {
-                                          _ruleFilterCategory =
-                                              activeFilter == r.category
-                                              ? 'ALL'
-                                              : r.category;
-                                          if (_ruleFilterCategory != 'ALL' &&
-                                              _effectiveCategories.contains(
-                                                _ruleFilterCategory,
-                                              )) {
-                                            _ruleCategory = _ruleFilterCategory;
-                                          }
-                                        }),
+                                        onPressed: () => _editRuleDialog(r),
                                         onDeleted: () => _deleteRule(r),
                                       ),
                                   ],
