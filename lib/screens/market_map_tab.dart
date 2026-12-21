@@ -187,11 +187,62 @@ class _MarketMapTabState extends State<MarketMapTab> {
   String _group = 'sp500'; // sp500 | etf
   bool _koreanColors = false;
   String _selectedSector = 'all';
+  String _selectedIndustry = 'all';
   String _leaderSort = 'cap'; // cap | gainers | losers
   MarketMapData? _data;
   bool _loading = false;
   bool _loadedOnce = false;
   String? _error;
+
+  void _selectSector(String nextKey) {
+    setState(() {
+      _selectedSector = nextKey;
+      _selectedIndustry = 'all';
+    });
+  }
+
+  ({
+    int count,
+    int advancers,
+    int decliners,
+    int unchanged,
+    double? weightedPct,
+    double? avgPct,
+  }) _computeGroupMetrics(List<MarketMapStock> items) {
+    double weightedSum = 0;
+    double weightWithPct = 0;
+    double pctSum = 0;
+    int quoted = 0;
+    int advancers = 0;
+    int decliners = 0;
+    int unchanged = 0;
+
+    for (final s in items) {
+      final pct = s.changePercent;
+      if (pct == null || !pct.isFinite) continue;
+      final w = math.max(1.0, s.weight);
+      quoted++;
+      pctSum += pct;
+      weightedSum += pct * w;
+      weightWithPct += w;
+      if (pct > 0.005) {
+        advancers++;
+      } else if (pct < -0.005) {
+        decliners++;
+      } else {
+        unchanged++;
+      }
+    }
+
+    return (
+      count: items.length,
+      advancers: advancers,
+      decliners: decliners,
+      unchanged: unchanged,
+      weightedPct: weightWithPct > 0 ? weightedSum / weightWithPct : null,
+      avgPct: quoted > 0 ? pctSum / quoted : null,
+    );
+  }
 
   @override
   void initState() {
@@ -382,6 +433,40 @@ class _MarketMapTabState extends State<MarketMapTab> {
         _selectedSector == 'all' || visibleSectors.isEmpty
             ? null
             : visibleSectors.first;
+    final selectedSectorItems = selectedSectorObj == null
+        ? const <MarketMapStock>[]
+        : (_selectedIndustry == 'all'
+            ? selectedSectorObj.items
+            : selectedSectorObj.items
+                .where(
+                  (s) =>
+                      (s.industry.trim().isNotEmpty
+                          ? s.industry.trim()
+                          : '기타') ==
+                      _selectedIndustry,
+                )
+                .toList());
+    final selectedMetrics = selectedSectorObj != null
+        ? _computeGroupMetrics(selectedSectorItems)
+        : null;
+    final summaryScopeLabel = selectedSectorObj != null
+        ? (_selectedIndustry != 'all'
+            ? '${selectedSectorObj.label} · $_selectedIndustry'
+            : selectedSectorObj.label)
+        : (_group == 'etf' ? 'ETF 전체' : '전체');
+    final summaryWeightedPct = selectedSectorObj != null
+        ? (_selectedIndustry == 'all'
+            ? (selectedSectorObj.weightedChangePercent ??
+                selectedMetrics?.weightedPct)
+            : selectedMetrics?.weightedPct)
+        : data?.weightedChangePercent;
+    final summaryAdvancers =
+        selectedMetrics?.advancers ?? data?.advancers ?? 0;
+    final summaryUnchanged =
+        selectedMetrics?.unchanged ?? data?.unchanged ?? 0;
+    final summaryDecliners =
+        selectedMetrics?.decliners ?? data?.decliners ?? 0;
+
     final majorStocks = _computeMajorStocks(visibleSectors);
 
     final posColor =
@@ -417,6 +502,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
                   setState(() {
                     _group = next;
                     _selectedSector = 'all';
+                    _selectedIndustry = 'all';
                   });
                   _load();
                 },
@@ -450,46 +536,62 @@ class _MarketMapTabState extends State<MarketMapTab> {
           ),
           if (data != null) ...[
             const SizedBox(height: 6),
-            // Summary strip
+            // Context-aware Summary strip (switches to selected sector/industry)
             Row(
               children: [
-                Text(
-                  '시총가중 ',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+                Flexible(
+                  child: Text(
+                    '$summaryScopeLabel ',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
                 ),
-                Text(
-                  _formatSignedPct(data.weightedChangePercent),
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: (data.weightedChangePercent ?? 0) > 0
-                        ? posColor
-                        : (data.weightedChangePercent ?? 0) < 0
-                            ? negColor
-                            : cs.onSurface,
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: heatmapColorForChange(
+                      summaryWeightedPct,
+                      koreanStyle: _koreanColors,
+                    ),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    _formatSignedPct(summaryWeightedPct),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Text(
-                  '▲${data.advancers}',
+                  '▲$summaryAdvancers',
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                     color: posColor,
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 Text(
-                  '•${data.unchanged}',
+                  '•$summaryUnchanged',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: cs.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 Text(
-                  '▼${data.decliners}',
+                  '▼$summaryDecliners',
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -506,7 +608,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
               ],
             ),
             const SizedBox(height: 8),
-            // Sector filter chips
+            // Sector filter chips with Finviz color dot & clear % badge
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -514,11 +616,30 @@ class _MarketMapTabState extends State<MarketMapTab> {
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
-                      label: Text('전체 (${data.totalCount})'),
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('전체 (${data.totalCount})'),
+                          const SizedBox(width: 4),
+                          Text(
+                            _formatSignedPct(data.weightedChangePercent),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: _selectedSector == 'all'
+                                  ? cs.onSecondaryContainer
+                                  : ((data.weightedChangePercent ?? 0) > 0
+                                      ? posColor
+                                      : (data.weightedChangePercent ?? 0) < 0
+                                          ? negColor
+                                          : cs.onSurfaceVariant),
+                            ),
+                          ),
+                        ],
+                      ),
                       selected: _selectedSector == 'all',
                       visualDensity: VisualDensity.compact,
-                      onSelected: (_) =>
-                          setState(() => _selectedSector = 'all'),
+                      onSelected: (_) => _selectSector('all'),
                     ),
                   ),
                   for (final sec in sectors)
@@ -528,6 +649,18 @@ class _MarketMapTabState extends State<MarketMapTab> {
                         label: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: heatmapColorForChange(
+                                  sec.weightedChangePercent,
+                                  koreanStyle: _koreanColors,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 5),
                             Text(sec.label),
                             const SizedBox(width: 4),
                             Text(
@@ -536,7 +669,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
                                 fontSize: 11,
                                 fontWeight: FontWeight.w800,
                                 color: _selectedSector == sec.key
-                                    ? null
+                                    ? cs.onSecondaryContainer
                                     : ((sec.weightedChangePercent ?? 0) > 0
                                         ? posColor
                                         : (sec.weightedChangePercent ?? 0) < 0
@@ -548,10 +681,9 @@ class _MarketMapTabState extends State<MarketMapTab> {
                         ),
                         selected: _selectedSector == sec.key,
                         visualDensity: VisualDensity.compact,
-                        onSelected: (_) => setState(() {
-                          _selectedSector =
-                              _selectedSector == sec.key ? 'all' : sec.key;
-                        }),
+                        onSelected: (_) => _selectSector(
+                          _selectedSector == sec.key ? 'all' : sec.key,
+                        ),
                       ),
                     ),
                 ],
@@ -667,6 +799,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
               theme,
               cs,
               selectedSectorObj,
+              summaryWeightedPct,
               majorStocks,
             ),
           ],
@@ -681,6 +814,10 @@ class _MarketMapTabState extends State<MarketMapTab> {
     final flat = <({MarketMapStock stock, MarketMapSector sector})>[];
     for (final sec in visibleSectors) {
       for (final s in sec.items) {
+        if (_selectedSector != 'all' && _selectedIndustry != 'all') {
+          final ind = s.industry.trim().isNotEmpty ? s.industry.trim() : '기타';
+          if (ind != _selectedIndustry) continue;
+        }
         flat.add((stock: s, sector: sec));
       }
     }
@@ -708,11 +845,42 @@ class _MarketMapTabState extends State<MarketMapTab> {
     Color posColor,
     Color negColor,
   ) {
-    final leaders = List<MarketMapStock>.of(sector.items)
+    final secMetrics = _computeGroupMetrics(sector.items);
+    final secWeightedPct = sector.weightedChangePercent ?? secMetrics.weightedPct;
+    final secAvgPct = sector.avgChangePercent ?? secMetrics.avgPct;
+
+    // Group sub-industries with market-cap weighted %
+    final indMap = <String, List<MarketMapStock>>{};
+    for (final s in sector.items) {
+      final ind = s.industry.trim().isNotEmpty ? s.industry.trim() : '기타';
+      indMap.putIfAbsent(ind, () => <MarketMapStock>[]).add(s);
+    }
+    final industries = indMap.entries
+        .map((e) {
+          final m = _computeGroupMetrics(e.value);
+          final w = e.value.fold<double>(
+            0.0,
+            (acc, st) => acc + math.max(1.0, st.weight),
+          );
+          return (
+            name: e.key,
+            totalWeight: w,
+            weightedPct: m.weightedPct,
+            items: e.value,
+          );
+        })
+        .toList()
+      ..sort((a, b) => b.totalWeight.compareTo(a.totalWeight));
+
+    final leaderPool = _selectedIndustry == 'all'
+        ? sector.items
+        : (indMap[_selectedIndustry] ?? sector.items);
+    final leaders = List<MarketMapStock>.of(leaderPool)
       ..sort((a, b) => b.weight.compareTo(a.weight));
     final top = leaders.take(6).toList();
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
         color: cs.surfaceContainerLow,
         borderRadius: BorderRadius.circular(10),
@@ -724,15 +892,51 @@ class _MarketMapTabState extends State<MarketMapTab> {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  '${sector.label} 대표 대형주',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      sector.label,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (sector.englishLabel.isNotEmpty)
+                      Text(
+                        sector.englishLabel,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: heatmapColorForChange(
+                          secWeightedPct,
+                          koreanStyle: _koreanColors,
+                        ),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        _formatSignedPct(secWeightedPct),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               TextButton(
-                onPressed: () => setState(() => _selectedSector = 'all'),
+                onPressed: () => _selectSector('all'),
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -743,7 +947,113 @@ class _MarketMapTabState extends State<MarketMapTab> {
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 3),
+          Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            children: [
+              if (secAvgPct != null)
+                Text(
+                  '단순평균 ${_formatSignedPct(secAvgPct)}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: secAvgPct > 0
+                        ? posColor
+                        : secAvgPct < 0
+                            ? negColor
+                            : cs.onSurfaceVariant,
+                  ),
+                ),
+              Text(
+                '▲${secMetrics.advancers} · •${secMetrics.unchanged} · ▼${secMetrics.decliners} (${secMetrics.count}종목)',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          if (industries.length > 1) ...[
+            const SizedBox(height: 7),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 5),
+                    child: ChoiceChip(
+                      label: const Text(
+                        '전체 산업군',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      selected: _selectedIndustry == 'all',
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onSelected: (_) =>
+                          setState(() => _selectedIndustry = 'all'),
+                    ),
+                  ),
+                  for (final ind in industries)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: ChoiceChip(
+                        label: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: heatmapColorForChange(
+                                  ind.weightedPct,
+                                  koreanStyle: _koreanColors,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              ind.name,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _formatSignedPct(ind.weightedPct),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: _selectedIndustry == ind.name
+                                    ? cs.onSecondaryContainer
+                                    : ((ind.weightedPct ?? 0) > 0
+                                        ? posColor
+                                        : (ind.weightedPct ?? 0) < 0
+                                            ? negColor
+                                            : cs.onSurfaceVariant),
+                              ),
+                            ),
+                          ],
+                        ),
+                        selected: _selectedIndustry == ind.name,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onSelected: (_) => setState(() {
+                          _selectedIndustry =
+                              _selectedIndustry == ind.name ? 'all' : ind.name;
+                        }),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 7),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -804,10 +1114,13 @@ class _MarketMapTabState extends State<MarketMapTab> {
     ThemeData theme,
     ColorScheme cs,
     MarketMapSector? selectedSectorObj,
+    double? activeWeightedPct,
     List<({MarketMapStock stock, MarketMapSector sector})> majorStocks,
   ) {
     final title = selectedSectorObj != null
-        ? '${selectedSectorObj.label} 주요 종목 등락률'
+        ? (_selectedIndustry != 'all'
+            ? '${selectedSectorObj.label} · $_selectedIndustry 종목'
+            : '${selectedSectorObj.label} 주요 종목 등락률')
         : '시가총액 상위 대형주 등락률';
 
     return Card(
@@ -823,11 +1136,42 @@ class _MarketMapTabState extends State<MarketMapTab> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        title,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            title,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          if (selectedSectorObj != null &&
+                              activeWeightedPct != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: heatmapColorForChange(
+                                  activeWeightedPct,
+                                  koreanStyle: _koreanColors,
+                                ),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                _formatSignedPct(activeWeightedPct),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                       Text(
                         '${majorStocks.length}종목 · 탭하면 차트로 이동',
@@ -990,9 +1334,22 @@ class _MarketMapTabState extends State<MarketMapTab> {
     final bodyW = math.max(0.0, sr.width - sectorBorder * 2);
     final bodyH = math.max(0.0, sr.height - _sectorHeaderH - sectorBorder * 2);
 
+    final filteredItems =
+        _selectedSector == sec.key && _selectedIndustry != 'all'
+            ? sec.items
+                .where(
+                  (s) =>
+                      (s.industry.trim().isNotEmpty
+                          ? s.industry.trim()
+                          : '기타') ==
+                      _selectedIndustry,
+                )
+                .toList()
+            : sec.items;
+
     // Group stocks by sub-industry for Finviz-style 3-level hierarchy
     final industryBuckets = <String, List<MarketMapStock>>{};
-    for (final s in sec.items) {
+    for (final s in filteredItems) {
       final ind = s.industry.trim().isNotEmpty ? s.industry.trim() : '기타';
       industryBuckets.putIfAbsent(ind, () => <MarketMapStock>[]).add(s);
     }
@@ -1004,25 +1361,32 @@ class _MarketMapTabState extends State<MarketMapTab> {
     if (useIndustryBoxes) {
       final indEntries = industryBuckets.entries
           .map(
-            (e) => (
-              item: (name: e.key, items: e.value),
-              value: math
-                  .pow(
-                    math.max(
-                      1.0,
-                      e.value.fold<double>(
-                        0.0,
-                        (acc, st) => acc + math.max(1.0, st.weight),
+            (e) {
+              final metrics = _computeGroupMetrics(e.value);
+              return (
+                item: (
+                  name: e.key,
+                  items: e.value,
+                  weightedPct: metrics.weightedPct,
+                ),
+                value: math
+                    .pow(
+                      math.max(
+                        1.0,
+                        e.value.fold<double>(
+                          0.0,
+                          (acc, st) => acc + math.max(1.0, st.weight),
+                        ),
                       ),
-                    ),
-                    0.85,
-                  )
-                  .toDouble(),
-            ),
+                      0.85,
+                    )
+                    .toDouble(),
+              );
+            },
           )
           .toList(growable: false);
       final indRects = computeSquarifiedTreemap<
-          ({String name, List<MarketMapStock> items})>(
+          ({String name, List<MarketMapStock> items, double? weightedPct})>(
         indEntries,
         0,
         _sectorHeaderH,
@@ -1032,13 +1396,13 @@ class _MarketMapTabState extends State<MarketMapTab> {
 
       bodyWidgets = [
         for (final ir in indRects)
-          _buildIndustryBox(ir, sec, industryHeaderH),
+          _buildIndustryBox(ir, sec, industryHeaderH, posColor, negColor),
       ];
     } else {
       final tiles = (bodyW > 2 && bodyH > 2)
           ? computeSquarifiedTreemap<MarketMapStock>(
               [
-                for (final s in sec.items)
+                for (final s in filteredItems)
                   (
                     item: s,
                     value: math.pow(math.max(1.0, s.weight), 0.78).toDouble(),
@@ -1056,7 +1420,9 @@ class _MarketMapTabState extends State<MarketMapTab> {
       ];
     }
 
-    final secPct = sec.weightedChangePercent;
+    final secPct = _selectedSector == sec.key && _selectedIndustry != 'all'
+        ? _computeGroupMetrics(filteredItems).weightedPct
+        : sec.weightedChangePercent;
 
     return Positioned(
       left: sr.x,
@@ -1079,10 +1445,9 @@ class _MarketMapTabState extends State<MarketMapTab> {
               right: 0,
               height: _sectorHeaderH,
               child: GestureDetector(
-                onTap: () => setState(() {
-                  _selectedSector =
-                      _selectedSector == sec.key ? 'all' : sec.key;
-                }),
+                onTap: () => _selectSector(
+                  _selectedSector == sec.key ? 'all' : sec.key,
+                ),
                 child: Container(
                   color: const Color(0xFF1A2232),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1090,7 +1455,10 @@ class _MarketMapTabState extends State<MarketMapTab> {
                     children: [
                       Expanded(
                         child: Text(
-                          sec.label,
+                          _selectedSector == sec.key &&
+                                  _selectedIndustry != 'all'
+                              ? '${sec.label} · $_selectedIndustry'
+                              : sec.label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -1100,7 +1468,7 @@ class _MarketMapTabState extends State<MarketMapTab> {
                           ),
                         ),
                       ),
-                      if (sr.width >= 82 && secPct != null)
+                      if (sr.width >= 66 && secPct != null)
                         Text(
                           _formatSignedPct(secPct),
                           style: TextStyle(
@@ -1126,15 +1494,20 @@ class _MarketMapTabState extends State<MarketMapTab> {
   }
 
   Widget _buildIndustryBox(
-    TreemapRect<({String name, List<MarketMapStock> items})> ir,
+    TreemapRect<
+            ({String name, List<MarketMapStock> items, double? weightedPct})>
+        ir,
     MarketMapSector sec,
     double headerH,
+    Color posColor,
+    Color negColor,
   ) {
     const indBorder = 0.8;
     final showHeader = ir.height >= 36 && ir.width >= 48;
     final topOffset = showHeader ? headerH : 0.0;
     final innerW = math.max(0.0, ir.width - indBorder * 2);
     final innerH = math.max(0.0, ir.height - topOffset - indBorder * 2);
+    final indPct = ir.item.weightedPct;
 
     final tiles = (innerW > 2 && innerH > 2)
         ? computeSquarifiedTreemap<MarketMapStock>(
@@ -1170,18 +1543,49 @@ class _MarketMapTabState extends State<MarketMapTab> {
                 top: 0,
                 right: 0,
                 height: headerH,
-                child: Container(
-                  color: const Color(0xFF151D2B),
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    ir.item.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF94A3B8),
+                child: GestureDetector(
+                  onTap: () {
+                    if (_selectedSector == sec.key) {
+                      setState(() {
+                        _selectedIndustry = _selectedIndustry == ir.item.name
+                            ? 'all'
+                            : ir.item.name;
+                      });
+                    } else {
+                      _selectSector(sec.key);
+                    }
+                  },
+                  child: Container(
+                    color: const Color(0xFF151D2B),
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            ir.item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ),
+                        ),
+                        if (ir.width >= 90 && indPct != null)
+                          Text(
+                            _formatSignedPct(indPct),
+                            style: TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w800,
+                              color: indPct > 0
+                                  ? posColor
+                                  : indPct < 0
+                                      ? negColor
+                                      : const Color(0xFF94A3B8),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
