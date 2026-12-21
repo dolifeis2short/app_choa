@@ -3006,11 +3006,12 @@ void main() {
   );
 
   testWidgets(
-    'MeHomeTab connects Android Health Connect, renders full Garmin / Samsung metrics + sleep stages, and auto-syncs to me.choa.info',
+    'MeHomeTab connects Android Health Connect, renders Garmin metrics + sleep stages, ignores Samsung Health, and auto-syncs to me.choa.info',
     (WidgetTester tester) async {
       bool granted = false;
       bool autoSyncConfigured = false;
       bool syncedToServer = false;
+      Map<String, dynamic>? lastSyncBody;
 
       final fakeBridge = _FakeHealthConnectBridge(
         onGetStatus: () => HealthConnectStatus(
@@ -3057,7 +3058,7 @@ void main() {
             'weightKg': 71.2,
             'bodyFatPct': 17.8,
             'rawMeta': {
-              'sources': ['garmin', 'samsung_health'],
+              'sources': ['garmin'],
               'distanceKm': 7.45,
               'floorsClimbed': 14.0,
               'totalKcal': 2280,
@@ -3092,7 +3093,7 @@ void main() {
               'weightKg': 71.2,
               'bodyFatPct': 17.8,
               'rawMeta': {
-                'sources': ['garmin', 'samsung_health'],
+                'sources': ['garmin'],
                 'distanceKm': 7.45,
                 'floorsClimbed': 14.0,
                 'totalKcal': 2280,
@@ -3107,6 +3108,11 @@ void main() {
                 'vo2Max': 47.2,
               },
             },
+            {
+              'metricDate': '2026-12-20',
+              'source': 'samsung_health',
+              'steps': 1234,
+            },
           ],
           workouts: [
             {
@@ -3120,6 +3126,14 @@ void main() {
               'caloriesKcal': 430,
               'avgHr': 152,
             },
+            {
+              'externalId': 'samsung-walk-1',
+              'source': 'samsung_health',
+              'workoutType': 'walking',
+              'title': '삼성 헬스 자동 걷기',
+              'startedAt': '2026-12-21T08:00:00+09:00',
+              'durationMinutes': 15,
+            },
           ],
         ),
       );
@@ -3127,6 +3141,7 @@ void main() {
       final mockClient = MockClient((http.Request req) async {
         if (req.url.path == '/api/me/health/sync' && req.method == 'POST') {
           syncedToServer = true;
+          lastSyncBody = jsonDecode(req.body) as Map<String, dynamic>;
           return http.Response(
             jsonEncode({
               'ok': true,
@@ -3171,9 +3186,21 @@ void main() {
       expect(find.text('거리 7.45 km'), findsOneWidget);
       expect(find.text('오른 층수 14층'), findsOneWidget);
       expect(find.text('● Garmin'), findsOneWidget);
-      expect(find.text('● 삼성 헬스'), findsOneWidget);
+      expect(find.text('● 삼성 헬스'), findsNothing);
       expect(autoSyncConfigured, isTrue);
       expect(syncedToServer, isTrue);
+      expect((lastSyncBody?['dailyMetrics'] as List<dynamic>).length, 1);
+      expect((lastSyncBody?['workouts'] as List<dynamic>).length, 1);
+      expect(
+        ((lastSyncBody?['dailyMetrics'] as List<dynamic>).first
+            as Map<String, dynamic>)['source'],
+        'garmin',
+      );
+      expect(
+        ((lastSyncBody?['workouts'] as List<dynamic>).first
+            as Map<String, dynamic>)['source'],
+        'garmin',
+      );
 
       // Scroll down to verify KPI boxes, sleep stages breakdown, and vitals chips
       await tester.scrollUntilVisible(
@@ -3185,6 +3212,7 @@ void main() {
       expect(find.text('56 bpm'), findsOneWidget);
       expect(find.text('71.2kg (17.8%)'), findsOneWidget);
       expect(find.text('깊은 수면 95분'), findsOneWidget);
+      expect(find.text('삼성 헬스 자동 걷기'), findsNothing);
     },
   );
 }

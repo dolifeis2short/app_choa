@@ -274,6 +274,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
       }
 
       final metricsPayload = snap.dailyMetrics
+          .where((m) => m['source'] != 'samsung_health')
           .map(
             (m) => <String, Object?>{
               'metricDate': m['metricDate'] ?? m['metric_date'],
@@ -291,6 +292,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
           .toList();
 
       final workoutsPayload = snap.workouts
+          .where((w) => w['source'] != 'samsung_health')
           .map(
             (w) => <String, Object?>{
               'externalId': w['externalId'] ?? w['external_id'],
@@ -397,22 +399,32 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final stats = usingLocalHc
         ? _hcSnapshot!.stats
         : ((_serverSummary?['stats'] as Map<String, dynamic>?) ?? const {});
-    final dailyMetrics = usingLocalHc
+    final rawDailyMetrics = usingLocalHc
         ? _hcSnapshot!.dailyMetrics
         : (((_serverSummary?['dailyMetrics'] as List<dynamic>?) ?? const [])
             .whereType<Map<String, dynamic>>()
             .toList());
-    final workouts = usingLocalHc
+    final dailyMetrics = rawDailyMetrics
+        .where((m) => m['source'] != 'samsung_health')
+        .toList();
+    final rawWorkouts = usingLocalHc
         ? _hcSnapshot!.workouts
         : (((_serverSummary?['workouts'] as List<dynamic>?) ?? const [])
             .whereType<Map<String, dynamic>>()
             .toList());
-    final todayMetric = usingLocalHc
+    final workouts = rawWorkouts
+        .where((w) => w['source'] != 'samsung_health')
+        .toList();
+    final rawTodayMetric = usingLocalHc
         ? _hcSnapshot!.todayMetric
         : (dailyMetrics.isNotEmpty ? dailyMetrics.first : null);
+    final todayMetric =
+        rawTodayMetric?['source'] == 'samsung_health' ? null : rawTodayMetric;
     final todayMeta = _metaOf(todayMetric);
     final detectedSources = usingLocalHc
         ? _hcSnapshot!.detectedSources
+            .where((s) => s != 'samsung_health')
+            .toList()
         : const <String>[];
 
     // Pick latest non-null extended metrics across recent days for dashboard display
@@ -559,8 +571,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     const SizedBox(height: 3),
                     Text(
                       usingLocalHc
-                          ? 'Garmin · 삼성 헬스 전체 지표 (${_hcSnapshot?.today ?? '오늘'})'
-                          : 'Garmin Connect · 삼성 헬스 · Health Connect',
+                          ? 'Garmin 시계 전체 지표 · 삼성 헬스 제외 (${_hcSnapshot?.today ?? '오늘'})'
+                          : 'Garmin Connect · Health Connect (삼성 헬스 제외)',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: cs.onSurfaceVariant,
                         fontWeight: FontWeight.w600,
@@ -1049,8 +1061,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 : (hcAvailable ? '권한 필요' : '기기 확인'),
             badgeColor: hcConnected ? const Color(0xFF16A34A) : _accent,
             subtitle: hcConnected
-                ? 'Garmin 시계 최우선 · 삼성 헬스는 가민 미기록 항목만 보조 반영 (23개 지표)'
-                : 'Garmin Connect / 삼성 헬스에서 Health Connect 공유를 켠 뒤 [전체 권한 연결]을 눌러주세요.',
+                ? 'Garmin 시계 데이터 수집 · 삼성 헬스 데이터 제외 (23개 지표)'
+                : 'Garmin Connect에서 Health Connect 공유를 켠 뒤 [전체 권한 연결]을 눌러주세요. (삼성 헬스 데이터 자동 제외)',
           ),
           const SizedBox(height: 8),
           _StatusTile(
@@ -1100,8 +1112,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
               ),
               child: Text(
                 hcConnected
-                    ? '최근 14일간 Health Connect에 기록된 데이터가 없습니다. Garmin Connect(설정 → 연결된 앱 → Health Connect)에서 공유를 켜주세요.'
-                    : '상단의 [Health Connect 전체 권한 연결] 버튼을 눌러 가민 · 삼성 헬스 데이터를 불러오세요.',
+                    ? '최근 14일간 Garmin(또는 비삼성) Health Connect 데이터가 없습니다. Garmin Connect(설정 → 연결된 앱 → Health Connect)에서 공유를 켜주세요.'
+                    : '상단의 [Health Connect 전체 권한 연결] 버튼을 눌러 Garmin 시계 데이터를 불러오세요. (삼성 헬스 데이터 자동 제외)',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: cs.onSurfaceVariant,
                   height: 1.4,
