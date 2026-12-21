@@ -2650,6 +2650,27 @@ void main() {
                     {'id': 'm1', 'subject': '주간 회의 안내', 'from': 'pm@example.com'},
                   ],
                 },
+                'youtube': {
+                  'ok': true,
+                  'code': 'OK',
+                  'count': 2,
+                  'summary': '재생목록 1개 · 영상 1건 · 구독 1개',
+                  'items': [
+                    {
+                      'id': 'vid1',
+                      'title': 'AI 에이전트 정리',
+                      'channelTitle': 'Tech Lab',
+                      'url': 'https://www.youtube.com/watch?v=vid1',
+                    },
+                  ],
+                },
+                'maps': {
+                  'ok': true,
+                  'code': 'OK',
+                  'count': 1,
+                  'summary': "Places API 정상 · 기본 출발지 '서울역'",
+                  'items': const [],
+                },
               },
             }),
             200,
@@ -2671,7 +2692,7 @@ void main() {
                   'start': '2026-12-21T10:00:00+09:00',
                   'end': '2026-12-21T11:00:00+09:00',
                   'allDay': false,
-                  'location': 'Zoom',
+                  'location': '판교역',
                 },
               ],
             }),
@@ -2698,9 +2719,9 @@ void main() {
 
       expect(find.text('work.choa.info'), findsOneWidget);
       expect(find.text('Choa Work'), findsOneWidget);
-      expect(find.text('● 4/4 연동 정상'), findsOneWidget);
-      expect(find.text('Google Calendar'), findsOneWidget);
-      expect(find.text('주간 업무 회의'), findsOneWidget);
+      expect(find.text('● 6/6 연동 정상'), findsOneWidget);
+      expect(find.text('YouTube'), findsOneWidget);
+      expect(find.text('Maps'), findsOneWidget);
       expect(seenHosts['/api/work/google/check'], 'work.choa.info');
       expect(seenHosts['/api/work/google/calendar'], 'work.choa.info');
     },

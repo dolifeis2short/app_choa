@@ -1733,6 +1733,80 @@ class ChoaApiClient {
       );
     }
   }
+
+  Future<Map<String, dynamic>> searchWorkMapsPlaces(String query) async {
+    final params = {'q': query.trim(), 'limit': '5'};
+    try {
+      return await _requestJson(
+        'GET',
+        '/api/work/google/maps/place',
+        query: params,
+        useWorkHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 12),
+      );
+    } catch (_) {
+      return _requestJson(
+        'GET',
+        '/api/agent/google/maps/place',
+        query: params,
+        usePortalHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 12),
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> computeWorkMapsRoute({
+    required String destination,
+    String? origin,
+    String mode = 'TRANSIT',
+  }) async {
+    final params = <String, String>{
+      'destination': destination.trim(),
+      'mode': mode.trim().toUpperCase(),
+      if (origin != null && origin.trim().isNotEmpty) 'origin': origin.trim(),
+    };
+    try {
+      return await _requestJson(
+        'GET',
+        '/api/work/google/maps/route',
+        query: params,
+        useWorkHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 12),
+      );
+    } catch (_) {
+      return _requestJson(
+        'GET',
+        '/api/agent/google/maps/route',
+        query: params,
+        usePortalHost: true,
+        skipAuthRedirect: true,
+        timeout: const Duration(seconds: 12),
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> archiveWorkYouTubeVideo({
+    required String title,
+    required String url,
+    String? channelTitle,
+  }) async {
+    return _requestJson(
+      'POST',
+      '/api/work/youtube/archive',
+      body: {
+        'title': title,
+        'url': url,
+        if (channelTitle != null && channelTitle.isNotEmpty)
+          'channelTitle': channelTitle,
+      },
+      useWorkHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 12),
+    );
+  }
 }
 
 

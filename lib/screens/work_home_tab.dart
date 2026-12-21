@@ -4,7 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/choa_api_client.dart';
 import 'main_shell_screen.dart';
 
-/// Native Google Workspace & Calendar tab for work.choa.info.
+/// Native Google Workspace & Calendar tab for work.choa.info
+/// (Calendar, Todo, Drive, Gmail, YouTube, Google Maps).
 class WorkHomeTab extends StatefulWidget {
   const WorkHomeTab({
     super.key,
@@ -28,6 +29,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
   bool _loading = false;
   bool _calLoading = false;
   bool _connectingGoogle = false;
+  bool _mapsSearching = false;
   String? _notice;
 
   late DateTime _calMonth;
@@ -35,8 +37,14 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
   List<Map<String, dynamic>> _calendarEvents = const [];
   String _calendarSummary = '기본 캘린더';
   String? _calendarError;
-  final Map<String, Map<String, dynamic>> _routeCache = {};
-  final Set<String> _routeLoading = {};
+
+  final _originCtrl = TextEditingController();
+  final _destCtrl = TextEditingController();
+  String _travelMode = 'TRANSIT';
+  Map<String, dynamic>? _routeResult;
+  List<Map<String, dynamic>> _placeResults = const [];
+  String? _mapsError;
+  final Map<String, String> _eventEtaCache = {};
 
   @override
   void initState() {
@@ -46,6 +54,13 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
     if (widget.isActive) {
       _refreshAll();
     }
+  }
+
+  @override
+  void dispose() {
+    _originCtrl.dispose();
+    _destCtrl.dispose();
+    super.dispose();
   }
 
   @override
@@ -111,7 +126,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
           _calLoading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _calendarEvents = const [];
@@ -143,7 +158,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
       if (!mounted) return;
       setState(() {
         _notice = launched
-            ? '브라우저에서 Google 권한(Calendar · Todo · Drive · Gmail)을 승인한 뒤 돌아와 새로고침해 주세요.'
+            ? '브라우저에서 Google 권한(Calendar · Todo · Drive · Gmail · YouTube)을 승인한 뒤 돌아와 새로고침해 주세요.'
             : '외부 브라우저를 열지 못했습니다.';
       });
     } catch (e) {
@@ -151,6 +166,94 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
       setState(() => _notice = 'Google 연결 시작 실패: $e');
     } finally {
       if (mounted) setState(() => _connectingGoogle = false);
+    }
+  }
+
+  Future<void> _searchMapsAndRoute() async {
+    final dest = _destCtrl.text.trim();
+    if (dest.isEmpty || _mapsSearching) return;
+    setState(() {
+      _mapsSearching = true;
+      _mapsError = null;
+    });
+    try {
+      final results = await Future.wait([
+        widget.api.searchWorkMapsPlaces(dest),
+        widget.api.computeWorkMapsRoute(
+          destination: dest,
+          origin: _originCtrl.text.trim(),
+          mode: _travelMode,
+        ),
+      ]);
+      if (!mounted) return;
+      final placeData = results[0];
+      final routeData = results[1];
+      final places = ((placeData['places'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      setState(() {
+        _placeResults = places;
+        _routeResult = routeData;
+        _mapsSearching = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _mapsError = 'Google Maps 조회 실패: $e';
+        _mapsSearching = false;
+      });
+    }
+  }
+
+  Future<void> _lookupEventEta(String eventId, String location) async {
+    setState(() => _eventEtaCache[eventId] = '이동시간 계산 중...');
+    try {
+      final data = await widget.api.computeWorkMapsRoute(
+        destination: location,
+        origin: _originCtrl.text.trim(),
+        mode: _travelMode,
+      );
+      if (!mounted) return;
+      if (data['ok'] == true &&
+          data['found'] == true &&
+          data['durationText'] != null) {
+        setState(() {
+          _eventEtaCache[eventId] =
+              '${data['origin']} 출발 · ${data['durationText']} (${data['distanceText'] ?? ''})';
+        });
+      } else {
+        setState(() {
+          _eventEtaCache[eventId] =
+              (data['note'] as String?) ??
+              (data['message'] as String?) ??
+              'Google 지도에서 확인해 주세요.';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _eventEtaCache[eventId] = '조회 실패: $e');
+    }
+  }
+
+  Future<void> _archiveYouTube(Map<String, dynamic> video) async {
+    final title = (video['title'] as String?) ?? '';
+    final url = (video['url'] as String?) ?? '';
+    if (title.isEmpty || url.isEmpty) return;
+    try {
+      await widget.api.archiveWorkYouTubeVideo(
+        title: title,
+        url: url,
+        channelTitle: video['channelTitle'] as String?,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Doc에 '[YouTube] $title' 저장 완료")),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Doc 저장 실패: $e')),
+      );
     }
   }
 
@@ -203,35 +306,30 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
             .map((e) => e.toString())
             .toList();
 
+    const serviceKeys = [
+      'calendar',
+      'tasks',
+      'drive',
+      'gmail',
+      'youtube',
+      'maps',
+    ];
     int okCount = 0;
-    for (final k in const ['calendar', 'tasks', 'drive', 'gmail']) {
+    for (final k in serviceKeys) {
       final s = services[k];
       if (s is Map<String, dynamic> && s['ok'] == true) okCount += 1;
     }
 
     final probeItems = [
-      (
-        key: 'calendar',
-        title: 'Calendar',
-        icon: Icons.calendar_month_rounded,
-      ),
-      (
-        key: 'tasks',
-        title: 'Todo',
-        icon: Icons.check_circle_outline_rounded,
-      ),
-      (
-        key: 'drive',
-        title: 'Drive',
-        icon: Icons.folder_outlined,
-      ),
-      (
-        key: 'gmail',
-        title: 'Gmail',
-        icon: Icons.mail_outline_rounded,
-      ),
+      (key: 'calendar', title: 'Calendar', icon: Icons.calendar_month_rounded),
+      (key: 'tasks', title: 'Todo', icon: Icons.check_circle_outline_rounded),
+      (key: 'drive', title: 'Drive', icon: Icons.folder_outlined),
+      (key: 'gmail', title: 'Gmail', icon: Icons.mail_outline_rounded),
+      (key: 'youtube', title: 'YouTube', icon: Icons.play_circle_outline_rounded),
+      (key: 'maps', title: 'Maps', icon: Icons.map_outlined),
     ];
 
+    final youtubeSvc = services['youtube'] as Map<String, dynamic>?;
     final tasksSvc = services['tasks'] as Map<String, dynamic>?;
     final driveSvc = services['drive'] as Map<String, dynamic>?;
     final gmailSvc = services['gmail'] as Map<String, dynamic>?;
@@ -268,7 +366,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: okCount == 4
+                            color: okCount == 6
                                 ? const Color(0xFF16A34A)
                                     .withValues(alpha: 0.14)
                                 : _accent.withValues(alpha: 0.14),
@@ -277,12 +375,12 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                           child: Text(
                             _loading
                                 ? '테스트 중...'
-                                : (okCount == 4
-                                    ? '● 4/4 연동 정상'
-                                    : '연동 $okCount/4'),
+                                : (okCount == 6
+                                    ? '● 6/6 연동 정상'
+                                    : '연동 $okCount/6'),
                             style: theme.textTheme.labelSmall?.copyWith(
                               fontWeight: FontWeight.w800,
-                              color: okCount == 4
+                              color: okCount == 6
                                   ? const Color(0xFF16A34A)
                                   : _accent,
                             ),
@@ -302,7 +400,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                 ),
               ),
               IconButton(
-                tooltip: '4개 서비스 다시 테스트',
+                tooltip: '6개 서비스 다시 테스트',
                 onPressed: _loading ? null : _refreshAll,
                 icon: const Icon(Icons.refresh_rounded, size: 20),
               ),
@@ -331,7 +429,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
               OutlinedButton.icon(
                 onPressed: _loading ? null : _refreshAll,
                 icon: const Icon(Icons.fact_check_outlined, size: 18),
-                label: const Text('4개 서비스 테스트'),
+                label: const Text('6개 서비스 테스트'),
               ),
             ],
           ),
@@ -356,9 +454,9 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
 
           const SizedBox(height: 16),
 
-          // 4-Service Connectivity Grid
+          // 6-Service Connectivity Grid
           Text(
-            'Google 4개 서비스 연동 확인',
+            'Google 6개 서비스 연동 확인',
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w800,
             ),
@@ -385,10 +483,14 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                       ? '● 정상'
                       : (code == 'MISSING_SCOPE'
                           ? '권한 필요'
-                          : (code == 'API_DISABLED' ? 'API 비활성' : '미연결'));
+                          : (code == 'API_KEY_MISSING'
+                              ? '키 필요'
+                              : (code == 'API_DISABLED'
+                                  ? 'API 비활성'
+                                  : '미연결')));
               final badgeColor = isOk
                   ? const Color(0xFF16A34A)
-                  : (code == 'MISSING_SCOPE'
+                  : (code == 'MISSING_SCOPE' || code == 'API_KEY_MISSING'
                       ? _accent
                       : const Color(0xFFDC2626));
               final desc = isOk
@@ -557,250 +659,276 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                   )
                 else
                   for (final ev in _calendarEvents.take(12)) ...[
-                    Builder(
-                      builder: (context) {
-                        final location =
-                            ((ev['location'] as String?) ?? '').trim();
-                        final routeInfo =
-                            location.isNotEmpty ? _routeCache[location] : null;
-                        final routeBusy = location.isNotEmpty &&
-                            _routeLoading.contains(location);
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: cs.surface,
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(
-                              color: cs.outlineVariant.withValues(alpha: 0.45),
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: cs.surface,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: cs.outlineVariant.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Text(
+                              ((ev['date'] as String?) ?? '').length >= 10
+                                  ? (ev['date'] as String).substring(5, 10)
+                                  : '--',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: _accent,
+                              ),
                             ),
                           ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _accent.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(7),
-                                ),
-                                child: Text(
-                                  ((ev['date'] as String?) ?? '').length >= 10
-                                      ? (ev['date'] as String).substring(5, 10)
-                                      : '--',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: _accent,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  (ev['summary'] as String?) ?? '(제목 없음)',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      (ev['summary'] as String?) ?? '(제목 없음)',
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      [
-                                        _formatEventTime(ev),
-                                        if (location.isNotEmpty) location,
-                                      ].join(' · '),
-                                      style:
-                                          theme.textTheme.bodySmall?.copyWith(
-                                        color: cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                    if (location.isNotEmpty) ...[
-                                      const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 6,
-                                        children: [
-                                          ActionChip(
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            avatar: const Icon(
-                                              Icons.map_outlined,
-                                              size: 15,
-                                            ),
-                                            label: const Text(
-                                              '지도',
-                                              style: TextStyle(fontSize: 12),
-                                            ),
-                                            onPressed: () {
-                                              final uri = Uri.parse(
-                                                'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(location)}',
-                                              );
-                                              launchUrl(
-                                                uri,
-                                                mode: LaunchMode
-                                                    .externalApplication,
-                                              );
-                                            },
-                                          ),
-                                          ActionChip(
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            avatar: Icon(
-                                              routeBusy
-                                                  ? Icons
-                                                      .hourglass_top_rounded
-                                                  : Icons
-                                                      .directions_transit_outlined,
-                                              size: 15,
-                                            ),
-                                            label: Text(
-                                              routeBusy
-                                                  ? '계산 중...'
-                                                  : '예상 이동시간',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                            onPressed: routeBusy
-                                                ? null
-                                                : () async {
-                                                    setState(() {
-                                                      _routeLoading
-                                                          .add(location);
-                                                    });
-                                                    try {
-                                                      final data = await widget
-                                                          .api
-                                                          .getAgentMapsRoute(
-                                                        destination: location,
-                                                      );
-                                                      if (!mounted) return;
-                                                      setState(() {
-                                                        _routeCache[location] =
-                                                            data;
-                                                      });
-                                                    } catch (e) {
-                                                      if (!mounted) return;
-                                                      setState(() {
-                                                        _routeCache[location] =
-                                                            {
-                                                          'ok': false,
-                                                          'note':
-                                                              '이동시간 조회 실패: $e',
-                                                          'directionsUrl':
-                                                              'https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(location)}&travelmode=transit',
-                                                        };
-                                                      });
-                                                    } finally {
-                                                      if (mounted) {
-                                                        setState(() {
-                                                          _routeLoading
-                                                              .remove(location);
-                                                        });
-                                                      }
-                                                    }
-                                                  },
-                                          ),
-                                        ],
-                                      ),
-                                      if (routeInfo != null) ...[
-                                        const SizedBox(height: 5),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 5,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: cs.primaryContainer
-                                                .withValues(alpha: 0.45),
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  routeInfo['found'] == true &&
-                                                          routeInfo[
-                                                                  'durationText'] !=
-                                                              null
-                                                      ? '🚇 ${routeInfo['origin'] ?? '출발지'} → ${routeInfo['durationText']} (${routeInfo['distanceText'] ?? ''})'
-                                                      : (routeInfo['note'] ??
-                                                              routeInfo[
-                                                                  'message'] ??
-                                                              'Google 지도에서 길찾기를 확인하세요.')
-                                                          .toString(),
-                                                  style: theme
-                                                      .textTheme.labelSmall
-                                                      ?.copyWith(
-                                                    fontSize: 12,
-                                                    color: cs.onSurface,
-                                                  ),
-                                                ),
-                                              ),
-                                              if (((routeInfo['directionsUrl']
-                                                          as String?) ??
-                                                      '')
-                                                  .isNotEmpty)
-                                                TextButton(
-                                                  style: TextButton.styleFrom(
-                                                    visualDensity:
-                                                        VisualDensity.compact,
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 6,
-                                                    ),
-                                                  ),
-                                                  onPressed: () {
-                                                    final uri = Uri.tryParse(
-                                                      routeInfo['directionsUrl']
-                                                          as String,
-                                                    );
-                                                    if (uri != null) {
-                                                      launchUrl(
-                                                        uri,
-                                                        mode: LaunchMode
-                                                            .externalApplication,
-                                                      );
-                                                    }
-                                                  },
-                                                  child: const Text(
-                                                    '길찾기 ↗',
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ],
+                                const SizedBox(height: 2),
+                                Text(
+                                  [
+                                    _formatEventTime(ev),
+                                    if (((ev['location'] as String?) ?? '')
+                                        .isNotEmpty)
+                                      ev['location'] as String,
+                                  ].join(' · '),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                if (((ev['location'] as String?) ?? '')
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      ActionChip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: const Text(
+                                          '🗺️ 지도',
+                                          style: TextStyle(fontSize: 11),
+                                        ),
+                                        onPressed: () {
+                                          final uri = Uri.parse(
+                                            'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(ev['location'] as String)}',
+                                          );
+                                          launchUrl(
+                                            uri,
+                                            mode: LaunchMode.externalApplication,
+                                          );
+                                        },
+                                      ),
+                                      ActionChip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: const Text(
+                                          '🚇 이동시간',
+                                          style: TextStyle(fontSize: 11),
+                                        ),
+                                        onPressed: () => _lookupEventEta(
+                                          (ev['id'] as String?) ??
+                                              (ev['summary'] as String? ?? 'ev'),
+                                          ev['location'] as String,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (_eventEtaCache[
+                                          (ev['id'] as String?) ??
+                                              (ev['summary'] as String? ??
+                                                  'ev')] !=
+                                      null) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      _eventEtaCache[(ev['id'] as String?) ??
+                                          (ev['summary'] as String? ?? 'ev')]!,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF2563EB),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ],
+                            ),
                           ),
-                        );
-                      },
+                        ],
+                      ),
                     ),
                   ],
               ],
             ),
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Live Preview Cards for Todo / Drive / Gmail
+          // Google Maps Search & Travel Time Card
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.55),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.map_outlined, size: 18, color: _accent),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Google Maps · 장소 & 이동시간',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _originCtrl,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                    labelText: '출발지 (비우면 기본 출발지)',
+                    hintText: '예: 서울역, 강남역',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _destCtrl,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                          labelText: '장소 / 목적지 검색',
+                          hintText: '예: 판교역, 코엑스',
+                        ),
+                        onSubmitted: (_) => _searchMapsAndRoute(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _accent,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: _mapsSearching ? null : _searchMapsAndRoute,
+                      child: Text(_mapsSearching ? '...' : '검색'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final m in const [
+                      ('TRANSIT', '🚇 대중교통'),
+                      ('DRIVE', '🚗 자동차'),
+                      ('WALK', '🚶 도보'),
+                    ])
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(m.$2, style: const TextStyle(fontSize: 11.5)),
+                        selected: _travelMode == m.$1,
+                        onSelected: (_) => setState(() => _travelMode = m.$1),
+                      ),
+                  ],
+                ),
+                if (_mapsError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _mapsError!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: const Color(0xFFDC2626),
+                    ),
+                  ),
+                ],
+                if (_routeResult != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF2563EB).withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _routeResult!['found'] == true &&
+                              _routeResult!['durationText'] != null
+                          ? '${_routeResult!['origin']} → ${_routeResult!['destination']} · ${_routeResult!['durationText']} (${_routeResult!['distanceText'] ?? ''})'
+                          : ((_routeResult!['note'] as String?) ??
+                              (_routeResult!['message'] as String?) ??
+                              'Google 지도에서 확인해 주세요.'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+                if (_placeResults.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  for (final p in _placeResults.take(3)) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: Text(
+                        '📍 ${p['name']} — ${p['address'] ?? ''}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          // YouTube Preview Card with 1-tap Doc Archiving
+          _PreviewSectionCard(
+            icon: Icons.play_circle_outline_rounded,
+            title: 'YouTube · 최근 영상 & Doc 저장',
+            serviceData: youtubeSvc,
+            itemTitleBuilder: (m) => (m['title'] as String?) ?? '(동영상)',
+            itemSubtitleBuilder: (m) =>
+                (m['channelTitle'] as String?) ?? 'YouTube',
+            trailingBuilder: (m) => TextButton(
+              onPressed: () => _archiveYouTube(m),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('Doc 저장', style: TextStyle(fontSize: 11.5)),
+            ),
+          ),
+          const SizedBox(height: 10),
           _PreviewSectionCard(
             icon: Icons.check_circle_outline_rounded,
             title: 'Google Todo (Tasks)',
@@ -838,6 +966,7 @@ class _PreviewSectionCard extends StatelessWidget {
     required this.serviceData,
     required this.itemTitleBuilder,
     required this.itemSubtitleBuilder,
+    this.trailingBuilder,
   });
 
   final IconData icon;
@@ -845,6 +974,7 @@ class _PreviewSectionCard extends StatelessWidget {
   final Map<String, dynamic>? serviceData;
   final String Function(Map<String, dynamic>) itemTitleBuilder;
   final String Function(Map<String, dynamic>) itemSubtitleBuilder;
+  final Widget Function(Map<String, dynamic>)? trailingBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -906,27 +1036,34 @@ class _PreviewSectionCard extends StatelessWidget {
             for (final item in items.take(4)) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
-                    Text(
-                      itemTitleBuilder(item),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            itemTitleBuilder(item),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            itemSubtitleBuilder(item),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 11.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      itemSubtitleBuilder(item),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontSize: 11.5,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
+                    if (trailingBuilder != null) trailingBuilder!(item),
                   ],
                 ),
               ),
