@@ -928,105 +928,124 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                     ],
                   ),
                   const SizedBox(height: 10),
-                  if (_rules.isNotEmpty) ...[
-                    Builder(
-                      builder: (_) {
-                        final countMap = <String, int>{};
-                        for (final r in _rules) {
-                          countMap[r.category] =
-                              (countMap[r.category] ?? 0) + 1;
-                        }
-                        final orderedCats = <String>[
-                          for (final c in _effectiveCategories)
-                            if (countMap.containsKey(c)) c,
-                          for (final c in countMap.keys)
-                            if (!_effectiveCategories.contains(c)) c,
-                        ];
-                        final activeFilter =
-                            _ruleFilterCategory == 'ALL' ||
-                                countMap.containsKey(_ruleFilterCategory) ||
-                                _effectiveCategories.contains(
-                                  _ruleFilterCategory,
-                                )
-                            ? _ruleFilterCategory
-                            : 'ALL';
+                  Builder(
+                    builder: (_) {
+                      final countMap = <String, int>{};
+                      for (final r in _rules) {
+                        countMap[r.category] =
+                            (countMap[r.category] ?? 0) + 1;
+                      }
+                      final orderedCats = <String>[
+                        ..._effectiveCategories,
+                        for (final c in countMap.keys)
+                          if (!_effectiveCategories.contains(c)) c,
+                      ];
+                      final activeFilter =
+                          _ruleFilterCategory == 'ALL' ||
+                              countMap.containsKey(_ruleFilterCategory) ||
+                              _effectiveCategories.contains(
+                                _ruleFilterCategory,
+                              )
+                          ? _ruleFilterCategory
+                          : 'ALL';
 
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: FilterChip(
+                                    selected: activeFilter == 'ALL',
+                                    showCheckmark: false,
+                                    visualDensity: VisualDensity.compact,
+                                    label: Text(
+                                      '전체 (${_rules.length})',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    onSelected: (_) => setState(() {
+                                      _ruleFilterCategory = 'ALL';
+                                      _ruleCategory = 'ALL';
+                                    }),
+                                  ),
+                                ),
+                                for (final c in orderedCats)
                                   Padding(
                                     padding: const EdgeInsets.only(right: 6),
                                     child: FilterChip(
-                                      selected: activeFilter == 'ALL',
+                                      selected: activeFilter == c,
                                       showCheckmark: false,
                                       visualDensity: VisualDensity.compact,
                                       label: Text(
-                                        '전체 (${_rules.length})',
+                                        '$c (${countMap[c] ?? 0})',
                                         style: const TextStyle(fontSize: 12),
                                       ),
                                       onSelected: (_) => setState(() {
-                                        _ruleFilterCategory = 'ALL';
-                                        _ruleCategory = 'ALL';
+                                        _ruleFilterCategory = c;
+                                        if (_effectiveCategories.contains(c)) {
+                                          _ruleCategory = c;
+                                        }
                                       }),
                                     ),
                                   ),
-                                  for (final c in orderedCats)
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 6),
-                                      child: FilterChip(
-                                        selected: activeFilter == c,
-                                        showCheckmark: false,
-                                        visualDensity: VisualDensity.compact,
-                                        label: Text(
-                                          '$c (${countMap[c] ?? 0})',
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                        onSelected: (_) => setState(() {
-                                          _ruleFilterCategory = c;
-                                          if (_effectiveCategories.contains(c)) {
-                                            _ruleCategory = c;
-                                          }
-                                        }),
-                                      ),
-                                    ),
-                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: SizedBox(
+                              width: 165,
+                              child: TextField(
+                                controller: _ruleSearchCtrl,
+                                onChanged: (v) => setState(
+                                  () => _ruleSearchQuery = v.trim(),
+                                ),
+                                style: const TextStyle(fontSize: 12.5),
+                                decoration: InputDecoration(
+                                  hintText: '규칙 검색...',
+                                  hintStyle: const TextStyle(fontSize: 12.5),
+                                  isDense: true,
+                                  prefixIcon: const Icon(
+                                    Icons.search_rounded,
+                                    size: 16,
+                                  ),
+                                  prefixIconConstraints: const BoxConstraints(
+                                    minWidth: 32,
+                                    minHeight: 32,
+                                  ),
+                                  suffixIcon: _ruleSearchQuery.isNotEmpty
+                                      ? IconButton(
+                                          tooltip: '검색어 지우기',
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 28,
+                                            minHeight: 28,
+                                          ),
+                                          onPressed: () {
+                                            _ruleSearchCtrl.clear();
+                                            setState(
+                                              () => _ruleSearchQuery = '',
+                                            );
+                                          },
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 15,
+                                          ),
+                                        )
+                                      : null,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 7,
+                                  ),
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: _ruleSearchCtrl,
-                              onChanged: (v) =>
-                                  setState(() => _ruleSearchQuery = v.trim()),
-                              decoration: InputDecoration(
-                                hintText: '등록된 규칙 검색 (키워드 · 카테고리)',
-                                isDense: true,
-                                prefixIcon: const Icon(
-                                  Icons.search_rounded,
-                                  size: 18,
-                                ),
-                                suffixIcon: _ruleSearchQuery.isNotEmpty
-                                    ? IconButton(
-                                        tooltip: '검색어 지우기',
-                                        onPressed: () {
-                                          _ruleSearchCtrl.clear();
-                                          setState(() => _ruleSearchQuery = '');
-                                        },
-                                        icon: const Icon(
-                                          Icons.close_rounded,
-                                          size: 16,
-                                        ),
-                                      )
-                                    : null,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                              ),
-                            ),
+                          ),
                             const SizedBox(height: 10),
                             Builder(
                               builder: (_) {
@@ -1049,48 +1068,40 @@ class _FinUploadRulesTabState extends State<FinUploadRulesTab>
                                     padding: const EdgeInsets.symmetric(
                                       vertical: 10,
                                     ),
-                                    child: Text(
-                                      '선택한 조건에 일치하는 규칙이 없습니다.',
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: cs.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  );
-                                }
-                                return Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (final r in filtered)
-                                      InputChip(
-                                        label: Text(
-                                          '${r.keyword} → ${r.category}',
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                        tooltip: '탭하여 규칙 수정 및 DB 자동 반영',
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: () => _editRuleDialog(r),
-                                        onDeleted: () => _deleteRule(r),
+                                      child: Text(
+                                        _rules.isEmpty
+                                            ? '등록된 규칙이 없습니다.'
+                                            : '선택한 조건에 일치하는 규칙이 없습니다.',
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: cs.onSurfaceVariant,
+                                            ),
                                       ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ] else
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text(
-                        '등록된 규칙이 없습니다.',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
+                                    );
+                                  }
+                                  return Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final r in filtered)
+                                        InputChip(
+                                          label: Text(
+                                            '${r.keyword} → ${r.category}',
+                                            style: const TextStyle(fontSize: 12),
+                                          ),
+                                          tooltip: '탭하여 규칙 수정 및 DB 자동 반영',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => _editRuleDialog(r),
+                                          onDeleted: () => _deleteRule(r),
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          );
+                        },
                       ),
-                    ),
                 ],
               ),
             ),
