@@ -653,7 +653,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     try {
       await widget.api.createDocPost(
         title: rawTitle.isEmpty ? autoTitle : rawTitle,
-        category: kDocUncategorized,
+        category: '빠른 메모',
         tags: const ['빠른메모'],
         body: rawBody,
         status: 'published',
@@ -849,6 +849,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     ];
 
     final statusLabel = switch (_statusFilter) {
+      'memo' => '빠른 메모',
       'published' => '발행됨',
       'draft' => '임시저장',
       'public' => '외부 공개',
@@ -1047,6 +1048,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
                       },
                       itemBuilder: (_) => const [
                         PopupMenuItem(value: 'all', child: Text('전체')),
+                        PopupMenuItem(value: 'memo', child: Text('빠른 메모')),
                         PopupMenuItem(value: 'published', child: Text('발행됨')),
                         PopupMenuItem(value: 'draft', child: Text('임시저장')),
                         PopupMenuItem(value: 'public', child: Text('외부 공개')),
