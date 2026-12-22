@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/choa_api_client.dart';
 import '../services/health_connect_bridge.dart';
+import '../theme/app_theme.dart';
 
 /// Native Choa Me screen (me.choa.info + Android Health Connect).
 /// Reads ALL Garmin Connect & Samsung Health records from Android Health
@@ -30,7 +31,7 @@ class MeHomeTab extends StatefulWidget {
 }
 
 class _MeHomeTabState extends State<MeHomeTab> {
-  static const Color _accent = Color(0xFFE11D48);
+  static const Color _accent = ChoaColors.primary;
   static const int _stepGoal = 10000;
   static const Duration _foregroundSyncInterval = Duration(minutes: 10);
 
@@ -545,137 +546,144 @@ class _MeHomeTabState extends State<MeHomeTab> {
         ('수분 섭취', '${latestHydration.toStringAsFixed(2)} L'),
     ];
 
+    final brightness = theme.brightness;
+
     return RefreshIndicator(
-      color: _accent,
+      color: cs.primary,
       onRefresh: _refreshAll,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
-          // Header
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        Text(
-                          'Choa Me',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: (statusPillGreen
-                                    ? const Color(0xFF16A34A)
-                                    : _accent)
-                                .withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            statusPillText,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: statusPillGreen
-                                  ? const Color(0xFF16A34A)
-                                  : _accent,
+          // Header Card
+          Card(
+            child: Padding(
+              padding: ChoaLayout.cardPadding,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Text(
+                                  'Choa Me',
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: (statusPillGreen
+                                            ? ChoaColors.success(brightness)
+                                            : cs.primary)
+                                        .withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    statusPillText,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      color: statusPillGreen
+                                          ? ChoaColors.success(brightness)
+                                          : cs.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
+                            const SizedBox(height: 4),
+                            Text(
+                              usingLocalHc
+                                  ? 'Garmin 시계 전체 지표 · 삼성 헬스 제외 (${_hcSnapshot?.today ?? '오늘'})'
+                                  : 'Garmin Connect · Health Connect (삼성 헬스 제외)',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      usingLocalHc
-                          ? 'Garmin 시계 전체 지표 · 삼성 헬스 제외 (${_hcSnapshot?.today ?? '오늘'})'
-                          : 'Garmin Connect · Health Connect (삼성 헬스 제외)',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
                       ),
-                    ),
-                  ],
-                ),
+                      IconButton(
+                        tooltip: '새로고침',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _loading ? null : _refreshAll,
+                        icon: const Icon(Icons.refresh_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        key: const ValueKey<String>('me_hc_connect_btn'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ChoaColors.accentBg(context),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: _requestingPermission
+                            ? null
+                            : (hcConnected ? _refreshAll : _connectHealthConnect),
+                        icon: Icon(
+                          hcConnected
+                              ? Icons.sync_rounded
+                              : Icons.health_and_safety_outlined,
+                          size: 17,
+                        ),
+                        label: Text(
+                          _requestingPermission
+                              ? '권한 확인 중...'
+                              : (hcConnected
+                                  ? '폰 전체 데이터 새로고침'
+                                  : 'Health Connect 전체 권한 연결'),
+                        ),
+                      ),
+                      if (hcConnected)
+                        OutlinedButton.icon(
+                          key: const ValueKey<String>('me_hc_sync_server_btn'),
+                          onPressed: _syncingToServer
+                              ? null
+                              : () => _syncSnapshotToServer(silent: false),
+                          icon: const Icon(Icons.cloud_upload_outlined, size: 17),
+                          label: Text(_syncingToServer ? '동기화 중...' : 'DB 즉시 동기화'),
+                        ),
+                      if (hcConnected && bgSupported && !bgGranted)
+                        OutlinedButton.icon(
+                          onPressed: _requestingPermission
+                              ? null
+                              : _requestBackgroundPermission,
+                          icon: const Icon(Icons.schedule_rounded, size: 16),
+                          label: const Text('백그라운드 권한 허용'),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: () => widget.healthBridge.openSettings(),
+                        icon: const Icon(Icons.tune_rounded, size: 16),
+                        label: const Text('헬스 커넥트 설정'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          final uri = Uri.parse(widget.api.meBaseUrl);
+                          launchUrl(uri, mode: LaunchMode.externalApplication);
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: const Text('웹 열기'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-              IconButton(
-                tooltip: '새로고침',
-                onPressed: _loading ? null : _refreshAll,
-                icon: const Icon(Icons.refresh_rounded, size: 20),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          // Primary Actions
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                key: const ValueKey<String>('me_hc_connect_btn'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: _accent,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: _requestingPermission
-                    ? null
-                    : (hcConnected ? _refreshAll : _connectHealthConnect),
-                icon: Icon(
-                  hcConnected
-                      ? Icons.sync_rounded
-                      : Icons.health_and_safety_outlined,
-                  size: 18,
-                ),
-                label: Text(
-                  _requestingPermission
-                      ? '권한 확인 중...'
-                      : (hcConnected
-                          ? '폰 전체 데이터 새로고침'
-                          : 'Health Connect 전체 권한 연결'),
-                ),
-              ),
-              if (hcConnected)
-                OutlinedButton.icon(
-                  key: const ValueKey<String>('me_hc_sync_server_btn'),
-                  onPressed: _syncingToServer
-                      ? null
-                      : () => _syncSnapshotToServer(silent: false),
-                  icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                  label: Text(_syncingToServer ? '동기화 중...' : 'DB 즉시 동기화'),
-                ),
-              if (hcConnected && bgSupported && !bgGranted)
-                OutlinedButton.icon(
-                  onPressed: _requestingPermission
-                      ? null
-                      : _requestBackgroundPermission,
-                  icon: const Icon(Icons.schedule_rounded, size: 16),
-                  label: const Text('백그라운드 권한 허용'),
-                ),
-              OutlinedButton.icon(
-                onPressed: () => widget.healthBridge.openSettings(),
-                icon: const Icon(Icons.tune_rounded, size: 16),
-                label: const Text('헬스 커넥트 설정'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () {
-                  final uri = Uri.parse(widget.api.meBaseUrl);
-                  launchUrl(uri, mode: LaunchMode.externalApplication);
-                },
-                icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                label: const Text('웹 열기'),
-              ),
-            ],
+            ),
           ),
 
           if (_notice != null) ...[
@@ -703,7 +711,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
             decoration: BoxDecoration(
               color: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
               border: Border.all(
                 color: cs.outlineVariant.withValues(alpha: 0.55),
               ),
@@ -935,7 +943,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
               padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                 border: Border.all(
                   color: cs.outlineVariant.withValues(alpha: 0.55),
                 ),
@@ -1041,7 +1049,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
               padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                 border: Border.all(
                   color: cs.outlineVariant.withValues(alpha: 0.55),
                 ),
@@ -1144,7 +1152,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                 border: Border.all(
                   color: cs.outlineVariant.withValues(alpha: 0.55),
                 ),
@@ -1259,7 +1267,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                 border: Border.all(
                   color: cs.outlineVariant.withValues(alpha: 0.55),
                 ),
@@ -1366,26 +1374,23 @@ class _MiniChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: highlight
-            ? const Color(0xFFE11D48).withValues(alpha: 0.12)
-            : cs.surface,
+        color: highlight ? cs.primaryContainer : cs.surfaceContainer,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: highlight
-              ? const Color(0xFFE11D48).withValues(alpha: 0.3)
-              : cs.outlineVariant.withValues(alpha: 0.5),
+              ? cs.primary.withValues(alpha: 0.35)
+              : cs.outlineVariant,
         ),
       ),
       child: Text(
         label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w800,
-          color: highlight ? const Color(0xFFE11D48) : cs.onSurfaceVariant,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: highlight ? cs.onPrimaryContainer : cs.onSurfaceVariant,
         ),
       ),
     );
@@ -1439,57 +1444,51 @@ class _StatusTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.55)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 17, color: const Color(0xFFE11D48)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 17, color: cs.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
                   ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  badge,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    color: badgeColor,
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: badgeColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badge,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: badgeColor,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Text(
-            subtitle,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: cs.onSurfaceVariant,
-              height: 1.35,
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: 5),
+            Text(
+              subtitle,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+                height: 1.35,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1510,44 +1509,40 @@ class _KpiBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.55)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 14, color: const Color(0xFFE11D48)),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                    fontWeight: FontWeight.w700,
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 15, color: cs.primary),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w900,
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: 5),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

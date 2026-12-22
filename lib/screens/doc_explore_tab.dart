@@ -34,7 +34,6 @@ class DocExploreTab extends StatefulWidget {
 }
 
 class _DocExploreTabState extends State<DocExploreTab> {
-  static const _docAccent = Color(0xFF7C3AED);
 
   DocPostsResponse? _data;
   bool _loading = false;
@@ -189,7 +188,7 @@ class _DocExploreTabState extends State<DocExploreTab> {
                                           Icon(
                                             _iconForCategory(cat),
                                             size: 18,
-                                            color: _docAccent,
+                                            color: cs.primary,
                                           ),
                                           const SizedBox(height: 8),
                                           Text(
@@ -206,7 +205,7 @@ class _DocExploreTabState extends State<DocExploreTab> {
                                             '${data.categoryCounts[cat] ?? 0}개의 글 ›',
                                             style: theme.textTheme.labelSmall
                                                 ?.copyWith(
-                                              color: _docAccent,
+                                              color: cs.primary,
                                               fontWeight: FontWeight.w700,
                                               fontFeatures: const [
                                                 FontFeature.tabularFigures(),

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/doc_models.dart';
 import '../services/choa_api_client.dart';
+import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/doc_category_manager_sheet.dart';
 import 'doc_reader_screen.dart';
@@ -45,7 +46,7 @@ class DocFeedTab extends StatefulWidget {
 }
 
 class _DocFeedTabState extends State<DocFeedTab> {
-  static const _docAccent = Color(0xFF7C3AED);
+  static const _docAccent = ChoaColors.primary;
   static const int _pageSize = 10;
 
   final _searchCtrl = TextEditingController();
@@ -876,7 +877,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1383,7 +1384,7 @@ class _DocPostCard extends StatelessWidget {
     required this.onDelete,
   });
 
-  static const _docAccent = Color(0xFF7C3AED);
+  static const _docAccent = ChoaColors.primary;
 
   final DocPostItem post;
   final bool compact;

@@ -1,13 +1,18 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Semantic fintech colors matching choa.info Korean stock market conventions
-/// (red = up/profit, blue = down/loss).
+/// Unified Choa design tokens: single brand accent (Choa Blue) across
+/// Home / Stock / Fin / Doc / Work / Me, semantic status colors, and
+/// Korean stock market conventions (red = up/profit, blue = down/loss).
 class ChoaColors {
   const ChoaColors._();
 
+  // Brand accent (unified across all tabs)
   static const Color primary = Color(0xFF2563EB);
-  static const Color primaryDark = Color(0xFF60A5FA);
+  static const Color primaryDark = Color(0xFF3B82F6);
+  static const Color primaryTextDark = Color(0xFF60A5FA);
 
+  // Market & semantic colors
   static const Color priceUp = Color(0xFFEF4444);
   static const Color priceDown = Color(0xFF3B82F6);
   static const Color priceFlatLight = Color(0xFF64748B);
@@ -15,6 +20,26 @@ class ChoaColors {
 
   static const Color starActive = Color(0xFFF59E0B);
   static const Color liveGreen = Color(0xFF10B981);
+
+  static Color accent(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? primaryTextDark
+          : primary;
+
+  static Color accentBg(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? primaryDark : primary;
+
+  static Color success(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFF4ADE80)
+      : const Color(0xFF16A34A);
+
+  static Color warning(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFFFBBF24)
+      : const Color(0xFFD97706);
+
+  static Color danger(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFFF87171)
+      : const Color(0xFFDC2626);
 
   static Color signColor(num? value, Brightness brightness) {
     if (value == null || value == 0) {
@@ -68,260 +93,411 @@ class ChoaColors {
   }
 }
 
-/// Galaxy S24-optimized Material 3 light & dark themes with comfortable Korean
-/// typography scale and consistent spacing across Home / Stock / Fin / Doc.
+/// Shared spacing & radius tokens across all Choa service tabs.
+class ChoaLayout {
+  const ChoaLayout._();
+
+  static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(14, 12, 14, 24);
+  static const EdgeInsets cardPadding = EdgeInsets.all(14);
+  static const double cardRadius = 16;
+  static const double innerRadius = 12;
+  static const double sectionGap = 12;
+  static const double itemGap = 8;
+}
+
+/// Unified Material 3 light & dark themes with consistent Korean typography,
+/// explicit surface ramps (no bright/white leaks in dark mode), and harmonized
+/// card/chip/dialog/sheet/navigation styling across Home / Stock / Fin / Doc / Work / Me.
 class AppTheme {
   const AppTheme._();
 
-  static TextTheme _scaledTextTheme(TextTheme base) {
+  static TextTheme _scaledTextTheme(TextTheme base, Color onSurface) {
     return base.copyWith(
       headlineMedium: base.headlineMedium?.copyWith(
-        fontSize: 26,
+        fontSize: 24,
         fontWeight: FontWeight.w900,
         letterSpacing: -0.4,
+        color: onSurface,
       ),
       headlineSmall: base.headlineSmall?.copyWith(
-        fontSize: 23,
+        fontSize: 21,
         fontWeight: FontWeight.w900,
         letterSpacing: -0.3,
+        color: onSurface,
       ),
       titleLarge: base.titleLarge?.copyWith(
-        fontSize: 20.5,
+        fontSize: 18,
         fontWeight: FontWeight.w800,
         letterSpacing: -0.2,
+        color: onSurface,
       ),
       titleMedium: base.titleMedium?.copyWith(
-        fontSize: 17.5,
+        fontSize: 16,
         fontWeight: FontWeight.w800,
+        letterSpacing: -0.15,
+        color: onSurface,
       ),
       titleSmall: base.titleSmall?.copyWith(
-        fontSize: 15.5,
-        fontWeight: FontWeight.w700,
+        fontSize: 14.5,
+        fontWeight: FontWeight.w800,
+        color: onSurface,
       ),
       bodyLarge: base.bodyLarge?.copyWith(
-        fontSize: 16,
-        height: 1.5,
+        fontSize: 15,
+        height: 1.48,
+        color: onSurface,
       ),
       bodyMedium: base.bodyMedium?.copyWith(
-        fontSize: 15,
-        height: 1.5,
-      ),
-      bodySmall: base.bodySmall?.copyWith(
         fontSize: 14,
         height: 1.45,
+        color: onSurface,
+      ),
+      bodySmall: base.bodySmall?.copyWith(
+        fontSize: 13,
+        height: 1.4,
+        color: onSurface,
       ),
       labelLarge: base.labelLarge?.copyWith(
-        fontSize: 14.5,
-        fontWeight: FontWeight.w700,
-      ),
-      labelMedium: base.labelMedium?.copyWith(
         fontSize: 13.5,
         fontWeight: FontWeight.w700,
       ),
-      labelSmall: base.labelSmall?.copyWith(
+      labelMedium: base.labelMedium?.copyWith(
         fontSize: 12.5,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w700,
+      ),
+      labelSmall: base.labelSmall?.copyWith(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w700,
       ),
     );
   }
 
   static ThemeData light() {
+    const scaffoldBg = Color(0xFFF4F6FA);
+    const cardBg = Color(0xFFFFFFFF);
+    const containerBg = Color(0xFFF1F5F9);
+    const containerHigh = Color(0xFFE8EEF5);
+    const containerHighest = Color(0xFFE2E8F0);
+    const onSurface = Color(0xFF0F172A);
+    const onSurfaceVariant = Color(0xFF64748B);
+    const borderCol = Color(0xFFE2E8F0);
+    const outlineCol = Color(0xFFCBD5E1);
+
     final colorScheme = ColorScheme.fromSeed(
       seedColor: ChoaColors.primary,
       brightness: Brightness.light,
-      surface: const Color(0xFFF5F7FB),
+    ).copyWith(
+      primary: ChoaColors.primary,
+      onPrimary: Colors.white,
+      primaryContainer: const Color(0xFFDBEAFE),
+      onPrimaryContainer: const Color(0xFF1E3A8A),
+      secondary: const Color(0xFF3B82F6),
+      onSecondary: Colors.white,
+      secondaryContainer: const Color(0xFFE0ECFF),
+      onSecondaryContainer: const Color(0xFF1E3A8A),
+      surface: scaffoldBg,
+      surfaceContainerLowest: cardBg,
+      surfaceContainerLow: cardBg,
+      surfaceContainer: containerBg,
+      surfaceContainerHigh: containerHigh,
+      surfaceContainerHighest: containerHighest,
+      onSurface: onSurface,
+      onSurfaceVariant: onSurfaceVariant,
+      outline: outlineCol,
+      outlineVariant: borderCol,
+      error: const Color(0xFFDC2626),
+      onError: Colors.white,
+      errorContainer: const Color(0xFFFEE2E2),
+      onErrorContainer: const Color(0xFF991B1B),
     );
-    final base = ThemeData(
-      useMaterial3: true,
-      colorScheme: colorScheme,
-    );
-    final textTheme = _scaledTextTheme(base.textTheme);
 
-    return base.copyWith(
-      textTheme: textTheme,
-      scaffoldBackgroundColor: const Color(0xFFF5F7FB),
-      iconTheme: IconThemeData(color: colorScheme.onSurface, size: 22),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFFF5F7FB),
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        centerTitle: false,
-      ),
-      cardTheme: CardThemeData(
-        color: Colors.white,
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: Color(0xFFE2E8F0), width: 1),
-        ),
-      ),
-      chipTheme: base.chipTheme.copyWith(
-        labelStyle: TextStyle(
-          fontSize: 13.5,
-          fontWeight: FontWeight.w600,
-          color: colorScheme.onSurface,
-        ),
-        iconTheme: IconThemeData(size: 18, color: colorScheme.onSurfaceVariant),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        indicatorColor: ChoaColors.primary.withValues(alpha: 0.12),
-        height: 72,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        iconTheme: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return IconThemeData(
-            size: 25,
-            color: selected ? ChoaColors.primary : colorScheme.onSurfaceVariant,
-          );
-        }),
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return TextStyle(
-            fontSize: 12.5,
-            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-            color: selected ? ChoaColors.primary : colorScheme.onSurfaceVariant,
-          );
-        }),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: const Color(0xFFF1F5F9),
-        hintStyle: TextStyle(fontSize: 14.5, color: colorScheme.onSurfaceVariant),
-        labelStyle: TextStyle(fontSize: 14, color: colorScheme.onSurfaceVariant),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: ChoaColors.primary, width: 1.5),
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+    return _buildTheme(
+      colorScheme: colorScheme,
+      scaffoldBg: scaffoldBg,
+      cardBg: cardBg,
+      navBg: cardBg,
+      inputFill: containerBg,
+      borderColor: borderCol,
+      buttonBg: ChoaColors.primary,
+      navActive: ChoaColors.primary,
+      overlayStyle: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
       ),
     );
   }
 
   static ThemeData dark() {
+    const scaffoldBg = Color(0xFF0B0F17);
+    const cardBg = Color(0xFF131A26);
+    const navBg = Color(0xFF101622);
+    const containerBg = Color(0xFF192232);
+    const containerHigh = Color(0xFF202B3F);
+    const containerHighest = Color(0xFF28354D);
+    const onSurface = Color(0xFFF1F5F9);
+    const onSurfaceVariant = Color(0xFF94A3B8);
+    const borderCol = Color(0xFF222E43);
+    const outlineCol = Color(0xFF334155);
+
     final colorScheme = ColorScheme.fromSeed(
       seedColor: ChoaColors.primaryDark,
       brightness: Brightness.dark,
-      surface: const Color(0xFF0B0F17),
+    ).copyWith(
+      primary: ChoaColors.primaryTextDark,
+      onPrimary: const Color(0xFF0B1220),
+      primaryContainer: const Color(0xFF172A4A),
+      onPrimaryContainer: const Color(0xFFBFDBFE),
+      secondary: ChoaColors.primaryTextDark,
+      onSecondary: const Color(0xFF0B1220),
+      secondaryContainer: const Color(0xFF1B2942),
+      onSecondaryContainer: const Color(0xFFCBD5E1),
+      surface: scaffoldBg,
+      surfaceContainerLowest: const Color(0xFF090D14),
+      surfaceContainerLow: cardBg,
+      surfaceContainer: containerBg,
+      surfaceContainerHigh: containerHigh,
+      surfaceContainerHighest: containerHighest,
+      onSurface: onSurface,
+      onSurfaceVariant: onSurfaceVariant,
+      outline: outlineCol,
+      outlineVariant: borderCol,
+      error: const Color(0xFFF87171),
+      onError: const Color(0xFF1F0909),
+      errorContainer: const Color(0xFF451419),
+      onErrorContainer: const Color(0xFFFECACA),
     );
+
+    return _buildTheme(
+      colorScheme: colorScheme,
+      scaffoldBg: scaffoldBg,
+      cardBg: cardBg,
+      navBg: navBg,
+      inputFill: containerBg,
+      borderColor: borderCol,
+      buttonBg: ChoaColors.primaryDark,
+      navActive: ChoaColors.primaryTextDark,
+      overlayStyle: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+      ),
+    );
+  }
+
+  static ThemeData _buildTheme({
+    required ColorScheme colorScheme,
+    required Color scaffoldBg,
+    required Color cardBg,
+    required Color navBg,
+    required Color inputFill,
+    required Color borderColor,
+    required Color buttonBg,
+    required Color navActive,
+    required SystemUiOverlayStyle overlayStyle,
+  }) {
+    final isDark = colorScheme.brightness == Brightness.dark;
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
     );
-    final textTheme = _scaledTextTheme(base.textTheme);
+    final textTheme = _scaledTextTheme(base.textTheme, colorScheme.onSurface);
 
     return base.copyWith(
       textTheme: textTheme,
-      scaffoldBackgroundColor: const Color(0xFF0B0F17),
-      iconTheme: IconThemeData(color: colorScheme.onSurface, size: 22),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF0B0F17),
+      scaffoldBackgroundColor: scaffoldBg,
+      canvasColor: cardBg,
+      iconTheme: IconThemeData(color: colorScheme.onSurface, size: 21),
+      dividerTheme: DividerThemeData(
+        color: borderColor,
+        thickness: 1,
+        space: 1,
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: scaffoldBg,
+        foregroundColor: colorScheme.onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
+        systemOverlayStyle: overlayStyle,
+        iconTheme: IconThemeData(color: colorScheme.onSurface, size: 22),
       ),
       cardTheme: CardThemeData(
-        color: const Color(0xFF141B27),
+        color: cardBg,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
+          side: BorderSide(color: borderColor, width: 1),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: cardBg,
+        modalBackgroundColor: cardBg,
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: colorScheme.outline,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: cardBg,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: Color(0xFF222D40), width: 1),
+          side: BorderSide(color: borderColor, width: 1),
+        ),
+        titleTextStyle: textTheme.titleMedium,
+        contentTextStyle: textTheme.bodyMedium,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: borderColor, width: 1),
+        ),
+        textStyle: textTheme.bodyMedium,
+      ),
+      dropdownMenuTheme: DropdownMenuThemeData(
+        menuStyle: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(colorScheme.surfaceContainerHigh),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         ),
       ),
       chipTheme: base.chipTheme.copyWith(
+        backgroundColor: inputFill,
+        selectedColor: colorScheme.primaryContainer,
+        secondarySelectedColor: colorScheme.primaryContainer,
+        surfaceTintColor: Colors.transparent,
+        side: BorderSide(color: borderColor, width: 1),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+        ),
         labelStyle: TextStyle(
-          fontSize: 13.5,
+          fontSize: 12.5,
           fontWeight: FontWeight.w600,
           color: colorScheme.onSurface,
         ),
-        iconTheme: IconThemeData(size: 18, color: colorScheme.onSurfaceVariant),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        secondaryLabelStyle: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          color: colorScheme.onPrimaryContainer,
+        ),
+        checkmarkColor: colorScheme.onPrimaryContainer,
+        iconTheme: IconThemeData(size: 16, color: colorScheme.onSurfaceVariant),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return colorScheme.primaryContainer;
+            }
+            return cardBg;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return colorScheme.onPrimaryContainer;
+            }
+            return colorScheme.onSurfaceVariant;
+          }),
+          side: WidgetStatePropertyAll(BorderSide(color: borderColor, width: 1)),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return Colors.white;
+          return colorScheme.onSurfaceVariant;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return buttonBg;
+          return colorScheme.surfaceContainerHighest;
+        }),
+        trackOutlineColor: WidgetStatePropertyAll(borderColor),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: isDark ? colorScheme.surfaceContainerHigh : const Color(0xFF0F172A),
+        contentTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+        ),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: const Color(0xFF111824),
+        backgroundColor: navBg,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: ChoaColors.primaryDark.withValues(alpha: 0.18),
-        height: 72,
+        indicatorColor: navActive.withValues(alpha: isDark ? 0.18 : 0.12),
+        height: 68,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 25,
-            color: selected
-                ? ChoaColors.primaryDark
-                : colorScheme.onSurfaceVariant,
+            size: 23,
+            color: selected ? navActive : colorScheme.onSurfaceVariant,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 12.5,
+            fontSize: 11.5,
             fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-            color: selected
-                ? ChoaColors.primaryDark
-                : colorScheme.onSurfaceVariant,
+            color: selected ? navActive : colorScheme.onSurfaceVariant,
           );
         }),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          backgroundColor: buttonBg,
+          foregroundColor: Colors.white,
+          textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
+          ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          foregroundColor: colorScheme.onSurface,
+          side: BorderSide(color: borderColor, width: 1),
+          textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
+          ),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          foregroundColor: navActive,
+          textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFF1A2333),
-        hintStyle: TextStyle(fontSize: 14.5, color: colorScheme.onSurfaceVariant),
-        labelStyle: TextStyle(fontSize: 14, color: colorScheme.onSurfaceVariant),
+        fillColor: inputFill,
+        hintStyle: TextStyle(fontSize: 13.5, color: colorScheme.onSurfaceVariant),
+        labelStyle: TextStyle(fontSize: 13.5, color: colorScheme.onSurfaceVariant),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
+          borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
+          borderSide: BorderSide(color: borderColor, width: 1),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
+          borderSide: BorderSide(color: borderColor, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(
-            color: ChoaColors.primaryDark,
-            width: 1.5,
-          ),
+          borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
+          borderSide: BorderSide(color: navActive, width: 1.5),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
       ),
     );
   }

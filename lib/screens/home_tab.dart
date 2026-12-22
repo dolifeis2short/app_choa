@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/choa_models.dart';
 import '../services/choa_api_client.dart';
+import '../theme/app_theme.dart';
 
 /// Pure Gemini AI Agent chat screen shown on the choa.info Home tab.
 class HomeTab extends StatefulWidget {
@@ -1089,8 +1090,11 @@ class _HomeTabState extends State<HomeTab> {
                         onPressed: _sendMessage,
                         tooltip: _streaming ? '중지' : '전송',
                         style: IconButton.styleFrom(
-                          backgroundColor: _streaming ? cs.error : cs.primary,
-                          foregroundColor: _streaming ? cs.onError : cs.onPrimary,
+                          backgroundColor: _streaming
+                              ? cs.error
+                              : ChoaColors.accentBg(context),
+                          foregroundColor:
+                              _streaming ? cs.onError : Colors.white,
                           minimumSize: const Size(38, 38),
                           padding: EdgeInsets.zero,
                         ),
@@ -1677,12 +1681,12 @@ class _ChatBubble extends StatelessWidget {
     final isUser = message.isUser;
 
     final bgColor = isUser
-        ? cs.primary
+        ? ChoaColors.accentBg(context)
         : message.isError
             ? cs.errorContainer.withValues(alpha: 0.6)
             : cs.surfaceContainerLow;
     final textColor = isUser
-        ? cs.onPrimary
+        ? Colors.white
         : message.isError
             ? cs.onErrorContainer
             : cs.onSurface;

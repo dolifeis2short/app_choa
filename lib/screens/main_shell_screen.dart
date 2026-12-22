@@ -322,16 +322,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
     };
   }
 
-  Color _serviceAccentColor(ColorScheme cs) {
-    return switch (_service) {
-      ChoaService.home => cs.primary,
-      ChoaService.stock => const Color(0xFF2563EB),
-      ChoaService.fin => const Color(0xFF16A34A),
-      ChoaService.doc => const Color(0xFF7C3AED),
-      ChoaService.work => const Color(0xFFD97706),
-      ChoaService.me => const Color(0xFFE11D48),
-    };
-  }
+  Color _serviceAccentColor(ColorScheme cs) => cs.primary;
 
   @override
   Widget build(BuildContext context) {
@@ -700,17 +691,14 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   iconTheme: WidgetStateProperty.resolveWith((states) {
                     final selected = states.contains(WidgetState.selected);
                     return IconThemeData(
-                      size: 25,
+                      size: 23,
                       color: selected ? accent : cs.onSurfaceVariant,
                     );
                   }),
                   labelTextStyle: WidgetStateProperty.resolveWith((states) {
                     final selected = states.contains(WidgetState.selected);
                     return TextStyle(
-                      fontSize: _service == ChoaService.stock ||
-                              _service == ChoaService.work
-                          ? 11.0
-                          : 12.5,
+                      fontSize: 11.5,
                       fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                       color: selected ? accent : cs.onSurfaceVariant,
                     );
@@ -895,65 +883,60 @@ class _TopServiceSwitcherBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final brandAccent = cs.primary;
 
     const items = [
       (
         service: ChoaService.home,
         label: '홈',
         icon: Icons.home_rounded,
-        accent: Color(0xFF0F766E),
       ),
       (
         service: ChoaService.stock,
         label: 'Stock',
         icon: Icons.show_chart_rounded,
-        accent: Color(0xFF2563EB),
       ),
       (
         service: ChoaService.fin,
         label: 'Fin',
         icon: Icons.account_balance_rounded,
-        accent: Color(0xFF16A34A),
       ),
       (
         service: ChoaService.doc,
         label: 'Doc',
         icon: Icons.menu_book_rounded,
-        accent: Color(0xFF7C3AED),
       ),
       (
         service: ChoaService.work,
         label: 'Work',
         icon: Icons.work_outline_rounded,
-        accent: Color(0xFFD97706),
       ),
       (
         service: ChoaService.me,
         label: 'Me',
         icon: Icons.favorite_rounded,
-        accent: Color(0xFFE11D48),
       ),
     ];
 
     return Container(
       height: 50,
-      padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
-            color: cs.outlineVariant.withValues(alpha: 0.45),
+            color: cs.outlineVariant.withValues(alpha: 0.7),
           ),
         ),
       ),
       child: Row(
         children: [
           for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const SizedBox(width: 3),
+            if (i > 0) const SizedBox(width: 4),
             Expanded(
               child: _ServiceTabPill(
                 label: items[i].label,
                 icon: items[i].icon,
-                accent: items[i].accent,
+                accent: brandAccent,
                 selected: selected == items[i].service,
                 badgeCount:
                     items[i].service == ChoaService.fin ? finAlertCount : 0,
@@ -991,10 +974,8 @@ class _ServiceTabPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bg = selected
-        ? accent.withValues(alpha: 0.14)
-        : cs.surfaceContainerHighest.withValues(alpha: 0.45);
-    final fg = selected ? accent : cs.onSurfaceVariant;
+    final bg = selected ? cs.primaryContainer : cs.surfaceContainer;
+    final fg = selected ? cs.onPrimaryContainer : cs.onSurfaceVariant;
     final badgeColor = badgeIsCritical
         ? const Color(0xFFDC2626)
         : const Color(0xFFD97706);
@@ -1012,8 +993,8 @@ class _ServiceTabPill extends StatelessWidget {
             borderRadius: BorderRadius.circular(11),
             border: Border.all(
               color: selected
-                  ? accent.withValues(alpha: 0.48)
-                  : Colors.transparent,
+                  ? accent.withValues(alpha: 0.45)
+                  : cs.outlineVariant.withValues(alpha: 0.6),
             ),
           ),
           child: Row(

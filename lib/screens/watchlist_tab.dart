@@ -350,7 +350,7 @@ class _WatchlistTabState extends State<WatchlistTab>
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
           // Search box
           Card(

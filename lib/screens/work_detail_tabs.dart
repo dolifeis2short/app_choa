@@ -2,8 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/choa_api_client.dart';
+import '../theme/app_theme.dart';
 
-const Color _kWorkAccent = Color(0xFFD97706);
+const Color _kWorkAccent = ChoaColors.primary;
 
 Future<void> _openExternalUrl(String? rawUrl) async {
   if (rawUrl == null || rawUrl.trim().isEmpty) return;
@@ -210,7 +211,7 @@ class _WorkCalendarTodoTabState extends State<WorkCalendarTodoTab> {
       onRefresh: _refreshAll,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
           // Calendar Card
           Container(
@@ -648,7 +649,7 @@ class _WorkGmailTabState extends State<WorkGmailTab> {
       onRefresh: _loadGmail,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
           Row(
             children: [
@@ -747,13 +748,13 @@ class _WorkGmailTabState extends State<WorkGmailTab> {
                 margin: const EdgeInsets.only(bottom: 8),
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                   border: Border.all(
                     color: cs.outlineVariant.withValues(alpha: 0.55),
                   ),
                 ),
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                   onTap: () {
                     final id = (m['id'] as String?) ?? '';
                     if (id.isNotEmpty) {
@@ -947,7 +948,7 @@ class _WorkDriveTabState extends State<WorkDriveTab> {
       onRefresh: _loadDrive,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
           Row(
             children: [
@@ -1039,13 +1040,13 @@ class _WorkDriveTabState extends State<WorkDriveTab> {
                 margin: const EdgeInsets.only(bottom: 8),
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                   border: Border.all(
                     color: cs.outlineVariant.withValues(alpha: 0.55),
                   ),
                 ),
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                   onTap: () => _openExternalUrl(f['webViewLink'] as String?),
                   child: Padding(
                     padding: const EdgeInsets.all(11),
@@ -1231,7 +1232,7 @@ class _WorkYouTubeTabState extends State<WorkYouTubeTab> {
       onRefresh: _loadYouTube,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
           Row(
             children: [
@@ -1326,7 +1327,7 @@ class _WorkYouTubeTabState extends State<WorkYouTubeTab> {
                   padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
                     color: cs.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(13),
+                    borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                     border: Border.all(
                       color: cs.outlineVariant.withValues(alpha: 0.55),
                     ),
@@ -1557,7 +1558,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
     final cs = theme.colorScheme;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+      padding: ChoaLayout.pagePadding,
       children: [
         Row(
           children: [
@@ -1580,7 +1581,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: cs.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
             border: Border.all(
               color: cs.outlineVariant.withValues(alpha: 0.55),
             ),
@@ -1688,7 +1689,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
               border: Border.all(
                 color: _kWorkAccent.withValues(alpha: 0.45),
               ),

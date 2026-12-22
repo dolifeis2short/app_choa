@@ -114,7 +114,7 @@ class _PortfolioTabState extends State<PortfolioTab>
       onRefresh: () => _loadPortfolio(silent: true, force: true),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
           // Header controls row
           Row(

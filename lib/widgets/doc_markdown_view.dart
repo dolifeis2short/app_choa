@@ -150,9 +150,9 @@ class DocMarkdownView extends StatelessWidget {
             margin: const EdgeInsets.symmetric(vertical: 4),
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             decoration: BoxDecoration(
-              color: const Color(0xFF7C3AED).withValues(alpha: 0.08),
-              border: const Border(
-                left: BorderSide(color: Color(0xFF7C3AED), width: 3),
+              color: cs.primary.withValues(alpha: 0.08),
+              border: Border(
+                left: BorderSide(color: cs.primary, width: 3),
               ),
               borderRadius: const BorderRadius.only(
                 topRight: Radius.circular(8),
@@ -188,7 +188,7 @@ class DocMarkdownView extends StatelessWidget {
                         ? Icons.check_box_rounded
                         : Icons.check_box_outline_blank_rounded,
                     size: 18,
-                    color: checked ? const Color(0xFF7C3AED) : cs.onSurfaceVariant,
+                    color: checked ? cs.primary : cs.onSurfaceVariant,
                   ),
                 ),
                 Expanded(
@@ -395,7 +395,7 @@ class DocMarkdownView extends StatelessWidget {
                 child: Text(
                   label,
                   style: baseStyle?.copyWith(
-                    color: const Color(0xFF7C3AED),
+                    color: cs.primary,
                     decoration: TextDecoration.underline,
                     fontWeight: FontWeight.w600,
                   ),

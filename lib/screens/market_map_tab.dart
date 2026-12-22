@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/choa_models.dart';
 import '../services/choa_api_client.dart';
+import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
 class TreemapRect<T> {
@@ -535,7 +536,7 @@ class _MarketMapTabState extends State<MarketMapTab>
     return RefreshIndicator(
       onRefresh: () => _load(refresh: true),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+        padding: ChoaLayout.pagePadding,
         children: [
           // Top controls: Group + Color mode + Refresh
           Row(

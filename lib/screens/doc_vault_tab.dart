@@ -29,7 +29,6 @@ class DocVaultTab extends StatefulWidget {
 }
 
 class _DocVaultTabState extends State<DocVaultTab> {
-  static const _docAccent = Color(0xFF7C3AED);
 
   String _segment = 'pinned'; // pinned | draft | public
   List<DocPostItem> _allPosts = const [];
@@ -253,7 +252,7 @@ class _DocVaultTabState extends State<DocVaultTab> {
                                           overflow: TextOverflow.ellipsis,
                                           style: theme.textTheme.labelSmall
                                               ?.copyWith(
-                                            color: _docAccent,
+                                            color: cs.primary,
                                             fontWeight: FontWeight.w800,
                                           ),
                                         ),

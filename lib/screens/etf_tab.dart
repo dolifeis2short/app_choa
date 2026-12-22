@@ -337,7 +337,7 @@ class _EtfTabState extends State<EtfTab> {
       onRefresh: () => _fetchEtfs(),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
           // Unified Search + recommended chips
           Card(

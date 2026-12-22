@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/fin_models.dart';
 import '../services/choa_api_client.dart';
+import '../theme/app_theme.dart';
 import '../utils/fin_formatters.dart';
 import '../widgets/common_widgets.dart';
 
@@ -750,18 +751,19 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
     final ratio = budget > 0 ? kpi.totalExpense / budget : 0.0;
     final clampedRatio = ratio.clamp(0.0, 1.0);
     final remaining = budget - kpi.totalExpense;
+    final brightness = theme.brightness;
     final barColor = ratio >= 1.0
-        ? const Color(0xFFDC2626)
+        ? ChoaColors.danger(brightness)
         : ratio >= 0.8
-            ? const Color(0xFFD97706)
-            : const Color(0xFF16A34A);
+            ? ChoaColors.warning(brightness)
+            : ChoaColors.success(brightness);
 
     final deltaPct = kpi.deltaPct;
     final deltaColor = deltaPct == null
         ? cs.onSurfaceVariant
         : deltaPct > 0
-            ? const Color(0xFFDC2626)
-            : const Color(0xFF2563EB);
+            ? ChoaColors.danger(brightness)
+            : cs.primary;
 
     return Card(
       child: Padding(
@@ -914,6 +916,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
     ColorScheme cs,
   ) {
     final kpi = dash.kpi;
+    final brightness = theme.brightness;
     return Column(
       children: [
         Row(
@@ -922,7 +925,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
               child: _MiniKpiCard(
                 label: '수입',
                 value: formatKrw(kpi.totalIncome),
-                accent: const Color(0xFF16A34A),
+                accent: ChoaColors.success(brightness),
               ),
             ),
             const SizedBox(width: 10),
@@ -931,8 +934,8 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                 label: '순현금흐름',
                 value: formatSignedKrw(kpi.netCashflow),
                 accent: kpi.netCashflow >= 0
-                    ? const Color(0xFF16A34A)
-                    : const Color(0xFFDC2626),
+                    ? ChoaColors.success(brightness)
+                    : ChoaColors.danger(brightness),
               ),
             ),
           ],
@@ -956,7 +959,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                     ? '미분류 ${kpi.uncategorizedCount}건'
                     : '모두 분류됨',
                 accent: kpi.uncategorizedCount > 0
-                    ? const Color(0xFFD97706)
+                    ? ChoaColors.warning(brightness)
                     : null,
               ),
             ),

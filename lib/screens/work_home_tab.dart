@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/choa_api_client.dart';
+import '../theme/app_theme.dart';
 
 /// Tab 0 (`요약`) of Choa Work:
 /// Shows Google 6-service health/summary cards (tapping any card jumps to its
@@ -24,7 +25,6 @@ class WorkHomeTab extends StatefulWidget {
 }
 
 class _WorkHomeTabState extends State<WorkHomeTab> {
-  static const Color _accent = Color(0xFFD97706);
 
   bool _loadedOnce = false;
   bool _loading = false;
@@ -190,104 +190,111 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
     final driveItems = _extractItems(services['drive'] as Map<String, dynamic>?);
     final ytItems = _extractItems(services['youtube'] as Map<String, dynamic>?);
 
+    final brightness = theme.brightness;
+
     return RefreshIndicator(
-      color: _accent,
+      color: cs.primary,
       onRefresh: _runGoogleCheck,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
-          // Header
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        Text(
-                          'Choa Work',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: okCount == 6
-                                ? const Color(0xFF16A34A)
-                                    .withValues(alpha: 0.14)
-                                : _accent.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            _loading
-                                ? '확인 중...'
-                                : (okCount == 6
-                                    ? '● 6/6 연동 정상'
-                                    : '연동 $okCount/6'),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: okCount == 6
-                                  ? const Color(0xFF16A34A)
-                                  : _accent,
+          // Header Card
+          Card(
+            child: Padding(
+              padding: ChoaLayout.cardPadding,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Text(
+                                  'Choa Work',
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: (okCount == 6
+                                            ? ChoaColors.success(brightness)
+                                            : cs.primary)
+                                        .withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    _loading
+                                        ? '확인 중...'
+                                        : (okCount == 6
+                                            ? '● 6/6 연동 정상'
+                                            : '연동 $okCount/6'),
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      color: okCount == 6
+                                          ? ChoaColors.success(brightness)
+                                          : cs.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${_formatKstToday()} · ${connected ? (email ?? 'Google 연결됨') : 'Google 미연결'}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${_formatKstToday()} · ${connected ? (email ?? 'Google 연결됨') : 'Google 미연결'}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
                       ),
-                    ),
-                  ],
-                ),
+                      IconButton(
+                        tooltip: '6개 서비스 새로고침',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _loading ? null : _runGoogleCheck,
+                        icon: const Icon(Icons.refresh_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ChoaColors.accentBg(context),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: _connectingGoogle ? null : _connectGoogle,
+                        icon: const Icon(Icons.link_rounded, size: 17),
+                        label: Text(
+                          missingServices.isNotEmpty
+                              ? 'Google 권한 추가 (재연결)'
+                              : (connected ? 'Google 계정 다시 연결' : 'Google 계정 연결'),
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _loading ? null : _runGoogleCheck,
+                        icon: const Icon(Icons.fact_check_outlined, size: 17),
+                        label: const Text('6개 서비스 테스트'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-              IconButton(
-                tooltip: '6개 서비스 새로고침',
-                onPressed: _loading ? null : _runGoogleCheck,
-                icon: const Icon(Icons.refresh_rounded, size: 20),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          // Action buttons
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: _accent,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: _connectingGoogle ? null : _connectGoogle,
-                icon: const Icon(Icons.link_rounded, size: 18),
-                label: Text(
-                  missingServices.isNotEmpty
-                      ? 'Google 권한 추가 (재연결)'
-                      : (connected ? 'Google 계정 다시 연결' : 'Google 계정 연결'),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: _loading ? null : _runGoogleCheck,
-                icon: const Icon(Icons.fact_check_outlined, size: 18),
-                label: const Text('6개 서비스 테스트'),
-              ),
-            ],
+            ),
           ),
 
           if (_notice != null) ...[
@@ -295,9 +302,9 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: _accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _accent.withValues(alpha: 0.35)),
+                color: cs.primaryContainer.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
+                border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
               ),
               child: Text(
                 _notice!,
@@ -308,7 +315,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
             ),
           ],
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
           // 6-Service Summary Grid (tap card to jump to detail tab)
           Row(
@@ -316,9 +323,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
               Expanded(
                 child: Text(
                   'Google 6개 서비스 요약',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: theme.textTheme.titleSmall,
                 ),
               ),
               Text(
@@ -337,7 +342,7 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
               crossAxisCount: 2,
               mainAxisSpacing: 8,
               crossAxisSpacing: 8,
-              childAspectRatio: 1.46,
+              childAspectRatio: 1.42,
             ),
             itemCount: probeItems.length,
             itemBuilder: (context, idx) {
@@ -357,45 +362,35 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                                   ? 'API 비활성'
                                   : '미연결')));
               final badgeColor = isOk
-                  ? const Color(0xFF16A34A)
+                  ? ChoaColors.success(brightness)
                   : (code == 'MISSING_SCOPE' || code == 'API_KEY_MISSING'
-                      ? _accent
-                      : const Color(0xFFDC2626));
+                      ? ChoaColors.warning(brightness)
+                      : ChoaColors.danger(brightness));
               final desc = isOk
                   ? ((svc?['summary'] as String?) ?? '연결됨')
                   : ((svc?['message'] as String?) ?? '연결 확인 필요');
 
-              return Material(
-                color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(13),
+              return Card(
+                clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   key: ValueKey<String>('work_summary_card_${item.key}'),
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
                   onTap: () => widget.onSelectWorkTab(item.tabIndex),
-                  child: Container(
-                    padding: const EdgeInsets.all(11),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(
-                        color: cs.outlineVariant.withValues(alpha: 0.55),
-                      ),
-                    ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            Icon(item.icon, size: 16, color: _accent),
+                            Icon(item.icon, size: 17, color: cs.primary),
                             const SizedBox(width: 5),
                             Expanded(
                               child: Text(
                                 item.title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                ),
+                                style: theme.textTheme.titleSmall,
                               ),
                             ),
                             Container(
@@ -409,8 +404,8 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                               ),
                               child: Text(
                                 badgeText,
-                                style: TextStyle(
-                                  fontSize: 10,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w800,
                                   color: badgeColor,
                                 ),
@@ -425,7 +420,6 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(
-                              fontSize: 11.5,
                               color: cs.onSurfaceVariant,
                               height: 1.35,
                             ),
@@ -435,10 +429,8 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                           alignment: Alignment.bottomRight,
                           child: Text(
                             '자세히 ›',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: _accent.withValues(alpha: 0.9),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.primary,
                             ),
                           ),
                         ),
@@ -546,77 +538,67 @@ class _SummaryPreviewCard extends StatelessWidget {
   final String emptyText;
   final List<String> lines;
 
-  static const Color _accent = Color(0xFFD97706);
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(13, 10, 10, 12),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: cs.outlineVariant.withValues(alpha: 0.55),
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 10, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 18, color: cs.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: cs.primary,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: onAction,
+                  child: Text(
+                    '$actionLabel ›',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: cs.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            if (lines.isEmpty)
+              Text(
+                emptyText,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
+              )
+            else
+              for (final line in lines)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    line,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+          ],
         ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 17, color: _accent),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: _accent,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-                onPressed: onAction,
-                child: Text(
-                  '$actionLabel ›',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          if (lines.isEmpty)
-            Text(
-              emptyText,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: cs.onSurfaceVariant,
-              ),
-            )
-          else
-            for (final line in lines)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  line,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    height: 1.35,
-                  ),
-                ),
-              ),
-        ],
       ),
     );
   }

@@ -461,7 +461,7 @@ class _OrderbookTabState extends State<OrderbookTab>
       onRefresh: _manualRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: ChoaLayout.pagePadding,
         children: [
           // Search & favorite watchlist chips
           Card(

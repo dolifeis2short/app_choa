@@ -5,6 +5,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../models/doc_models.dart';
 import '../services/choa_api_client.dart';
+import '../theme/app_theme.dart';
 import '../widgets/doc_markdown_view.dart';
 
 /// Native full-screen article reader for a single doc.choa.info post.
@@ -27,7 +28,7 @@ class DocReaderScreen extends StatefulWidget {
 }
 
 class _DocReaderScreenState extends State<DocReaderScreen> {
-  static const _docAccent = Color(0xFF7C3AED);
+  static const _docAccent = ChoaColors.primary;
 
   late DocPostItem _post;
   bool _busy = false;

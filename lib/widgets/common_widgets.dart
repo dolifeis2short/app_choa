@@ -4,6 +4,136 @@ import '../models/choa_models.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
+/// Standard card container used across Home / Stock / Fin / Doc / Work / Me
+/// so every service shares identical surface color, radius, border, and padding
+/// in both Light and Dark mode.
+class ChoaSectionCard extends StatelessWidget {
+  const ChoaSectionCard({
+    super.key,
+    required this.child,
+    this.padding = ChoaLayout.cardPadding,
+    this.borderColor,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      shape: borderColor != null
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
+              side: BorderSide(color: borderColor!, width: 1),
+            )
+          : null,
+      color: cs.surfaceContainerLow,
+      child: Padding(
+        padding: padding,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Consistent section header row with optional leading icon, count badge, and trailing action.
+class ChoaSectionHeader extends StatelessWidget {
+  const ChoaSectionHeader({
+    super.key,
+    required this.title,
+    this.icon,
+    this.badgeText,
+    this.trailing,
+  });
+
+  final String title;
+  final IconData? icon;
+  final String? badgeText;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Row(
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 18, color: cs.primary),
+          const SizedBox(width: 6),
+        ],
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              if (badgeText != null && badgeText!.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badgeText!,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onPrimaryContainer,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        ?trailing,
+      ],
+    );
+  }
+}
+
+/// Consistent status badge pill across all service tabs.
+class ChoaStatusPill extends StatelessWidget {
+  const ChoaStatusPill({
+    super.key,
+    required this.label,
+    required this.color,
+  });
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: color,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
 class LiveBadge extends StatelessWidget {
   const LiveBadge({super.key});
 
@@ -23,7 +153,7 @@ class LiveBadge extends StatelessWidget {
           Text(
             'LIVE',
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: FontWeight.w800,
               color: ChoaColors.liveGreen,
               letterSpacing: 0.4,

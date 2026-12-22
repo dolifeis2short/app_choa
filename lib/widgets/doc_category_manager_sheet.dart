@@ -52,7 +52,7 @@ Future<DocCategoryManagerResult?> showDocCategoryManagerSheet(
   BuildContext context, {
   required ChoaApiClient api,
 }) async {
-  const docAccent = Color(0xFF7C3AED);
+  final docAccent = Theme.of(context).colorScheme.primary;
   final newCatCtrl = TextEditingController();
   var items = <DocCategoryItem>[];
   var loading = true;
