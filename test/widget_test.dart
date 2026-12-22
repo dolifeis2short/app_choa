@@ -2960,18 +2960,26 @@ void main() {
       await tester.tap(mapsSubTab);
       await tester.pumpAndSettle();
       expect(find.text('Google 지도'), findsOneWidget);
-      expect(find.textContaining('현재 위치 (37.3947, 127.1112)'), findsAtLeastNWidgets(1));
+      expect(find.textContaining('현재 위치 (37.3947, 127.1112'), findsAtLeastNWidgets(1));
+      final mapScroll = find
+          .descendant(
+            of: find.byKey(const ValueKey<String>('work_maps_list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       await tester.scrollUntilVisible(
         find.text('📍 판교역'),
         200,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey<String>('work_maps_list')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
+        scrollable: mapScroll,
       );
       expect(find.text('📍 판교역'), findsOneWidget);
+
+      // Tap calendar location chip -> searches with GPS bias & runs one-tap route
+      await tester.tap(find.text('📍 판교역'));
+      await tester.pumpAndSettle();
+      expect(seenHosts['/api/work/google/maps/place'], 'work.choa.info');
+      expect(seenHosts['/api/work/google/maps/route'], 'work.choa.info');
+      expect(find.textContaining('33분'), findsAtLeastNWidgets(1));
     },
   );
 

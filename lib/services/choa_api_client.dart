@@ -1751,8 +1751,20 @@ class ChoaApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> searchWorkMapsPlaces(String query) async {
-    final params = {'q': query.trim(), 'limit': '5'};
+  Future<Map<String, dynamic>> searchWorkMapsPlaces(
+    String query, {
+    double? lat,
+    double? lng,
+    int limit = 8,
+  }) async {
+    final params = <String, String>{
+      'q': query.trim(),
+      'limit': '$limit',
+      if (lat != null && lng != null) ...{
+        'lat': lat.toStringAsFixed(6),
+        'lng': lng.toStringAsFixed(6),
+      },
+    };
     try {
       return await _requestJson(
         'GET',

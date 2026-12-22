@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1431,7 +1434,7 @@ class _WorkYouTubeTabState extends State<WorkYouTubeTab> {
 }
 
 // =============================================================================
-// Tab 5: 지도 (Google Maps — 현재 내 위치 지도)
+// Tab 5: 지도 (인터랙티브 Google 지도 — 내 위치 GPS + 핀 클릭 + 원탭 이동시간)
 // =============================================================================
 class WorkMapsTab extends StatefulWidget {
   const WorkMapsTab({
@@ -1462,17 +1465,21 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
 
   final _searchCtrl = TextEditingController();
   WebViewController? _webController;
-  String? _loadedEmbedUrl;
+  bool _mapPageReady = false;
 
   bool _initialized = false;
   bool _locating = false;
   bool _searching = false;
+  bool _routeLoading = false;
   bool _loadedQuickLocations = false;
+  int _routeReqSeq = 0;
+
   String _mapType = 'm'; // m: 일반, k: 위성
-  int _zoom = 15;
+  String _routeMode = 'TRANSIT'; // TRANSIT | DRIVE | WALK
 
   double? _myLat;
   double? _myLng;
+  double? _gpsAccuracy;
   double? _focusLat = _defaultLat;
   double? _focusLng = _defaultLng;
   String _focusQuery = '';
@@ -1482,6 +1489,8 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
   List<String> _calendarLocations = const [];
   List<Map<String, dynamic>> _places = const [];
   int _selectedPlaceIdx = -1;
+  Map<String, dynamic>? _selectedPlace;
+  Map<String, dynamic>? _routeResult;
 
   @override
   void initState() {
@@ -1526,9 +1535,35 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
       _searchCtrl.text = dest;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         widget.onPrefillConsumed?.call();
-        if (mounted) _search();
+        if (mounted) _search(autoRouteFirst: true);
       });
     }
+  }
+
+  static double? _calcDistanceMeters(
+    double? lat1,
+    double? lng1,
+    double? lat2,
+    double? lng2,
+  ) {
+    if (lat1 == null || lng1 == null || lat2 == null || lng2 == null) {
+      return null;
+    }
+    const earthRadius = 6371000.0;
+    double toRad(double d) => d * math.pi / 180.0;
+    final dLat = toRad(lat2 - lat1);
+    final dLng = toRad(lng2 - lng1);
+    final a = math.pow(math.sin(dLat / 2), 2) +
+        math.cos(toRad(lat1)) *
+            math.cos(toRad(lat2)) *
+            math.pow(math.sin(dLng / 2), 2);
+    return 2 * earthRadius * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
+
+  static String _formatMeters(double? meters) {
+    if (meters == null || !meters.isFinite || meters < 0) return '';
+    if (meters < 1000) return '${meters.round()}m';
+    return '${(meters / 1000).toStringAsFixed(1)} km';
   }
 
   Future<void> _bootstrapMap() async {
@@ -1543,7 +1578,6 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
           if (_focusQuery.isEmpty) {
             _focusLat = savedLat;
             _focusLng = savedLng;
-            _zoom = 16;
             _locationLabel =
                 '최근 내 위치 (${savedLat.toStringAsFixed(4)}, ${savedLng.toStringAsFixed(4)})';
           }
@@ -1551,32 +1585,275 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
       }
     } catch (_) {}
 
-    _syncWebView();
+    _ensureWebViewInitialized();
+    _pushStateToMap(fit: false);
     if (_focusQuery.isEmpty) {
       await _requestMyLocation();
     }
   }
 
-  String _buildEmbedUrl() {
-    final params = <String, String>{
-      'hl': 'ko',
-      'z': '$_zoom',
-      't': _mapType == 'k' ? 'k' : 'm',
-      'output': 'embed',
-    };
-    if (_focusLat != null && _focusLng != null) {
-      final coord =
-          '${_focusLat!.toStringAsFixed(6)},${_focusLng!.toStringAsFixed(6)}';
-      params['q'] = _focusQuery.isNotEmpty ? '$_focusQuery @$coord' : coord;
-      params['ll'] = coord;
-    } else if (_focusQuery.isNotEmpty) {
-      params['q'] = _focusQuery;
-    } else {
-      final coord = '$_defaultLat,$_defaultLng';
-      params['q'] = coord;
-      params['ll'] = coord;
+  String _buildInteractiveMapHtml() {
+    final initLat = _focusLat ?? _defaultLat;
+    final initLng = _focusLng ?? _defaultLng;
+    return '''
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #e2e8f0; }
+    .gps-wrap { position: relative; width: 22px; height: 22px; }
+    .gps-pulse { position: absolute; inset: -6px; border-radius: 50%; background: rgba(37,99,235,0.28); animation: pulse 2s ease-out infinite; }
+    .gps-dot { position: absolute; inset: 3px; border-radius: 50%; background: #2563eb; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(37,99,235,0.55); }
+    @keyframes pulse { 0% { transform: scale(.75); opacity: .9; } 100% { transform: scale(1.9); opacity: 0; } }
+    .pin { width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #dc2626; border: 2.5px solid #fff; box-shadow: 0 3px 8px rgba(15,23,42,.38); display: flex; align-items: center; justify-content: center; }
+    .pin span { transform: rotate(45deg); color: #fff; font-size: 12px; font-weight: 800; }
+    .pin.active { background: #2563eb; transform: rotate(-45deg) scale(1.16); }
+    .pin.custom { background: #0f766e; }
+    .pop-title { font-weight: 800; font-size: 13px; color: #0f172a; margin-bottom: 2px; }
+    .pop-sub { font-size: 11px; color: #475569; margin-bottom: 6px; }
+    .pop-btn { border: 0; border-radius: 7px; padding: 5px 9px; background: #2563eb; color: #fff; font-size: 11px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script>
+    const map = L.map('map', { center: [$initLat, $initLng], zoom: 15, zoomControl: true });
+    const street = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=ko&x={x}&y={y}&z={z}', { subdomains: ['0','1','2','3'], maxZoom: 20 });
+    const sat = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&hl=ko&x={x}&y={y}&z={z}', { subdomains: ['0','1','2','3'], maxZoom: 20 });
+    street.addTo(map);
+    let gpsMarker = null, gpsCircle = null, pinMarkers = [], customMarker = null, routeLine = null;
+    function postMsg(obj) { try { window.ChoaMapBridge.postMessage(JSON.stringify(obj)); } catch (_) {} }
+    function esc(s) { return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function decodePoly(enc) {
+      if (!enc) return [];
+      const out = []; let i = 0, lat = 0, lng = 0;
+      while (i < enc.length) {
+        let b, sh = 0, r = 0;
+        do { b = enc.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32 && i < enc.length);
+        lat += (r & 1) ? ~(r >> 1) : (r >> 1);
+        sh = 0; r = 0;
+        do { b = enc.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32 && i < enc.length);
+        lng += (r & 1) ? ~(r >> 1) : (r >> 1);
+        out.push([lat / 1e5, lng / 1e5]);
+      }
+      return out;
     }
-    return Uri.https('maps.google.com', '/maps', params).toString();
+    map.on('click', (ev) => {
+      postMsg({ type: 'mapClick', lat: ev.latlng.lat, lng: ev.latlng.lng });
+    });
+    window.choaApplyState = function(st) {
+      if (st.mapType === 'k') {
+        if (map.hasLayer(street)) map.removeLayer(street);
+        if (!map.hasLayer(sat)) sat.addTo(map);
+      } else {
+        if (map.hasLayer(sat)) map.removeLayer(sat);
+        if (!map.hasLayer(street)) street.addTo(map);
+      }
+      if (typeof st.myLat === 'number' && typeof st.myLng === 'number') {
+        if (gpsMarker) gpsMarker.setLatLng([st.myLat, st.myLng]);
+        else {
+          gpsMarker = L.marker([st.myLat, st.myLng], {
+            icon: L.divIcon({ className: '', html: '<div class="gps-wrap"><span class="gps-pulse"></span><span class="gps-dot"></span></div>', iconSize: [22,22], iconAnchor: [11,11] }),
+            zIndexOffset: 900
+          }).addTo(map);
+        }
+        gpsMarker.bindPopup('<div class="pop-title">📍 현재 내 위치</div><div class="pop-sub">' + st.myLat.toFixed(5) + ', ' + st.myLng.toFixed(5) + '</div>');
+        if (typeof st.accuracy === 'number' && st.accuracy > 0) {
+          const rad = Math.min(st.accuracy, 1500);
+          if (gpsCircle) gpsCircle.setLatLng([st.myLat, st.myLng]).setRadius(rad);
+          else gpsCircle = L.circle([st.myLat, st.myLng], { radius: rad, color: '#2563eb', weight: 1.5, fillColor: '#3b82f6', fillOpacity: 0.14, interactive: false }).addTo(map);
+        }
+      }
+      pinMarkers.forEach(m => map.removeLayer(m));
+      pinMarkers = [];
+      const bounds = [];
+      if (typeof st.myLat === 'number' && typeof st.myLng === 'number') bounds.push([st.myLat, st.myLng]);
+      (st.places || []).forEach((p, idx) => {
+        if (typeof p.lat !== 'number' || typeof p.lng !== 'number') return;
+        const active = idx === st.selectedIdx;
+        const m = L.marker([p.lat, p.lng], {
+          icon: L.divIcon({ className: '', html: '<div class="pin' + (active ? ' active' : '') + '"><span>' + (idx + 1) + '</span></div>', iconSize: [30,30], iconAnchor: [15,30], popupAnchor: [0,-30] }),
+          zIndexOffset: active ? 700 : 400
+        }).addTo(map);
+        m.bindPopup('<div class="pop-title">' + (idx + 1) + '. ' + esc(p.name) + '</div><div class="pop-sub">' + esc(p.address || '') + '</div><button class="pop-btn" onclick="window.choaRouteIdx(' + idx + ')">🚇 이동시간 계산</button>');
+        m.on('click', () => postMsg({ type: 'pinClick', index: idx }));
+        pinMarkers.push(m);
+        bounds.push([p.lat, p.lng]);
+        if (active && st.openPopup) m.openPopup();
+      });
+      if (customMarker) { map.removeLayer(customMarker); customMarker = null; }
+      if (st.customPlace && typeof st.customPlace.lat === 'number' && typeof st.customPlace.lng === 'number') {
+        const cp = st.customPlace;
+        customMarker = L.marker([cp.lat, cp.lng], {
+          icon: L.divIcon({ className: '', html: '<div class="pin custom"><span>핀</span></div>', iconSize: [30,30], iconAnchor: [15,30], popupAnchor: [0,-30] }),
+          zIndexOffset: 750
+        }).addTo(map);
+        customMarker.bindPopup('<div class="pop-title">📌 지도 선택 지점</div><div class="pop-sub">' + cp.lat.toFixed(5) + ', ' + cp.lng.toFixed(5) + '</div><button class="pop-btn" onclick="window.choaRouteCustom()">🚇 이동시간 계산</button>');
+        if (st.openPopup) customMarker.openPopup();
+        bounds.push([cp.lat, cp.lng]);
+      }
+      if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+      if (st.route) {
+        let pts = decodePoly(st.route.encodedPolyline || '');
+        const exact = pts.length >= 2;
+        if (!exact && typeof st.myLat === 'number' && typeof st.myLng === 'number' && typeof st.route.destLat === 'number' && typeof st.route.destLng === 'number') {
+          pts = [[st.myLat, st.myLng], [st.route.destLat, st.route.destLng]];
+        }
+        if (pts.length >= 2) {
+          const colors = { TRANSIT: '#2563eb', DRIVE: '#0f766e', WALK: '#d97706' };
+          routeLine = L.polyline(pts, { color: colors[st.route.mode] || '#2563eb', weight: exact ? 5 : 3.5, opacity: 0.9, dashArray: exact ? null : '8 8' }).addTo(map);
+          map.fitBounds(routeLine.getBounds(), { padding: [44, 44], maxZoom: 16 });
+          return;
+        }
+      }
+      if (st.fit && bounds.length >= 2) {
+        map.fitBounds(bounds, { padding: [44, 44], maxZoom: 16 });
+      } else if (st.flyTo && typeof st.flyLat === 'number' && typeof st.flyLng === 'number') {
+        map.flyTo([st.flyLat, st.flyLng], st.zoom || 16, { duration: 0.55 });
+      }
+    };
+    window.choaRouteIdx = (idx) => postMsg({ type: 'routePin', index: idx });
+    window.choaRouteCustom = () => postMsg({ type: 'routeCustom' });
+    postMsg({ type: 'ready' });
+  </script>
+</body>
+</html>
+''';
+  }
+
+  void _ensureWebViewInitialized() {
+    if (WebViewPlatform.instance == null || _webController != null) return;
+    final ctrl = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0x00000000))
+      ..addJavaScriptChannel(
+        'ChoaMapBridge',
+        onMessageReceived: (JavaScriptMessage msg) {
+          _handleMapBridgeMessage(msg.message);
+        },
+      )
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageFinished: (_) {
+            _mapPageReady = true;
+            _pushStateToMap(fit: false);
+          },
+        ),
+      );
+    _webController = ctrl;
+    ctrl.loadHtmlString(
+      _buildInteractiveMapHtml(),
+      baseUrl: 'https://work.choa.info/',
+    );
+  }
+
+  void _handleMapBridgeMessage(String raw) {
+    if (!mounted) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final type = decoded['type'] as String? ?? '';
+      if (type == 'ready') {
+        _mapPageReady = true;
+        _pushStateToMap(fit: false);
+      } else if (type == 'pinClick') {
+        final idx = (decoded['index'] as num?)?.toInt() ?? -1;
+        if (idx >= 0 && idx < _places.length) {
+          _selectPlace(idx, pan: false, openPopup: true, autoRoute: false);
+        }
+      } else if (type == 'routePin') {
+        final idx = (decoded['index'] as num?)?.toInt() ?? -1;
+        if (idx >= 0 && idx < _places.length) {
+          _selectPlace(idx, pan: false, openPopup: true, autoRoute: true);
+        }
+      } else if (type == 'routeCustom') {
+        if (_selectedPlace != null) {
+          _computeOneTapRoute(_selectedPlace!, mode: _routeMode);
+        }
+      } else if (type == 'mapClick') {
+        final lat = (decoded['lat'] as num?)?.toDouble();
+        final lng = (decoded['lng'] as num?)?.toDouble();
+        if (lat != null && lng != null) {
+          final customPlace = <String, dynamic>{
+            'id': 'custom-${lat.toStringAsFixed(5)}-${lng.toStringAsFixed(5)}',
+            'name': '지도 선택 지점',
+            'address': '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+            'category': '직접 선택',
+            'lat': lat,
+            'lng': lng,
+            'isCustom': true,
+          };
+          setState(() {
+            _selectedPlaceIdx = -1;
+            _selectedPlace = customPlace;
+            _routeResult = null;
+            _focusLat = lat;
+            _focusLng = lng;
+            _locationLabel =
+                '선택 지점 (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})';
+          });
+          _pushStateToMap(fit: false, openPopup: true);
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _pushStateToMap({
+    bool fit = false,
+    bool flyTo = false,
+    double? flyLat,
+    double? flyLng,
+    int zoom = 16,
+    bool openPopup = false,
+  }) {
+    if (_webController == null || !_mapPageReady) return;
+    final destLat = (_selectedPlace?['lat'] as num?)?.toDouble();
+    final destLng = (_selectedPlace?['lng'] as num?)?.toDouble();
+    final payload = <String, dynamic>{
+      'mapType': _mapType,
+      'myLat': _myLat,
+      'myLng': _myLng,
+      'accuracy': _gpsAccuracy,
+      'places': _places
+          .map(
+            (p) => {
+              'name': p['name'] ?? '장소',
+              'address': p['address'] ?? '',
+              'lat': (p['lat'] as num?)?.toDouble(),
+              'lng': (p['lng'] as num?)?.toDouble(),
+            },
+          )
+          .toList(),
+      'selectedIdx': _selectedPlaceIdx,
+      'customPlace': _selectedPlace?['isCustom'] == true
+          ? {
+              'lat': destLat,
+              'lng': destLng,
+            }
+          : null,
+      'route': _routeResult != null && _routeResult!['found'] == true
+          ? {
+              'encodedPolyline':
+                  (_routeResult!['encodedPolyline'] as String?) ?? '',
+              'mode': _routeMode,
+              'destLat': destLat,
+              'destLng': destLng,
+            }
+          : null,
+      'fit': fit,
+      'flyTo': flyTo,
+      'flyLat': flyLat,
+      'flyLng': flyLng,
+      'zoom': zoom,
+      'openPopup': openPopup,
+    };
+    _webController!.runJavaScript(
+      'window.choaApplyState && window.choaApplyState(${jsonEncode(payload)});',
+    );
   }
 
   String _buildExternalMapUrl() {
@@ -1594,44 +1871,23 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
     }).toString();
   }
 
-  String _buildDirectionsUrl(String destination) {
+  String _buildDirectionsUrl(String destination, {String? mode}) {
+    final m = (mode ?? _routeMode).toUpperCase();
+    final modeMap = const {
+      'DRIVE': 'driving',
+      'TRANSIT': 'transit',
+      'WALK': 'walking',
+    };
     final params = <String, String>{
       'api': '1',
       'destination': destination,
+      'travelmode': modeMap[m] ?? 'transit',
     };
     if (_myLat != null && _myLng != null) {
       params['origin'] =
           '${_myLat!.toStringAsFixed(6)},${_myLng!.toStringAsFixed(6)}';
     }
     return Uri.https('www.google.com', '/maps/dir/', params).toString();
-  }
-
-  void _syncWebView() {
-    if (WebViewPlatform.instance == null) return;
-    final url = _buildEmbedUrl();
-    if (_webController == null) {
-      final ctrl = WebViewController()
-        ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setBackgroundColor(const Color(0x00000000))
-        ..setNavigationDelegate(
-          NavigationDelegate(
-            onNavigationRequest: (req) {
-              final u = req.url;
-              if (u.startsWith('https://maps.google.com/') ||
-                  u.startsWith('https://www.google.com/maps') ||
-                  u.startsWith('https://maps.gstatic.com/')) {
-                return NavigationDecision.navigate;
-              }
-              return NavigationDecision.prevent;
-            },
-          ),
-        );
-      _webController = ctrl;
-    }
-    if (_loadedEmbedUrl != url) {
-      _loadedEmbedUrl = url;
-      _webController!.loadRequest(Uri.parse(url));
-    }
   }
 
   Future<void> _requestMyLocation() async {
@@ -1650,35 +1906,35 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
           : const <String, dynamic>{};
       final lat = (res['lat'] as num?)?.toDouble();
       final lng = (res['lng'] as num?)?.toDouble();
+      final acc = (res['accuracy'] as num?)?.toDouble();
       if (res['ok'] == true && lat != null && lng != null) {
         try {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setDouble(_prefLatKey, lat);
           await prefs.setDouble(_prefLngKey, lng);
         } catch (_) {}
+        final accText = acc != null && acc > 0 ? ' · ±${acc.round()}m' : '';
         setState(() {
           _myLat = lat;
           _myLng = lng;
-          _focusLat = lat;
-          _focusLng = lng;
-          _focusQuery = '';
-          _zoom = 16;
-          _searchCtrl.clear();
-          _places = const [];
-          _selectedPlaceIdx = -1;
-          _locationLabel =
-              '현재 위치 (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})';
+          _gpsAccuracy = acc;
+          if (_selectedPlace == null && _places.isEmpty) {
+            _focusLat = lat;
+            _focusLng = lng;
+            _focusQuery = '';
+            _locationLabel =
+                '현재 위치 (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}$accText)';
+          }
           _geoNotice = null;
           _locating = false;
         });
-        _syncWebView();
+        _pushStateToMap(flyTo: true, flyLat: lat, flyLng: lng, zoom: 16);
       } else {
         setState(() {
           _geoNotice = (res['message'] as String?) ??
               '현재 위치를 확인하지 못해 기본 위치 지도를 표시합니다.';
           _locating = false;
         });
-        _syncWebView();
       }
     } catch (_) {
       if (!mounted) return;
@@ -1686,7 +1942,6 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
         _geoNotice = '위치 권한을 확인한 뒤 "내 위치" 버튼을 눌러주세요.';
         _locating = false;
       });
-      _syncWebView();
     }
   }
 
@@ -1707,39 +1962,126 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
     } catch (_) {}
   }
 
-  Future<void> _search() async {
+  void _selectPlace(
+    int idx, {
+    bool pan = true,
+    bool openPopup = true,
+    bool autoRoute = false,
+  }) {
+    if (idx < 0 || idx >= _places.length) return;
+    final p = _places[idx];
+    final lat = (p['lat'] as num?)?.toDouble();
+    final lng = (p['lng'] as num?)?.toDouble();
+    final changed = _selectedPlace?['id'] != p['id'];
+    setState(() {
+      _selectedPlaceIdx = idx;
+      _selectedPlace = p;
+      if (changed) _routeResult = null;
+      if (lat != null && lng != null) {
+        _focusLat = lat;
+        _focusLng = lng;
+      }
+      _locationLabel = (p['name'] as String?) ?? _locationLabel;
+    });
+    _pushStateToMap(
+      flyTo: pan && lat != null && lng != null,
+      flyLat: lat,
+      flyLng: lng,
+      zoom: 16,
+      openPopup: openPopup,
+    );
+    if (autoRoute) {
+      _computeOneTapRoute(p, mode: _routeMode);
+    }
+  }
+
+  Future<void> _computeOneTapRoute(
+    Map<String, dynamic> place, {
+    required String mode,
+  }) async {
+    final seq = ++_routeReqSeq;
+    final nextMode = mode.toUpperCase();
+    setState(() {
+      _selectedPlace = place;
+      _routeMode = nextMode;
+      _routeLoading = true;
+    });
+    final dLat = (place['lat'] as num?)?.toDouble();
+    final dLng = (place['lng'] as num?)?.toDouble();
+    final dest = dLat != null && dLng != null
+        ? '${dLat.toStringAsFixed(6)},${dLng.toStringAsFixed(6)}'
+        : ((place['address'] as String?)?.trim().isNotEmpty == true
+            ? (place['address'] as String).trim()
+            : ((place['name'] as String?) ?? ''));
+    final origin = _myLat != null && _myLng != null
+        ? '${_myLat!.toStringAsFixed(6)},${_myLng!.toStringAsFixed(6)}'
+        : '';
+    try {
+      final data = await widget.api.computeWorkMapsRoute(
+        destination: dest,
+        origin: origin,
+        mode: nextMode,
+      );
+      if (!mounted || seq != _routeReqSeq) return;
+      setState(() {
+        _routeResult = data;
+        _routeLoading = false;
+      });
+      _pushStateToMap(fit: true);
+    } catch (e) {
+      if (!mounted || seq != _routeReqSeq) return;
+      setState(() {
+        _routeResult = <String, dynamic>{
+          'ok': false,
+          'message': '이동시간 계산 실패: $e',
+          'directionsUrl': _buildDirectionsUrl(dest, mode: nextMode),
+        };
+        _routeLoading = false;
+      });
+    }
+  }
+
+  Future<void> _search({bool autoRouteFirst = false}) async {
     final query = _searchCtrl.text.trim();
     if (query.isEmpty) {
-      if (_myLat != null && _myLng != null) {
-        setState(() {
+      setState(() {
+        _places = const [];
+        _selectedPlaceIdx = -1;
+        _selectedPlace = null;
+        _routeResult = null;
+        _focusQuery = '';
+        if (_myLat != null && _myLng != null) {
           _focusLat = _myLat;
           _focusLng = _myLng;
-          _focusQuery = '';
-          _zoom = 16;
-          _places = const [];
-          _selectedPlaceIdx = -1;
           _locationLabel =
               '현재 위치 (${_myLat!.toStringAsFixed(4)}, ${_myLng!.toStringAsFixed(4)})';
-        });
-        _syncWebView();
-      }
+        }
+      });
+      _pushStateToMap(
+        flyTo: _myLat != null && _myLng != null,
+        flyLat: _myLat,
+        flyLng: _myLng,
+        zoom: 16,
+      );
       return;
     }
     if (_searching) return;
 
     setState(() {
       _searching = true;
-      _focusLat = null;
-      _focusLng = null;
       _focusQuery = query;
-      _zoom = 15;
       _selectedPlaceIdx = -1;
-      _locationLabel = query;
+      _routeResult = null;
+      _locationLabel = '"$query" 검색 중...';
     });
-    _syncWebView();
 
     try {
-      final placeData = await widget.api.searchWorkMapsPlaces(query);
+      final placeData = await widget.api.searchWorkMapsPlaces(
+        query,
+        lat: _myLat,
+        lng: _myLng,
+        limit: 8,
+      );
       if (!mounted) return;
       final places = ((placeData['places'] as List<dynamic>?) ?? const [])
           .whereType<Map<String, dynamic>>()
@@ -1749,22 +2091,292 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
         if (places.isNotEmpty) {
           final first = places.first;
           _selectedPlaceIdx = 0;
+          _selectedPlace = first;
           final lat = (first['lat'] as num?)?.toDouble();
           final lng = (first['lng'] as num?)?.toDouble();
           if (lat != null && lng != null) {
             _focusLat = lat;
             _focusLng = lng;
-            _zoom = 16;
           }
-          _locationLabel = (first['name'] as String?) ?? query;
+          _locationLabel = '"$query" 결과 ${places.length}건';
+        } else {
+          _selectedPlace = <String, dynamic>{
+            'id': 'query-$query',
+            'name': query,
+            'address': '',
+          };
+          _locationLabel = query;
         }
         _searching = false;
       });
-      _syncWebView();
+      _pushStateToMap(fit: true, openPopup: true);
+      if (autoRouteFirst && _selectedPlace != null) {
+        await _computeOneTapRoute(_selectedPlace!, mode: _routeMode);
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _searching = false);
     }
+  }
+
+  Widget _buildDetailCard(ThemeData theme, ColorScheme cs) {
+    final place = _selectedPlace;
+    if (place == null) return const SizedBox.shrink();
+
+    final name = (place['name'] as String?) ?? '장소';
+    final address = (place['address'] as String?) ?? '';
+    final category = (place['category'] as String?) ?? '';
+    final phone = (place['phone'] as String?) ?? '';
+    final website = (place['website'] as String?) ?? '';
+    final openNow = place['openNow'] as bool?;
+    final rating = place['rating'];
+    final ratingCount = place['ratingCount'];
+    final dLat = (place['lat'] as num?)?.toDouble();
+    final dLng = (place['lng'] as num?)?.toDouble();
+    final straightDist = _formatMeters(
+      _calcDistanceMeters(_myLat, _myLng, dLat, dLng),
+    );
+    final destForLink = dLat != null && dLng != null
+        ? '${dLat.toStringAsFixed(6)},${dLng.toStringAsFixed(6)}'
+        : (address.isNotEmpty ? address : name);
+    final dirUrl = (_routeResult?['directionsUrl'] as String?) ??
+        (_routeResult?['mapsDirectionsUrl'] as String?) ??
+        _buildDirectionsUrl(destForLink);
+
+    final transitSteps =
+        ((_routeResult?['transitSteps'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
+        border: Border.all(color: _kWorkAccent.withValues(alpha: 0.55)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '📍 $name',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (category.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          category,
+                          style: theme.textTheme.labelSmall,
+                        ),
+                      ),
+                    if (openNow != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: openNow
+                              ? const Color(0xFF10B981).withValues(alpha: 0.16)
+                              : const Color(0xFFF59E0B).withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          openNow ? '영업 중' : '영업 종료',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: openNow
+                                ? const Color(0xFF059669)
+                                : const Color(0xFFD97706),
+                          ),
+                        ),
+                      ),
+                    if (rating != null)
+                      Text(
+                        '★ $rating${ratingCount != null ? ' ($ratingCount)' : ''}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: _kWorkAccent,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close_rounded, size: 18),
+                onPressed: () {
+                  setState(() {
+                    _selectedPlace = null;
+                    _selectedPlaceIdx = -1;
+                    _routeResult = null;
+                  });
+                  _pushStateToMap(fit: false);
+                },
+              ),
+            ],
+          ),
+          if (address.isNotEmpty)
+            Text(
+              address,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          if (straightDist.isNotEmpty || phone.isNotEmpty || website.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                children: [
+                  if (straightDist.isNotEmpty)
+                    Text(
+                      '📏 직선 $straightDist',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  if (phone.isNotEmpty)
+                    InkWell(
+                      onTap: () => _openExternalUrl('tel:$phone'),
+                      child: Text(
+                        '📞 $phone',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: _kWorkAccent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  if (website.isNotEmpty)
+                    InkWell(
+                      onTap: () => _openExternalUrl(website),
+                      child: Text(
+                        '🌐 웹사이트 ↗',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: _kWorkAccent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final m in const [
+                (id: 'TRANSIT', label: '🚇 대중교통'),
+                (id: 'DRIVE', label: '🚗 자동차'),
+                (id: 'WALK', label: '🚶 도보'),
+              ])
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(m.label, style: const TextStyle(fontSize: 11.5)),
+                  selected: _routeMode == m.id,
+                  onSelected: (sel) {
+                    if (!sel) return;
+                    _computeOneTapRoute(place, mode: m.id);
+                  },
+                ),
+              FilledButton.tonalIcon(
+                onPressed: _routeLoading
+                    ? null
+                    : () => _computeOneTapRoute(place, mode: _routeMode),
+                icon: const Icon(Icons.directions_rounded, size: 15),
+                label: Text(_routeLoading ? '계산 중...' : '현재 위치 → 이동시간'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _openExternalUrl(dirUrl),
+                icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                label: const Text('길찾기'),
+              ),
+            ],
+          ),
+          if (_routeResult != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: cs.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.55),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _routeResult!['found'] == true
+                        ? '예상 이동시간: ${_routeResult!['durationText'] ?? '-'} (${_routeResult!['distanceText'] ?? '-'})'
+                        : ((_routeResult!['note'] as String?) ??
+                            (_routeResult!['message'] as String?) ??
+                            'Google 지도에서 실시간 경로를 확인해 주세요.'),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: _kWorkAccent,
+                    ),
+                  ),
+                  if (transitSteps.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final step in transitSteps)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: cs.outlineVariant.withValues(alpha: 0.5),
+                              ),
+                            ),
+                            child: Text(
+                              '${step['vehicle'] == 'SUBWAY' ? '🚇' : '🚌'} ${step['lineName'] ?? ''}'
+                              '${(step['departureStop'] ?? '').toString().isNotEmpty ? ' ${step['departureStop']}→${step['arrivalStop']}' : ''}',
+                              style: theme.textTheme.labelSmall,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   @override
@@ -1793,7 +2405,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                     ),
                   ),
                   Text(
-                    _locating ? '현재 위치 확인 중...' : _locationLabel,
+                    _locating ? '현재 위치 GPS 읽는 중...' : _locationLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
@@ -1804,7 +2416,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
               ),
             ),
             IconButton(
-              tooltip: '내 위치로 이동',
+              tooltip: '내 위치 GPS 읽기',
               onPressed: _locating ? null : _requestMyLocation,
               icon: _locating
                   ? const SizedBox(
@@ -1830,20 +2442,20 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                 textInputAction: TextInputAction.search,
                 onSubmitted: (_) => _search(),
                 decoration: InputDecoration(
-                  hintText: '장소·주소 검색 (예: 강남역, 스타벅스)',
+                  hintText: '장소·주소 검색 (현재 위치 주변 우선)',
                   isDense: true,
                   prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                  suffixIcon: _searchCtrl.text.isNotEmpty ||
-                          _focusQuery.isNotEmpty
-                      ? IconButton(
-                          tooltip: '내 위치로 복귀',
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            _search();
-                          },
-                        )
-                      : null,
+                  suffixIcon:
+                      _searchCtrl.text.isNotEmpty || _focusQuery.isNotEmpty
+                          ? IconButton(
+                              tooltip: '내 위치로 복귀',
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                _search();
+                              },
+                            )
+                          : null,
                   border: const OutlineInputBorder(),
                 ),
               ),
@@ -1855,7 +2467,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
               ),
-              onPressed: _searching ? null : _search,
+              onPressed: _searching ? null : () => _search(),
               child: Text(_searching ? '...' : '검색'),
             ),
           ],
@@ -1873,7 +2485,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
               onSelected: (sel) {
                 if (!sel) return;
                 setState(() => _mapType = 'm');
-                _syncWebView();
+                _pushStateToMap(fit: false);
               },
             ),
             ChoiceChip(
@@ -1883,7 +2495,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
               onSelected: (sel) {
                 if (!sel) return;
                 setState(() => _mapType = 'k');
-                _syncWebView();
+                _pushStateToMap(fit: false);
               },
             ),
             ActionChip(
@@ -1892,6 +2504,13 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
               label: const Text('내 위치', style: TextStyle(fontSize: 12)),
               onPressed: _locating ? null : _requestMyLocation,
             ),
+            if (_places.isNotEmpty || _routeResult != null)
+              ActionChip(
+                visualDensity: VisualDensity.compact,
+                avatar: const Icon(Icons.fit_screen_rounded, size: 15),
+                label: const Text('전체 보기', style: TextStyle(fontSize: 12)),
+                onPressed: () => _pushStateToMap(fit: true),
+              ),
           ],
         ),
         if (_geoNotice != null) ...[
@@ -1917,7 +2536,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
         ClipRRect(
           borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
           child: Container(
-            height: 410,
+            height: 390,
             decoration: BoxDecoration(
               color: cs.surfaceContainerLow,
               border: Border.all(
@@ -1947,10 +2566,11 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                   ),
           ),
         ),
+        _buildDetailCard(theme, cs),
         if (_calendarLocations.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text(
-            '이번 달 일정 장소',
+            '이번 달 일정 장소 (탭하면 바로 이동시간 계산)',
             style: theme.textTheme.labelSmall?.copyWith(
               color: cs.onSurfaceVariant,
               fontWeight: FontWeight.w700,
@@ -1970,7 +2590,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                   ),
                   onPressed: () {
                     _searchCtrl.text = loc;
-                    _search();
+                    _search(autoRouteFirst: true);
                   },
                 ),
             ],
@@ -1979,7 +2599,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
         if (_places.isNotEmpty) ...[
           const SizedBox(height: 14),
           Text(
-            '검색 결과 (${_places.length})',
+            '검색 결과 핀 (${_places.length})',
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w800,
             ),
@@ -1992,6 +2612,11 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                 final isSelected = i == _selectedPlaceIdx;
                 final name = (p['name'] as String?) ?? '장소';
                 final address = (p['address'] as String?) ?? '';
+                final dLat = (p['lat'] as num?)?.toDouble();
+                final dLng = (p['lng'] as num?)?.toDouble();
+                final distText = _formatMeters(
+                  _calcDistanceMeters(_myLat, _myLng, dLat, dLng),
+                );
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
                   decoration: BoxDecoration(
@@ -2007,29 +2632,31 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                   ),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      final lat = (p['lat'] as num?)?.toDouble();
-                      final lng = (p['lng'] as num?)?.toDouble();
-                      setState(() {
-                        _selectedPlaceIdx = i;
-                        _focusLat = lat;
-                        _focusLng = lng;
-                        _focusQuery = name;
-                        _zoom = 16;
-                        _locationLabel = name;
-                      });
-                      _syncWebView();
-                    },
+                    onTap: () => _selectPlace(
+                      i,
+                      pan: true,
+                      openPopup: true,
+                      autoRoute: false,
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.all(11),
                       child: Row(
                         children: [
-                          const Icon(
-                            Icons.location_on_outlined,
-                            size: 18,
-                            color: _kWorkAccent,
+                          CircleAvatar(
+                            radius: 12,
+                            backgroundColor: isSelected
+                                ? _kWorkAccent
+                                : const Color(0xFFDC2626),
+                            child: Text(
+                              '${i + 1}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 9),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2040,9 +2667,12 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                                if (address.isNotEmpty)
+                                if (address.isNotEmpty || distText.isNotEmpty)
                                   Text(
-                                    address,
+                                    [
+                                      if (distText.isNotEmpty) '직선 $distText',
+                                      if (address.isNotEmpty) address,
+                                    ].join(' · '),
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: cs.onSurfaceVariant,
                                     ),
@@ -2051,12 +2681,13 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                             ),
                           ),
                           TextButton(
-                            onPressed: () => _openExternalUrl(
-                              _buildDirectionsUrl(
-                                address.isNotEmpty ? address : name,
-                              ),
+                            onPressed: () => _selectPlace(
+                              i,
+                              pan: true,
+                              openPopup: true,
+                              autoRoute: true,
                             ),
-                            child: const Text('길찾기'),
+                            child: const Text('이동시간'),
                           ),
                         ],
                       ),
