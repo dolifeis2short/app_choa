@@ -987,7 +987,7 @@ class ChoaApiClient {
     String method = 'ALL',
     String query = '',
     String sort = 'date_desc',
-    int limit = 100,
+    int limit = 500,
     int offset = 0,
   }) async {
     final q = <String, String>{

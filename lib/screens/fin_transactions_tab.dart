@@ -55,8 +55,8 @@ class FinTransactionsTab extends StatefulWidget {
 }
 
 class _FinTransactionsTabState extends State<FinTransactionsTab> {
-  static const int _pageSize = 100;
-  static const int _calendarPageSize = 300;
+  static const int _pageSize = 500;
+  static const int _calendarPageSize = 500;
 
   final _searchCtrl = TextEditingController();
   Timer? _debounce;

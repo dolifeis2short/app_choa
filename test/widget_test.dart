@@ -2395,14 +2395,14 @@ void main() {
   );
 
   testWidgets(
-    'FinTransactionsTab shows 100 items initially and increments by 100 with total/shown progress',
+    'FinTransactionsTab shows 500 items initially and increments by 500 with total/shown progress',
     (WidgetTester tester) async {
-      const totalItems = 235;
+      const totalItems = 1035;
       final recordedRequests = <Map<String, String>>[];
       final mockClient = MockClient((request) async {
         if (request.url.path == '/api/fin/transactions') {
           recordedRequests.add(Map<String, String>.from(request.url.queryParameters));
-          final limit = int.tryParse(request.url.queryParameters['limit'] ?? '100') ?? 100;
+          final limit = int.tryParse(request.url.queryParameters['limit'] ?? '500') ?? 500;
           final offset = int.tryParse(request.url.queryParameters['offset'] ?? '0') ?? 0;
           final end = (offset + limit).clamp(0, totalItems);
           final batch = <Map<String, dynamic>>[
@@ -2456,48 +2456,51 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Initial request uses limit=100, offset=0
-      expect(recordedRequests.last['limit'], '100');
+      // Initial request uses limit=500, offset=0
+      expect(recordedRequests.last['limit'], '500');
       expect(recordedRequests.last['offset'], '0');
-      expect(find.textContaining('전체 235개 중 100개 표시'), findsOneWidget);
+      expect(find.textContaining('전체 1035개 중 500개 표시'), findsOneWidget);
 
-      // Scroll to bottom button and tap (+100개)
+      // Scroll to bottom button and tap (+500개)
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey<String>('fin_tx_load_more_btn')),
-        1200,
+        3000,
+        maxScrolls: 200,
         scrollable: find.byType(Scrollable).last,
       );
-      expect(find.text('전체 235개 중 100개 표시 (+100개)'), findsOneWidget);
+      expect(find.text('전체 1035개 중 500개 표시 (+500개)'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey<String>('fin_tx_load_more_btn')));
       await tester.pumpAndSettle();
 
-      expect(recordedRequests.last['limit'], '100');
-      expect(recordedRequests.last['offset'], '100');
-      expect(find.textContaining('전체 235개 중 200개 표시'), findsAtLeastNWidgets(1));
+      expect(recordedRequests.last['limit'], '500');
+      expect(recordedRequests.last['offset'], '500');
+      expect(find.textContaining('전체 1035개 중 1000개 표시'), findsAtLeastNWidgets(1));
 
       // Scroll to bottom button again (+35개) and tap
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey<String>('fin_tx_load_more_btn')),
-        1200,
+        3000,
+        maxScrolls: 200,
         scrollable: find.byType(Scrollable).last,
       );
-      expect(find.text('전체 235개 중 200개 표시 (+35개)'), findsOneWidget);
+      expect(find.text('전체 1035개 중 1000개 표시 (+35개)'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey<String>('fin_tx_load_more_btn')));
       await tester.pumpAndSettle();
 
-      expect(recordedRequests.last['limit'], '100');
-      expect(recordedRequests.last['offset'], '200');
+      expect(recordedRequests.last['limit'], '500');
+      expect(recordedRequests.last['offset'], '1000');
 
-      // All 235 shown -> load more button replaced by completion label
+      // All 1035 shown -> load more button replaced by completion label
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey<String>('fin_tx_all_shown_label')),
-        1200,
+        3000,
+        maxScrolls: 200,
         scrollable: find.byType(Scrollable).last,
       );
       expect(find.byKey(const ValueKey<String>('fin_tx_load_more_btn')), findsNothing);
-      expect(find.text('전체 235개 중 235개 모두 표시'), findsOneWidget);
+      expect(find.text('전체 1035개 중 1035개 모두 표시'), findsOneWidget);
     },
   );
 
