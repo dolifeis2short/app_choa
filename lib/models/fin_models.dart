@@ -629,6 +629,8 @@ class FinAssetEntry {
     required this.principal,
     required this.balance,
     this.interestRate,
+    this.serverMonthlyInterest,
+    this.serverAnnualInterest,
   });
 
   final int id;
@@ -639,6 +641,26 @@ class FinAssetEntry {
   final int principal;
   final int balance;
   final double? interestRate;
+  final int? serverMonthlyInterest;
+  final int? serverAnnualInterest;
+
+  bool get isLoanLike => section == 'loan' || section == 'debt';
+
+  int get annualInterest {
+    if (serverAnnualInterest != null) return serverAnnualInterest!;
+    if (!isLoanLike || balance <= 0 || interestRate == null || interestRate! <= 0) {
+      return 0;
+    }
+    return (balance * interestRate! / 100.0).round();
+  }
+
+  int get monthlyInterest {
+    if (serverMonthlyInterest != null) return serverMonthlyInterest!;
+    if (!isLoanLike || balance <= 0 || interestRate == null || interestRate! <= 0) {
+      return 0;
+    }
+    return (balance * interestRate! / 100.0 / 12.0).round();
+  }
 
   factory FinAssetEntry.fromJson(Map<String, dynamic> json) {
     return FinAssetEntry(
@@ -650,6 +672,12 @@ class FinAssetEntry {
       principal: _toInt(json['principal']),
       balance: _toInt(json['balance']),
       interestRate: _toDouble(json['interestRate'] ?? json['interest_rate']),
+      serverMonthlyInterest: json['monthlyInterest'] != null
+          ? _toInt(json['monthlyInterest'])
+          : null,
+      serverAnnualInterest: json['annualInterest'] != null
+          ? _toInt(json['annualInterest'])
+          : null,
     );
   }
 }
@@ -665,6 +693,9 @@ class FinAssetsData {
     required this.investments,
     required this.debts,
     required this.loans,
+    this.monthlyInterestTotal = 0,
+    this.annualInterestTotal = 0,
+    this.weightedInterestRate,
   });
 
   final String? snapshotDate;
@@ -676,6 +707,9 @@ class FinAssetsData {
   final List<FinAssetEntry> investments;
   final List<FinAssetEntry> debts;
   final List<FinAssetEntry> loans;
+  final int monthlyInterestTotal;
+  final int annualInterestTotal;
+  final double? weightedInterestRate;
 
   factory FinAssetsData.fromJson(Map<String, dynamic> json) {
     final totals = (json['totals'] as Map<String, dynamic>?) ?? const {};
@@ -685,6 +719,31 @@ class FinAssetsData {
             .map(FinAssetEntry.fromJson)
             .toList();
 
+    final parsedDebts = parseList(json['debts']);
+    final parsedLoans = parseList(json['loans']);
+    final activeLoans = parsedLoans.isNotEmpty ? parsedLoans : parsedDebts;
+
+    double exactAnnual = 0;
+    int ratedBalance = 0;
+    for (final l in activeLoans) {
+      if (l.balance > 0 && l.interestRate != null && l.interestRate! > 0) {
+        exactAnnual += (l.balance * l.interestRate!) / 100.0;
+        ratedBalance += l.balance;
+      }
+    }
+
+    final annualInt = totals['annualInterest'] != null
+        ? _toInt(totals['annualInterest'])
+        : exactAnnual.round();
+    final monthlyInt = totals['monthlyInterest'] != null
+        ? _toInt(totals['monthlyInterest'])
+        : (exactAnnual / 12.0).round();
+    final weightedRate = totals['weightedInterestRate'] != null
+        ? _toDouble(totals['weightedInterestRate'])
+        : (ratedBalance > 0
+            ? ((exactAnnual / ratedBalance) * 10000).round() / 100.0
+            : null);
+
     return FinAssetsData(
       snapshotDate: json['snapshotDate']?.toString(),
       assetsTotal: _toInt(totals['assets']),
@@ -693,8 +752,11 @@ class FinAssetsData {
       netWorth: _toInt(totals['netWorth']),
       assets: parseList(json['assets']),
       investments: parseList(json['investments']),
-      debts: parseList(json['debts']),
-      loans: parseList(json['loans']),
+      debts: parsedDebts,
+      loans: parsedLoans,
+      monthlyInterestTotal: monthlyInt,
+      annualInterestTotal: annualInt,
+      weightedInterestRate: weightedRate,
     );
   }
 }
