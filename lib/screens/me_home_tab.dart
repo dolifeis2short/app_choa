@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -597,12 +596,10 @@ class _MeHomeTabState extends State<MeHomeTab> {
                         ],
                       ),
                     ),
-                    FButton.icon(
-                      variant: .outline,
-                      size: .sm,
-                      semanticsLabel: '새로고침',
-                      onPress: _loading ? null : _refreshAll,
-                      child: const Icon(FLucideIcons.refreshCw, size: 16),
+                    IconButton.filledTonal(
+                      tooltip: '새로고침',
+                      onPressed: _loading ? null : _refreshAll,
+                      icon: const Icon(Icons.refresh_rounded, size: 19),
                     ),
                   ],
                 ),
@@ -611,95 +608,55 @@ class _MeHomeTabState extends State<MeHomeTab> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
+                    FilledButton.icon(
                       key: const ValueKey<String>('me_hc_connect_btn'),
-                      size: .sm,
-                      mainAxisSize: .min,
-                      prefix: Icon(
+                      icon: Icon(
                         hcConnected
-                            ? FLucideIcons.refreshCw
-                            : FLucideIcons.heartPulse,
-                        size: 15,
+                            ? Icons.sync_rounded
+                            : Icons.monitor_heart_outlined,
+                        size: 17,
                       ),
-                      onPress: _requestingPermission
+                      onPressed: _requestingPermission
                           ? null
                           : (hcConnected ? _refreshAll : _connectHealthConnect),
-                      child: Flexible(
-                        child: Text(
-                          _requestingPermission
-                              ? '권한 확인 중...'
-                              : (hcConnected
-                                  ? '폰 전체 데이터 새로고침'
-                                  : 'Health Connect 전체 권한 연결'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      label: Text(
+                        _requestingPermission
+                            ? '권한 확인 중...'
+                            : (hcConnected
+                                ? '폰 전체 데이터 새로고침'
+                                : 'Health Connect 전체 권한 연결'),
                       ),
                     ),
                     if (hcConnected)
-                      FButton(
+                      FilledButton.tonalIcon(
                         key: const ValueKey<String>('me_hc_sync_server_btn'),
-                        variant: .outline,
-                        size: .sm,
-                        mainAxisSize: .min,
-                        prefix: const Icon(FLucideIcons.upload, size: 15),
-                        onPress: _syncingToServer
+                        icon: const Icon(Icons.cloud_upload_outlined, size: 17),
+                        onPressed: _syncingToServer
                             ? null
                             : () => _syncSnapshotToServer(silent: false),
-                        child: Flexible(
-                          child: Text(
-                            _syncingToServer ? '동기화 중...' : 'DB 즉시 동기화',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                        label: Text(
+                          _syncingToServer ? '동기화 중...' : 'DB 즉시 동기화',
                         ),
                       ),
                     if (hcConnected && bgSupported && !bgGranted)
-                      FButton(
-                        variant: .outline,
-                        size: .sm,
-                        mainAxisSize: .min,
-                        onPress: _requestingPermission
+                      OutlinedButton(
+                        onPressed: _requestingPermission
                             ? null
                             : _requestBackgroundPermission,
-                        child: const Flexible(
-                          child: Text(
-                            '백그라운드 권한 허용',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
+                        child: const Text('백그라운드 권한 허용'),
                       ),
-                    FButton(
-                      variant: .outline,
-                      size: .sm,
-                      mainAxisSize: .min,
-                      prefix: const Icon(FLucideIcons.slidersHorizontal, size: 14),
-                      onPress: () => widget.healthBridge.openSettings(),
-                      child: const Flexible(
-                        child: Text(
-                          '헬스 커넥트 설정',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.tune_rounded, size: 16),
+                      onPressed: () => widget.healthBridge.openSettings(),
+                      label: const Text('헬스 커넥트 설정'),
                     ),
-                    FButton(
-                      variant: .outline,
-                      size: .sm,
-                      mainAxisSize: .min,
-                      prefix: const Icon(FLucideIcons.link, size: 14),
-                      onPress: () {
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      onPressed: () {
                         final uri = Uri.parse(widget.api.meBaseUrl);
                         launchUrl(uri, mode: LaunchMode.externalApplication);
                       },
-                      child: const Flexible(
-                        child: Text(
-                          '웹 열기',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                      label: const Text('웹 열기'),
                     ),
                   ],
                 ),
@@ -714,7 +671,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
           const SizedBox(height: 12),
 
-          // Auto-Sync Control Card (Forui)
+          // Auto-Sync Control Card (Material 3)
           ChoaSectionCard(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             child: Column(
@@ -722,7 +679,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
               children: [
                 Row(
                   children: [
-                    Icon(FLucideIcons.refreshCw, size: 16, color: cs.primary),
+                    Icon(Icons.sync_rounded, size: 18, color: cs.primary),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -743,10 +700,10 @@ class _MeHomeTabState extends State<MeHomeTab> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    FSwitch(
+                    Switch(
                       key: const ValueKey<String>('me_auto_sync_switch'),
                       value: _autoSyncEnabled,
-                      onChange: _toggleAutoSync,
+                      onChanged: _toggleAutoSync,
                     ),
                   ],
                 ),

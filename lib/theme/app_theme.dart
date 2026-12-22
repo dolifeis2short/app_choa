@@ -1,23 +1,21 @@
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Unified Choa design tokens aligned with Forui (Zinc + Choa Blue) across
-/// Home / Stock / Fin / Doc / Work / Me, semantic status colors, and
-/// Korean stock market conventions (red = up/profit, blue = down/loss).
+/// Unified Choa Material 3 design tokens across Home / Stock / Fin / Doc / Work / Me,
+/// plus semantic status colors and Korean stock market conventions (red = up, blue = down).
 class ChoaColors {
   const ChoaColors._();
 
-  // Brand accent (unified across all tabs)
-  static const Color primary = Color(0xFF2563EB);
-  static const Color primaryDark = Color(0xFF3B82F6);
-  static const Color primaryTextDark = Color(0xFF60A5FA);
+  // Bright, vibrant Material 3 brand blue (Google Material Blue / Royal Blue)
+  static const Color primary = Color(0xFF1A73E8);
+  static const Color primaryDark = Color(0xFF60A5FA);
+  static const Color primaryTextDark = Color(0xFF93C5FD);
 
   // Market & semantic colors
   static const Color priceUp = Color(0xFFEF4444);
-  static const Color priceDown = Color(0xFF3B82F6);
-  static const Color priceFlatLight = Color(0xFF71717A);
-  static const Color priceFlatDark = Color(0xFFA1A1AA);
+  static const Color priceDown = Color(0xFF2563EB);
+  static const Color priceFlatLight = Color(0xFF64748B);
+  static const Color priceFlatDark = Color(0xFF94A3B8);
 
   static const Color starActive = Color(0xFFF59E0B);
   static const Color liveGreen = Color(0xFF10B981);
@@ -28,7 +26,9 @@ class ChoaColors {
           : primary;
 
   static Color accentBg(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? primaryDark : primary;
+      Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF2563EB)
+          : primary;
 
   static Color success(Brightness brightness) => brightness == Brightness.dark
       ? const Color(0xFF4ADE80)
@@ -67,7 +67,7 @@ class ChoaColors {
       case '-3x':
         return isDark ? const Color(0xFF312E81) : const Color(0xFFE0E7FF);
       default:
-        return isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5);
+        return isDark ? const Color(0xFF243044) : const Color(0xFFEFF4FB);
     }
   }
 
@@ -89,99 +89,40 @@ class ChoaColors {
       case '-3x':
         return isDark ? const Color(0xFFA5B4FC) : const Color(0xFF4338CA);
       default:
-        return isDark ? const Color(0xFFD4D4D8) : const Color(0xFF52525B);
+        return isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
     }
   }
 }
 
-/// Shared Forui-aligned spacing & radius tokens across all Choa service tabs.
+/// Shared Material 3 spacing & corner radius tokens across all Choa service tabs.
 class ChoaLayout {
   const ChoaLayout._();
 
   static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(14, 12, 14, 24);
-  static const EdgeInsets cardPadding = EdgeInsets.all(14);
-  static const double cardRadius = 12;
-  static const double innerRadius = 9;
+  static const EdgeInsets cardPadding = EdgeInsets.all(15);
+  static const double cardRadius = 16;
+  static const double innerRadius = 12;
   static const double sectionGap = 12;
   static const double itemGap = 8;
 }
 
-/// Unified Forui (`FThemeData`) + Material 3 light & dark themes.
-/// Both Forui widgets (`FHeader`, `FBottomNavigationBar`, `FCard`, `FButton`,
-/// `FBadge`, `FAlert`, `FSwitch`) and Material widgets share the exact same
-/// Zinc neutral canvas, crisp 1px borders, Choa Blue primary, and dark surface ramp.
+/// Pure Material 3 (Material You) Light & Dark themes for app_choa.
+/// Uses an airy blue-tinted white canvas + pure white cards in Light mode,
+/// and a crisp lifted navy-slate surface ramp in Dark mode.
 class AppTheme {
   const AppTheme._();
-
-  static FThemeData foruiLight() {
-    final colors = FColors(
-      brightness: Brightness.light,
-      systemOverlayStyle: SystemUiOverlayStyle.dark.copyWith(
-        statusBarColor: Colors.transparent,
-      ),
-      barrier: const Color(0x5209090B),
-      background: const Color(0xFFFAFAFA),
-      foreground: const Color(0xFF09090B),
-      primary: ChoaColors.primary,
-      primaryForeground: Colors.white,
-      secondary: const Color(0xFFF4F4F5),
-      secondaryForeground: const Color(0xFF18181B),
-      muted: const Color(0xFFF4F4F5),
-      mutedForeground: const Color(0xFF71717A),
-      destructive: const Color(0xFFDC2626),
-      destructiveForeground: Colors.white,
-      error: const Color(0xFFDC2626),
-      errorForeground: Colors.white,
-      card: const Color(0xFFFFFFFF),
-      border: const Color(0xFFE4E4E7),
-    );
-    return FThemeData(
-      touch: true,
-      debugLabel: 'Choa Forui Light',
-      colors: colors,
-    );
-  }
-
-  static FThemeData foruiDark() {
-    final colors = FColors(
-      brightness: Brightness.dark,
-      systemOverlayStyle: SystemUiOverlayStyle.light.copyWith(
-        statusBarColor: Colors.transparent,
-      ),
-      barrier: const Color(0x7A000000),
-      background: const Color(0xFF09090B),
-      foreground: const Color(0xFFFAFAFA),
-      primary: ChoaColors.primaryDark,
-      primaryForeground: Colors.white,
-      secondary: const Color(0xFF1C1C21),
-      secondaryForeground: const Color(0xFFF4F4F5),
-      muted: const Color(0xFF18181B),
-      mutedForeground: const Color(0xFFA1A1AA),
-      destructive: const Color(0xFFEF4444),
-      destructiveForeground: Colors.white,
-      error: const Color(0xFFF87171),
-      errorForeground: const Color(0xFF1F0909),
-      card: const Color(0xFF111114),
-      border: const Color(0xFF27272A),
-    );
-    return FThemeData(
-      touch: true,
-      debugLabel: 'Choa Forui Dark',
-      colors: colors,
-    );
-  }
 
   static TextTheme _scaledTextTheme(TextTheme base, Color onSurface) {
     return base.copyWith(
       headlineMedium: base.headlineMedium?.copyWith(
         fontSize: 24,
-        fontWeight: FontWeight.w900,
+        fontWeight: FontWeight.w800,
         letterSpacing: -0.4,
         color: onSurface,
       ),
       headlineSmall: base.headlineSmall?.copyWith(
         fontSize: 21,
-        fontWeight: FontWeight.w900,
+        fontWeight: FontWeight.w800,
         letterSpacing: -0.3,
         color: onSurface,
       ),
@@ -199,7 +140,7 @@ class AppTheme {
       ),
       titleSmall: base.titleSmall?.copyWith(
         fontSize: 14.5,
-        fontWeight: FontWeight.w800,
+        fontWeight: FontWeight.w700,
         color: onSurface,
       ),
       bodyLarge: base.bodyLarge?.copyWith(
@@ -233,15 +174,17 @@ class AppTheme {
   }
 
   static ThemeData light() {
-    const scaffoldBg = Color(0xFFFAFAFA);
+    // Bright, crisp Material 3 sky-white canvas + pure white elevated cards
+    const scaffoldBg = Color(0xFFF5F8FF);
     const cardBg = Color(0xFFFFFFFF);
-    const containerBg = Color(0xFFF4F4F5);
-    const containerHigh = Color(0xFFECECEF);
-    const containerHighest = Color(0xFFE4E4E7);
-    const onSurface = Color(0xFF09090B);
-    const onSurfaceVariant = Color(0xFF71717A);
-    const borderCol = Color(0xFFE4E4E7);
-    const outlineCol = Color(0xFFD4D4D8);
+    const navBg = Color(0xFFFFFFFF);
+    const containerBg = Color(0xFFEFF4FC);
+    const containerHigh = Color(0xFFE6EFFC);
+    const containerHighest = Color(0xFFDCE7F9);
+    const onSurface = Color(0xFF111827);
+    const onSurfaceVariant = Color(0xFF475569);
+    const borderCol = Color(0xFFDCE5F4);
+    const outlineCol = Color(0xFFB6C7E2);
 
     final colorScheme = ColorScheme.fromSeed(
       seedColor: ChoaColors.primary,
@@ -249,12 +192,16 @@ class AppTheme {
     ).copyWith(
       primary: ChoaColors.primary,
       onPrimary: Colors.white,
-      primaryContainer: const Color(0xFFDBEAFE),
-      onPrimaryContainer: const Color(0xFF1E3A8A),
-      secondary: const Color(0xFF3B82F6),
+      primaryContainer: const Color(0xFFD6E7FF),
+      onPrimaryContainer: const Color(0xFF0B3B8C),
+      secondary: const Color(0xFF2563EB),
       onSecondary: Colors.white,
-      secondaryContainer: const Color(0xFFF4F4F5),
-      onSecondaryContainer: const Color(0xFF18181B),
+      secondaryContainer: const Color(0xFFE8F1FF),
+      onSecondaryContainer: const Color(0xFF173A7A),
+      tertiary: const Color(0xFF0EA5E9),
+      onTertiary: Colors.white,
+      tertiaryContainer: const Color(0xFFE0F2FE),
+      onTertiaryContainer: const Color(0xFF075985),
       surface: scaffoldBg,
       surfaceContainerLowest: cardBg,
       surfaceContainerLow: cardBg,
@@ -275,7 +222,7 @@ class AppTheme {
       colorScheme: colorScheme,
       scaffoldBg: scaffoldBg,
       cardBg: cardBg,
-      navBg: cardBg,
+      navBg: navBg,
       inputFill: containerBg,
       borderColor: borderCol,
       buttonBg: ChoaColors.primary,
@@ -287,31 +234,36 @@ class AppTheme {
   }
 
   static ThemeData dark() {
-    const scaffoldBg = Color(0xFF09090B);
-    const cardBg = Color(0xFF111114);
-    const navBg = Color(0xFF09090B);
-    const containerBg = Color(0xFF18181B);
-    const containerHigh = Color(0xFF1F1F24);
-    const containerHighest = Color(0xFF27272A);
-    const onSurface = Color(0xFFFAFAFA);
-    const onSurfaceVariant = Color(0xFFA1A1AA);
-    const borderCol = Color(0xFF27272A);
-    const outlineCol = Color(0xFF3F3F46);
+    // Clean, legible Material 3 navy-slate surface ramp (brighter and clearer than pitch-black)
+    const scaffoldBg = Color(0xFF0E1420);
+    const cardBg = Color(0xFF172030);
+    const navBg = Color(0xFF131B29);
+    const containerBg = Color(0xFF1D283A);
+    const containerHigh = Color(0xFF243146);
+    const containerHighest = Color(0xFF2C3B54);
+    const onSurface = Color(0xFFF1F5F9);
+    const onSurfaceVariant = Color(0xFF9FB0C8);
+    const borderCol = Color(0xFF28364D);
+    const outlineCol = Color(0xFF3E5270);
 
     final colorScheme = ColorScheme.fromSeed(
       seedColor: ChoaColors.primaryDark,
       brightness: Brightness.dark,
     ).copyWith(
-      primary: ChoaColors.primaryTextDark,
-      onPrimary: const Color(0xFF09090B),
-      primaryContainer: const Color(0xFF172554),
-      onPrimaryContainer: const Color(0xFFBFDBFE),
-      secondary: ChoaColors.primaryTextDark,
-      onSecondary: const Color(0xFF09090B),
-      secondaryContainer: const Color(0xFF1C1C21),
-      onSecondaryContainer: const Color(0xFFF4F4F5),
+      primary: ChoaColors.primaryDark,
+      onPrimary: const Color(0xFF071526),
+      primaryContainer: const Color(0xFF1D3B66),
+      onPrimaryContainer: const Color(0xFFD6E9FF),
+      secondary: const Color(0xFF93C5FD),
+      onSecondary: const Color(0xFF0A192F),
+      secondaryContainer: const Color(0xFF1E2D45),
+      onSecondaryContainer: const Color(0xFFE2EEFF),
+      tertiary: const Color(0xFF38BDF8),
+      onTertiary: const Color(0xFF082032),
+      tertiaryContainer: const Color(0xFF0F354D),
+      onTertiaryContainer: const Color(0xFFBAE6FD),
       surface: scaffoldBg,
-      surfaceContainerLowest: const Color(0xFF09090B),
+      surfaceContainerLowest: const Color(0xFF0B111C),
       surfaceContainerLow: cardBg,
       surfaceContainer: containerBg,
       surfaceContainerHigh: containerHigh,
@@ -321,8 +273,8 @@ class AppTheme {
       outline: outlineCol,
       outlineVariant: borderCol,
       error: const Color(0xFFF87171),
-      onError: const Color(0xFF1F0909),
-      errorContainer: const Color(0xFF451419),
+      onError: const Color(0xFF2A0909),
+      errorContainer: const Color(0xFF4C181E),
       onErrorContainer: const Color(0xFFFECACA),
     );
 
@@ -333,8 +285,8 @@ class AppTheme {
       navBg: navBg,
       inputFill: containerBg,
       borderColor: borderCol,
-      buttonBg: ChoaColors.primaryDark,
-      navActive: ChoaColors.primaryTextDark,
+      buttonBg: const Color(0xFF2563EB),
+      navActive: ChoaColors.primaryDark,
       overlayStyle: SystemUiOverlayStyle.light.copyWith(
         statusBarColor: Colors.transparent,
       ),
@@ -363,18 +315,19 @@ class AppTheme {
       textTheme: textTheme,
       scaffoldBackgroundColor: scaffoldBg,
       canvasColor: cardBg,
-      iconTheme: IconThemeData(color: colorScheme.onSurface, size: 21),
+      iconTheme: IconThemeData(color: colorScheme.onSurface, size: 22),
       dividerTheme: DividerThemeData(
         color: borderColor,
         thickness: 1,
         space: 1,
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: scaffoldBg,
+        backgroundColor: cardBg,
         foregroundColor: colorScheme.onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        scrolledUnderElevation: 0,
+        scrolledUnderElevation: 1,
+        shadowColor: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
         centerTitle: false,
         systemOverlayStyle: overlayStyle,
         iconTheme: IconThemeData(color: colorScheme.onSurface, size: 22),
@@ -382,7 +335,8 @@ class AppTheme {
       cardTheme: CardThemeData(
         color: cardBg,
         surfaceTintColor: Colors.transparent,
-        elevation: 0,
+        elevation: isDark ? 0 : 1,
+        shadowColor: const Color(0xFF1A73E8).withValues(alpha: 0.08),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
@@ -395,36 +349,39 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         dragHandleColor: colorScheme.outline,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: cardBg,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           side: BorderSide(color: borderColor, width: 1),
         ),
         titleTextStyle: textTheme.titleMedium,
         contentTextStyle: textTheme.bodyMedium,
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: colorScheme.surfaceContainerHigh,
+        color: isDark ? colorScheme.surfaceContainerHigh : cardBg,
         surfaceTintColor: Colors.transparent,
+        elevation: 4,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           side: BorderSide(color: borderColor, width: 1),
         ),
         textStyle: textTheme.bodyMedium,
       ),
       dropdownMenuTheme: DropdownMenuThemeData(
         menuStyle: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(colorScheme.surfaceContainerHigh),
+          backgroundColor: WidgetStatePropertyAll(
+            isDark ? colorScheme.surfaceContainerHigh : cardBg,
+          ),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         ),
       ),
       chipTheme: base.chipTheme.copyWith(
-        backgroundColor: inputFill,
+        backgroundColor: isDark ? inputFill : cardBg,
         selectedColor: colorScheme.primaryContainer,
         secondarySelectedColor: colorScheme.primaryContainer,
         surfaceTintColor: Colors.transparent,
@@ -481,26 +438,32 @@ class AppTheme {
         trackOutlineColor: WidgetStatePropertyAll(borderColor),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: isDark ? colorScheme.surfaceContainerHigh : const Color(0xFF0F172A),
+        backgroundColor: isDark
+            ? colorScheme.surfaceContainerHighest
+            : const Color(0xFF1E293B),
         contentTextStyle: const TextStyle(
           color: Colors.white,
           fontSize: 13.5,
           fontWeight: FontWeight.w600,
         ),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: navBg,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: navActive.withValues(alpha: isDark ? 0.18 : 0.12),
+        elevation: 0,
+        indicatorColor: colorScheme.primaryContainer,
+        indicatorShape: const StadiumBorder(),
         height: 68,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 23,
-            color: selected ? navActive : colorScheme.onSurfaceVariant,
+            size: 22,
+            color: selected
+                ? colorScheme.onPrimaryContainer
+                : colorScheme.onSurfaceVariant,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
@@ -517,7 +480,7 @@ class AppTheme {
           backgroundColor: buttonBg,
           foregroundColor: Colors.white,
           textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
           ),
@@ -526,9 +489,9 @@ class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: colorScheme.onSurface,
-          side: BorderSide(color: borderColor, width: 1),
+          side: BorderSide(color: borderColor, width: 1.1),
           textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
           ),
@@ -555,9 +518,9 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
-          borderSide: BorderSide(color: navActive, width: 1.5),
+          borderSide: BorderSide(color: navActive, width: 1.6),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       ),
     );
   }

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_config.dart';
@@ -300,25 +299,28 @@ class _LoginScreenState extends State<LoginScreen> {
                               },
                             ),
                             const SizedBox(height: 22),
-                            FButton(
-                              onPress: _submitting ? null : _handleSubmit,
-                              child: _submitting
-                                  ? const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white,
+                            SizedBox(
+                              height: 48,
+                              child: FilledButton(
+                                onPressed: _submitting ? null : _handleSubmit,
+                                child: _submitting
+                                    ? const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
                                           ),
-                                        ),
-                                        SizedBox(width: 8),
-                                        Text('로그인 중...'),
-                                      ],
-                                    )
-                                  : const Text('로그인'),
+                                          SizedBox(width: 8),
+                                          Text('로그인 중...'),
+                                        ],
+                                      )
+                                    : const Text('로그인'),
+                              ),
                             ),
                             if (_slowResponse)
                               Padding(

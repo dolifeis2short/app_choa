@@ -1,4 +1,3 @@
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -243,12 +242,10 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                         ],
                       ),
                     ),
-                    FButton.icon(
-                      variant: .outline,
-                      size: .sm,
-                      semanticsLabel: '6개 서비스 새로고침',
-                      onPress: _loading ? null : _runGoogleCheck,
-                      child: const Icon(FLucideIcons.refreshCw, size: 16),
+                    IconButton.filledTonal(
+                      tooltip: '6개 서비스 새로고침',
+                      onPressed: _loading ? null : _runGoogleCheck,
+                      icon: const Icon(Icons.refresh_rounded, size: 19),
                     ),
                   ],
                 ),
@@ -257,34 +254,19 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
-                      size: .sm,
-                      mainAxisSize: .min,
-                      prefix: const Icon(FLucideIcons.link, size: 15),
-                      onPress: _connectingGoogle ? null : _connectGoogle,
-                      child: Flexible(
-                        child: Text(
-                          missingServices.isNotEmpty
-                              ? 'Google 권한 추가 (재연결)'
-                              : (connected ? 'Google 계정 다시 연결' : 'Google 계정 연결'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.link_rounded, size: 17),
+                      onPressed: _connectingGoogle ? null : _connectGoogle,
+                      label: Text(
+                        missingServices.isNotEmpty
+                            ? 'Google 권한 추가 (재연결)'
+                            : (connected ? 'Google 계정 다시 연결' : 'Google 계정 연결'),
                       ),
                     ),
-                    FButton(
-                      variant: .outline,
-                      size: .sm,
-                      mainAxisSize: .min,
-                      prefix: const Icon(FLucideIcons.check, size: 15),
-                      onPress: _loading ? null : _runGoogleCheck,
-                      child: const Flexible(
-                        child: Text(
-                          '6개 서비스 테스트',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.fact_check_outlined, size: 17),
+                      onPressed: _loading ? null : _runGoogleCheck,
+                      label: const Text('6개 서비스 테스트'),
                     ),
                   ],
                 ),

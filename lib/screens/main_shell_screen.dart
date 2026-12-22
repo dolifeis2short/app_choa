@@ -1,5 +1,4 @@
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -323,41 +322,122 @@ class _MainShellScreenState extends State<MainShellScreen> {
     };
   }
 
-  List<_ForuiSubTabItem> _activeSubTabs() {
+  List<_MaterialSubTabItem> _activeSubTabs() {
     return switch (_service) {
       ChoaService.stock => const [
-          _ForuiSubTabItem(label: '내 잔고', icon: FLucideIcons.wallet),
-          _ForuiSubTabItem(label: '관심 종목', icon: FLucideIcons.star),
-          _ForuiSubTabItem(label: '미국 ETF', icon: FLucideIcons.layers),
-          _ForuiSubTabItem(label: '차트', icon: FLucideIcons.chartCandlestick),
-          _ForuiSubTabItem(label: '호가', icon: FLucideIcons.arrowUpDown),
-          _ForuiSubTabItem(label: '맵', icon: FLucideIcons.layoutGrid),
+          _MaterialSubTabItem(
+            label: '내 잔고',
+            icon: Icons.account_balance_wallet_outlined,
+            selectedIcon: Icons.account_balance_wallet_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '관심 종목',
+            icon: Icons.star_outline_rounded,
+            selectedIcon: Icons.star_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '미국 ETF',
+            icon: Icons.layers_outlined,
+            selectedIcon: Icons.layers_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '차트',
+            icon: Icons.candlestick_chart_outlined,
+            selectedIcon: Icons.candlestick_chart_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '호가',
+            icon: Icons.swap_vert_rounded,
+            selectedIcon: Icons.swap_vert_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '맵',
+            icon: Icons.grid_view_outlined,
+            selectedIcon: Icons.grid_view_rounded,
+          ),
         ],
       ChoaService.fin => [
-          _ForuiSubTabItem(
+          _MaterialSubTabItem(
             label: '요약',
-            icon: FLucideIcons.chartPie,
+            icon: Icons.pie_chart_outline_rounded,
+            selectedIcon: Icons.pie_chart_rounded,
             badgeCount: _finAlertCount,
             badgeIsCritical: _finHasExceededAlert,
           ),
-          const _ForuiSubTabItem(label: '내역', icon: FLucideIcons.receiptText),
-          const _ForuiSubTabItem(label: '고정비', icon: FLucideIcons.repeat),
-          const _ForuiSubTabItem(label: '자산·대출', icon: FLucideIcons.landmark),
-          const _ForuiSubTabItem(label: '업로드', icon: FLucideIcons.upload),
+          const _MaterialSubTabItem(
+            label: '내역',
+            icon: Icons.receipt_long_outlined,
+            selectedIcon: Icons.receipt_long_rounded,
+          ),
+          const _MaterialSubTabItem(
+            label: '고정비',
+            icon: Icons.repeat_rounded,
+            selectedIcon: Icons.repeat_rounded,
+          ),
+          const _MaterialSubTabItem(
+            label: '자산·대출',
+            icon: Icons.account_balance_outlined,
+            selectedIcon: Icons.account_balance_rounded,
+          ),
+          const _MaterialSubTabItem(
+            label: '업로드',
+            icon: Icons.upload_file_outlined,
+            selectedIcon: Icons.upload_file_rounded,
+          ),
         ],
       ChoaService.doc => const [
-          _ForuiSubTabItem(label: '피드', icon: FLucideIcons.fileText),
-          _ForuiSubTabItem(label: '탐색', icon: FLucideIcons.folder),
-          _ForuiSubTabItem(label: '글쓰기', icon: FLucideIcons.squarePen),
-          _ForuiSubTabItem(label: '보관함', icon: FLucideIcons.bookmark),
+          _MaterialSubTabItem(
+            label: '피드',
+            icon: Icons.article_outlined,
+            selectedIcon: Icons.article_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '탐색',
+            icon: Icons.folder_outlined,
+            selectedIcon: Icons.folder_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '글쓰기',
+            icon: Icons.edit_note_rounded,
+            selectedIcon: Icons.edit_note_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '보관함',
+            icon: Icons.bookmarks_outlined,
+            selectedIcon: Icons.bookmarks_rounded,
+          ),
         ],
       ChoaService.work => const [
-          _ForuiSubTabItem(label: '요약', icon: FLucideIcons.layoutDashboard),
-          _ForuiSubTabItem(label: '일정·할일', icon: FLucideIcons.calendar),
-          _ForuiSubTabItem(label: '메일', icon: FLucideIcons.mail),
-          _ForuiSubTabItem(label: '드라이브', icon: FLucideIcons.folder),
-          _ForuiSubTabItem(label: '유튜브', icon: FLucideIcons.play),
-          _ForuiSubTabItem(label: '지도', icon: FLucideIcons.mapPin),
+          _MaterialSubTabItem(
+            label: '요약',
+            icon: Icons.dashboard_outlined,
+            selectedIcon: Icons.dashboard_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '일정·할일',
+            icon: Icons.event_note_outlined,
+            selectedIcon: Icons.event_note_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '메일',
+            icon: Icons.mail_outline_rounded,
+            selectedIcon: Icons.mail_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '드라이브',
+            icon: Icons.folder_outlined,
+            selectedIcon: Icons.folder_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '유튜브',
+            icon: Icons.play_circle_outline_rounded,
+            selectedIcon: Icons.play_circle_rounded,
+          ),
+          _MaterialSubTabItem(
+            label: '지도',
+            icon: Icons.location_on_outlined,
+            selectedIcon: Icons.location_on_rounded,
+          ),
         ],
       ChoaService.home || ChoaService.me => const [],
     };
@@ -392,8 +472,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final fTheme = context.theme;
-    final fColors = fTheme.colors;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final subTabs = _activeSubTabs();
     final initialChar = (widget.session.displayName.isNotEmpty
             ? widget.session.displayName[0]
@@ -407,129 +487,121 @@ class _MainShellScreenState extends State<MainShellScreen> {
         _handleBackPress();
       },
       child: Scaffold(
-        backgroundColor: fColors.background,
-        body: Column(
-          children: [
-            // Forui Header + Forui Top Sub-Tab Bar
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: fColors.background,
-                border: Border(
-                  bottom: BorderSide(color: fColors.border, width: 1),
+        appBar: AppBar(
+          key: const ValueKey<String>('choa_top_header'),
+          toolbarHeight: 52,
+          titleSpacing: 12,
+          title: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: Image.asset(
+                  'assets/images/choa_app_icon.png',
+                  width: 24,
+                  height: 24,
+                  fit: BoxFit.cover,
                 ),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FHeader(
-                    key: const ValueKey<String>('choa_top_header'),
-                    style: .delta(
-                      padding: .value(const EdgeInsets.fromLTRB(14, 8, 12, 8)),
-                    ),
-                    title: Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(7),
-                          child: Image.asset(
-                            'assets/images/choa_app_icon.png',
-                            width: 24,
-                            height: 24,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        Text(
-                          AppConfig.appTitle,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.25,
-                            color: fColors.foreground,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        FBadge(
-                          variant: .secondary,
-                          style: .delta(
-                            padding: .value(
-                              const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                            ),
-                            labelTextStyle: .value(
-                              TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: fColors.mutedForeground,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                          child: Text(AppConfig.appVersionLabel),
-                        ),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: FBadge(
-                            variant: .outline,
-                            style: .delta(
-                              padding: .value(
-                                const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                              ),
-                              labelTextStyle: .value(
-                                TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: fColors.primary,
-                                ),
-                              ),
-                            ),
-                            child: Text(
-                              _activeHostLabel(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    suffixes: [
-                      FButton.icon(
-                        key: const ValueKey<String>('choa_profile_btn'),
-                        variant: .outline,
-                        size: .sm,
-                        semanticsLabel: '계정 및 설정',
-                        onPress: _openProfileSheet,
-                        child: Text(
-                          initialChar,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: fColors.primary,
-                          ),
-                        ),
-                      ),
-                    ],
+              const SizedBox(width: 6),
+              Text(
+                AppConfig.appTitle,
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.25,
+                  color: cs.onSurface,
+                ),
+              ),
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: cs.secondaryContainer,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  AppConfig.appVersionLabel,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: cs.onSecondaryContainer,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
-                  if (subTabs.isNotEmpty)
-                    _ForuiTopSubTabBar(
-                      key: const ValueKey<String>('choa_top_sub_tabs'),
-                      items: subTabs,
-                      selectedIndex: _activeSubTabIndex(),
-                      onSelected: _selectSubTab,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    _activeHostLabel(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onPrimaryContainer,
                     ),
-                ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: IconButton.filledTonal(
+                key: const ValueKey<String>('choa_profile_btn'),
+                tooltip: '계정 및 설정',
+                onPressed: _openProfileSheet,
+                constraints: const BoxConstraints.tightFor(
+                  width: 34,
+                  height: 34,
+                ),
+                style: IconButton.styleFrom(
+                  backgroundColor: cs.primaryContainer,
+                  foregroundColor: cs.onPrimaryContainer,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: EdgeInsets.zero,
+                ),
+                icon: Text(
+                  initialChar,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: cs.onPrimaryContainer,
+                  ),
+                ),
               ),
             ),
-            Expanded(
-              child: IndexedStack(
-                index: _service.index,
-                children: [
+          ],
+          bottom: PreferredSize(
+            preferredSize: Size.fromHeight(subTabs.isNotEmpty ? 49 : 1),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (subTabs.isNotEmpty)
+                  _MaterialTopSubTabBar(
+                    key: const ValueKey<String>('choa_top_sub_tabs'),
+                    items: subTabs,
+                    selectedIndex: _activeSubTabIndex(),
+                    onSelected: _selectSubTab,
+                  ),
+                Divider(height: 1, thickness: 1, color: cs.outlineVariant),
+              ],
+            ),
+          ),
+        ),
+        body: IndexedStack(
+          index: _service.index,
+          children: [
             HomeTab(
               api: widget.api,
               isActive: _service == ChoaService.home,
@@ -770,209 +842,209 @@ class _MainShellScreenState extends State<MainShellScreen> {
               api: widget.api,
               isActive: _service == ChoaService.me,
             ),
-                ],
-              ),
-            ),
           ],
         ),
-        bottomNavigationBar: FBottomNavigationBar(
-          key: const ValueKey<String>('choa_bottom_nav'),
-          index: _service.index,
-          onChange: (idx) => _selectService(ChoaService.values[idx]),
-          safeAreaBottom: true,
-          style: .delta(
-            padding: .value(const EdgeInsets.fromLTRB(4, 6, 4, 4)),
-            decoration: .value(
-              BoxDecoration(
-                color: fColors.card,
-                border: Border(
-                  top: BorderSide(color: fColors.border, width: 1),
-                ),
-              ),
-            ),
-            itemStyle: .delta(
-              padding: .value(
-                const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-              ),
-              spacing: 3,
+        bottomNavigationBar: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: cs.outlineVariant, width: 1),
             ),
           ),
-          children: [
-            const FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.house, size: 20),
-              label: Text('홈'),
-            ),
-            const FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.trendingUp, size: 20),
-              label: Text('Stock'),
-            ),
-            FBottomNavigationBarItem(
-              icon: _finAlertCount > 0
-                  ? Badge.count(
-                      count: _finAlertCount,
-                      backgroundColor: _finHasExceededAlert
-                          ? const Color(0xFFDC2626)
-                          : const Color(0xFFD97706),
-                      child: const Icon(FLucideIcons.wallet, size: 20),
-                    )
-                  : const Icon(FLucideIcons.wallet, size: 20),
-              label: const Text('Fin'),
-            ),
-            const FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.bookOpen, size: 20),
-              label: Text('Doc'),
-            ),
-            const FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.briefcase, size: 20),
-              label: Text('Work'),
-            ),
-            const FBottomNavigationBarItem(
-              icon: Icon(FLucideIcons.heartPulse, size: 20),
-              label: Text('Me'),
-            ),
-          ],
+          child: NavigationBar(
+            key: const ValueKey<String>('choa_bottom_nav'),
+            selectedIndex: _service.index,
+            onDestinationSelected: (idx) =>
+                _selectService(ChoaService.values[idx]),
+            destinations: [
+              const NavigationDestination(
+                icon: Icon(Icons.home_outlined),
+                selectedIcon: Icon(Icons.home_rounded),
+                label: '홈',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.candlestick_chart_outlined),
+                selectedIcon: Icon(Icons.candlestick_chart_rounded),
+                label: 'Stock',
+              ),
+              NavigationDestination(
+                icon: _finAlertCount > 0
+                    ? Badge.count(
+                        count: _finAlertCount,
+                        backgroundColor: _finHasExceededAlert
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFFD97706),
+                        child: const Icon(
+                          Icons.account_balance_wallet_outlined,
+                        ),
+                      )
+                    : const Icon(Icons.account_balance_wallet_outlined),
+                selectedIcon: _finAlertCount > 0
+                    ? Badge.count(
+                        count: _finAlertCount,
+                        backgroundColor: _finHasExceededAlert
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFFD97706),
+                        child: const Icon(
+                          Icons.account_balance_wallet_rounded,
+                        ),
+                      )
+                    : const Icon(Icons.account_balance_wallet_rounded),
+                label: 'Fin',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.menu_book_outlined),
+                selectedIcon: Icon(Icons.menu_book_rounded),
+                label: 'Doc',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.work_outline_rounded),
+                selectedIcon: Icon(Icons.work_rounded),
+                label: 'Work',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.favorite_border_rounded),
+                selectedIcon: Icon(Icons.favorite_rounded),
+                label: 'Me',
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _ForuiSubTabItem {
-  const _ForuiSubTabItem({
+class _MaterialSubTabItem {
+  const _MaterialSubTabItem({
     required this.label,
     required this.icon,
+    required this.selectedIcon,
     this.badgeCount = 0,
     this.badgeIsCritical = false,
   });
 
   final String label;
   final IconData icon;
+  final IconData selectedIcon;
   final int badgeCount;
   final bool badgeIsCritical;
 }
 
-/// Forui / shadcn-style top segmented sub-tab bar positioned under FHeader.
-class _ForuiTopSubTabBar extends StatelessWidget {
-  const _ForuiTopSubTabBar({
+/// Material 3 tonal pill sub-tab bar displayed under the AppBar for multi-tab services.
+class _MaterialTopSubTabBar extends StatelessWidget {
+  const _MaterialTopSubTabBar({
     super.key,
     required this.items,
     required this.selectedIndex,
     required this.onSelected,
   });
 
-  final List<_ForuiSubTabItem> items;
+  final List<_MaterialSubTabItem> items;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    final fColors = context.theme.colors;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      child: Container(
-        height: 40,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: fColors.muted,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: fColors.border, width: 1),
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (var i = 0; i < items.length; i++) ...[
-                if (i > 0) const SizedBox(width: 2),
-                _ForuiSubTabPill(
-                  item: items[i],
-                  selected: i == selectedIndex,
-                  onTap: () => onSelected(i),
-                ),
-              ],
+    return SizedBox(
+      height: 48,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        child: Row(
+          children: [
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              _MaterialSubTabChip(
+                item: items[i],
+                selected: i == selectedIndex,
+                onTap: () => onSelected(i),
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _ForuiSubTabPill extends StatelessWidget {
-  const _ForuiSubTabPill({
+class _MaterialSubTabChip extends StatelessWidget {
+  const _MaterialSubTabChip({
     required this.item,
     required this.selected,
     required this.onTap,
   });
 
-  final _ForuiSubTabItem item;
+  final _MaterialSubTabItem item;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final fColors = context.theme.colors;
+    final cs = Theme.of(context).colorScheme;
     final badgeColor = item.badgeIsCritical
         ? const Color(0xFFDC2626)
         : const Color(0xFFD97706);
 
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? fColors.card : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: selected ? fColors.border : Colors.transparent,
-            width: 1,
-          ),
+    return Material(
+      color: selected ? cs.primaryContainer : cs.surfaceContainer,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(999),
+        side: BorderSide(
+          color: selected
+              ? cs.primary.withValues(alpha: 0.35)
+              : cs.outlineVariant,
+          width: 1,
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              item.icon,
-              size: 14.5,
-              color: selected ? fColors.primary : fColors.mutedForeground,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              item.label,
-              maxLines: 1,
-              softWrap: false,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                color: selected ? fColors.foreground : fColors.mutedForeground,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                selected ? item.selectedIcon : item.icon,
+                size: 16,
+                color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant,
               ),
-            ),
-            if (item.badgeCount > 0) ...[
-              const SizedBox(width: 4),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 5,
-                  vertical: 1,
+              const SizedBox(width: 5),
+              Text(
+                item.label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant,
                 ),
-                decoration: BoxDecoration(
-                  color: badgeColor,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  item.badgeCount > 9 ? '9+' : '${item.badgeCount}',
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    height: 1.1,
-                    fontFeatures: [FontFeature.tabularFigures()],
+              ),
+              if (item.badgeCount > 0) ...[
+                const SizedBox(width: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    item.badgeCount > 9 ? '9+' : '${item.badgeCount}',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      height: 1.1,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

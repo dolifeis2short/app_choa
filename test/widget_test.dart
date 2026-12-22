@@ -17,7 +17,6 @@ import 'package:app_choa/services/health_connect_bridge.dart';
 import 'package:app_choa/theme/app_theme.dart';
 import 'package:app_choa/widgets/candlestick_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -887,11 +886,11 @@ void main() {
 
     expect(find.text('choa.info'), findsOneWidget);
     expect(find.text(AppConfig.appVersionLabel), findsOneWidget);
-    expect(find.widgetWithText(FButton, '로그인'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
     await tester.enterText(find.byType(TextFormField).at(1), 'secret');
-    await tester.tap(find.widgetWithText(FButton, '로그인'));
+    await tester.tap(find.widgetWithText(FilledButton, '로그인'));
     await tester.pumpAndSettle();
 
     // Verify central auth & agent status went to choa.info
@@ -902,7 +901,8 @@ void main() {
     final bottomNav = find.byKey(const ValueKey<String>('choa_bottom_nav'));
     final topSubTabs = find.byKey(const ValueKey<String>('choa_top_sub_tabs'));
 
-    // First screen after login shows current appVersionLabel in Forui FHeader + FBottomNavigationBar + pure Gemini AI chat
+    // First screen after login shows current appVersionLabel in Material 3 AppBar + NavigationBar + pure Gemini AI chat
+    expect(find.byType(AppBar), findsOneWidget);
     expect(
       find.descendant(
         of: topHeader,
@@ -910,7 +910,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.byType(FBottomNavigationBar), findsOneWidget);
+    expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
     expect(find.text('서비스 바로가기'), findsNothing);
     expect(topSubTabs, findsNothing);
@@ -1317,7 +1317,7 @@ void main() {
     expect(find.text('오늘 서울은 맑고 3도입니다. 따뜻하게 입으세요!'), findsOneWidget);
     expect(topSubTabs, findsNothing);
 
-    // Open Forui profile sheet -> switch to Dark Mode -> verify FTheme switches to dark cleanly on 360dp S24
+    // Open Material 3 profile sheet -> switch to Dark Mode -> verify Theme switches to dark cleanly on 360dp S24
     await tester.tap(find.byKey(const ValueKey<String>('choa_profile_btn')));
     await tester.pumpAndSettle();
     expect(find.text('화면 테마'), findsOneWidget);
@@ -1326,7 +1326,7 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
     final darkElement = tester.element(bottomNav);
-    expect(FTheme.of(darkElement).colors.brightness, Brightness.dark);
+    expect(Theme.of(darkElement).brightness, Brightness.dark);
   });
 
   testWidgets('CandlestickChart renders candles without errors', (
@@ -3215,10 +3215,6 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
-          builder: (context, child) => FTheme(
-            data: AppTheme.foruiLight(),
-            child: child ?? const SizedBox.shrink(),
-          ),
           home: Scaffold(
             body: MeHomeTab(
               api: api,
@@ -3369,10 +3365,6 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
-          builder: (context, child) => FTheme(
-            data: AppTheme.foruiLight(),
-            child: child ?? const SizedBox.shrink(),
-          ),
           home: Scaffold(
             body: MeHomeTab(
               api: api,

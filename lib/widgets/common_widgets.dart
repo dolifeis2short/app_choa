@@ -1,12 +1,12 @@
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/choa_models.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
-/// Standard Forui card container used across Home / Stock / Fin / Doc / Work / Me
-/// so every service shares identical surface color, border, and padding in Light & Dark mode.
+/// Standard Material 3 elevated/outlined card container used across
+/// Home / Stock / Fin / Doc / Work / Me so every service shares identical
+/// bright surface, crisp outline, and consistent padding in Light & Dark mode.
 class ChoaSectionCard extends StatelessWidget {
   const ChoaSectionCard({
     super.key,
@@ -21,21 +21,18 @@ class ChoaSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fColors = context.theme.colors;
-    return FCard(
-      style: borderColor != null
-          ? .delta(
-              decoration: .value(
-                ShapeDecoration(
-                  color: fColors.card,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
-                    side: BorderSide(color: borderColor!, width: 1),
-                  ),
-                ),
-              ),
-            )
-          : const .context(),
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Card(
+      elevation: isDark ? 0 : 1,
+      shadowColor: cs.primary.withValues(alpha: 0.08),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
+        side: BorderSide(
+          color: borderColor ?? cs.outlineVariant,
+          width: 1,
+        ),
+      ),
       child: Padding(
         padding: padding,
         child: child,
@@ -44,7 +41,7 @@ class ChoaSectionCard extends StatelessWidget {
   }
 }
 
-/// Consistent section header row with optional leading icon, count badge, and trailing action.
+/// Consistent Material 3 section header row with optional leading icon, count badge, and trailing action.
 class ChoaSectionHeader extends StatelessWidget {
   const ChoaSectionHeader({
     super.key,
@@ -62,12 +59,21 @@ class ChoaSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final fColors = context.theme.colors;
+    final cs = theme.colorScheme;
     return Row(
       children: [
         if (icon != null) ...[
-          Icon(icon, size: 17, color: fColors.primary),
-          const SizedBox(width: 6),
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: cs.primaryContainer,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 15, color: cs.onPrimaryContainer),
+          ),
+          const SizedBox(width: 8),
         ],
         Expanded(
           child: Row(
@@ -82,25 +88,24 @@ class ChoaSectionHeader extends StatelessWidget {
               ),
               if (badgeText != null && badgeText!.isNotEmpty) ...[
                 const SizedBox(width: 6),
-                FBadge(
-                  variant: .secondary,
-                  style: .delta(
-                    padding: .value(
-                      const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                    ),
-                    labelTextStyle: .value(
-                      TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: fColors.secondaryForeground,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.secondaryContainer,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badgeText!,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSecondaryContainer,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                  child: Text(badgeText!),
                 ),
               ],
             ],
@@ -112,7 +117,7 @@ class ChoaSectionHeader extends StatelessWidget {
   }
 }
 
-/// Consistent Forui status badge pill across all service tabs.
+/// Consistent Material 3 tonal status pill badge across all service tabs.
 class ChoaStatusPill extends StatelessWidget {
   const ChoaStatusPill({
     super.key,
@@ -125,28 +130,22 @@ class ChoaStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FBadge(
-      variant: .secondary,
-      style: .delta(
-        decoration: .value(
-          BoxDecoration(
-            color: color.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(999),
-          ),
-        ),
-        padding: .value(const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
-        labelTextStyle: .value(
-          TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w800,
-            color: color,
-          ),
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.25), width: 1),
       ),
       child: Text(
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
       ),
     );
   }
@@ -157,23 +156,14 @@ class LiveBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FBadge(
-      variant: .secondary,
-      style: .delta(
-        decoration: .value(
-          BoxDecoration(
-            color: ChoaColors.liveGreen.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(999),
-          ),
-        ),
-        padding: .value(const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
-        labelTextStyle: .value(
-          const TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w800,
-            color: ChoaColors.liveGreen,
-            letterSpacing: 0.4,
-          ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: ChoaColors.liveGreen.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: ChoaColors.liveGreen.withValues(alpha: 0.3),
+          width: 1,
         ),
       ),
       child: const Row(
@@ -181,7 +171,15 @@ class LiveBadge extends StatelessWidget {
         children: [
           Icon(Icons.circle, size: 7, color: ChoaColors.liveGreen),
           SizedBox(width: 4),
-          Text('LIVE'),
+          Text(
+            'LIVE',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: ChoaColors.liveGreen,
+              letterSpacing: 0.4,
+            ),
+          ),
         ],
       ),
     );
@@ -257,7 +255,7 @@ class EtfCategoryPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: ChoaColors.etfBadgeBg(category, brightness),
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
         badgeText(category),
@@ -271,6 +269,7 @@ class EtfCategoryPill extends StatelessWidget {
   }
 }
 
+/// Material 3 tonal alert banner used across Login / Work / Me / Stock / Fin / Doc.
 class StatusBanner extends StatelessWidget {
   const StatusBanner({
     super.key,
@@ -283,22 +282,47 @@ class StatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FAlert(
-      variant: isError ? .destructive : .primary,
-      icon: Icon(isError ? FLucideIcons.circleAlert : FLucideIcons.info),
-      title: Text(
-        message,
-        style: const TextStyle(
-          fontSize: 13.5,
-          fontWeight: FontWeight.w600,
-          height: 1.4,
-        ),
+    final cs = Theme.of(context).colorScheme;
+    final bg = isError ? cs.errorContainer : cs.primaryContainer;
+    final fg = isError ? cs.onErrorContainer : cs.onPrimaryContainer;
+    final border = isError
+        ? cs.error.withValues(alpha: 0.3)
+        : cs.primary.withValues(alpha: 0.25);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border, width: 1),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isError ? Icons.error_outline_rounded : Icons.info_outline_rounded,
+            size: 19,
+            color: fg,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                height: 1.4,
+                color: fg,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// Forui-styled bottom sheet showing account profile, session info, theme switch, and logout.
+/// Material 3 bottom sheet showing account profile, session info, theme switch, and logout.
 class ProfileBottomSheet extends StatelessWidget {
   const ProfileBottomSheet({
     super.key,
@@ -318,48 +342,40 @@ class ProfileBottomSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final fColors = context.theme.colors;
+    final cs = theme.colorScheme;
 
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 22),
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Center(
               child: Container(
-                width: 36,
+                width: 38,
                 height: 4,
-                margin: const EdgeInsets.only(bottom: 14),
+                margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
-                  color: fColors.border,
+                  color: cs.outlineVariant,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
             Row(
               children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: fColors.primary.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: fColors.primary.withValues(alpha: 0.35),
-                    ),
-                  ),
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: cs.primaryContainer,
+                  foregroundColor: cs.onPrimaryContainer,
                   child: Text(
                     (session.displayName.isNotEmpty
                             ? session.displayName[0]
                             : 'C')
                         .toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 16,
+                    style: const TextStyle(
+                      fontSize: 17,
                       fontWeight: FontWeight.w800,
-                      color: fColors.primary,
                     ),
                   ),
                 ),
@@ -375,7 +391,7 @@ class ProfileBottomSheet extends StatelessWidget {
                       Text(
                         '@${session.username} · choa.info (공용 SSO)',
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: fColors.mutedForeground,
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -384,30 +400,33 @@ class ProfileBottomSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            FCard(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '세션 만료 시각: ${formatDateTimeShort(profile?.sessionExpiresAt ?? session.expiresAt)}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: fColors.mutedForeground,
-                      ),
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainer,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: cs.outlineVariant),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '세션 만료 시각: ${formatDateTimeShort(profile?.sessionExpiresAt ?? session.expiresAt)}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
                     ),
-                    if ((profile?.tokenPreview ?? session.tokenPreview) != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          '세션 토큰: ${profile?.tokenPreview ?? session.tokenPreview}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: fColors.mutedForeground,
-                          ),
+                  ),
+                  if ((profile?.tokenPreview ?? session.tokenPreview) != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        '세션 토큰: ${profile?.tokenPreview ?? session.tokenPreview}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(height: 16),
@@ -421,17 +440,17 @@ class ProfileBottomSheet extends StatelessWidget {
                 ButtonSegment(
                   value: ThemeMode.system,
                   label: Text('시스템'),
-                  icon: Icon(FLucideIcons.monitor, size: 15),
+                  icon: Icon(Icons.brightness_auto_rounded, size: 16),
                 ),
                 ButtonSegment(
                   value: ThemeMode.light,
                   label: Text('라이트'),
-                  icon: Icon(FLucideIcons.sun, size: 15),
+                  icon: Icon(Icons.light_mode_rounded, size: 16),
                 ),
                 ButtonSegment(
                   value: ThemeMode.dark,
                   label: Text('다크'),
-                  icon: Icon(FLucideIcons.moon, size: 15),
+                  icon: Icon(Icons.dark_mode_rounded, size: 16),
                 ),
               ],
               selected: {themeMode},
@@ -440,16 +459,20 @@ class ProfileBottomSheet extends StatelessWidget {
               },
             ),
             const SizedBox(height: 16),
-            const FDivider(style: .delta(padding: .value(EdgeInsets.zero))),
+            const Divider(height: 1),
             const SizedBox(height: 14),
-            FButton(
-              variant: .destructive,
-              prefix: const Icon(FLucideIcons.logOut, size: 16),
-              onPress: () {
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                backgroundColor: cs.errorContainer,
+                foregroundColor: cs.onErrorContainer,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              icon: const Icon(Icons.logout_rounded, size: 18),
+              onPressed: () {
                 Navigator.of(context).pop();
                 onLogout();
               },
-              child: const Text('로그아웃'),
+              label: const Text('로그아웃'),
             ),
           ],
         ),

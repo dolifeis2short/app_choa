@@ -1,4 +1,3 @@
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -110,18 +109,9 @@ class _ChoaAppState extends State<ChoaApp> {
     return MaterialApp(
       title: AppConfig.appTitle,
       debugShowCheckedModeBanner: false,
-      localizationsDelegates: FLocalizations.localizationsDelegates,
-      supportedLocales: FLocalizations.supportedLocales,
       themeMode: _themeMode,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      builder: (context, child) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        return FTheme(
-          data: isDark ? AppTheme.foruiDark() : AppTheme.foruiLight(),
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
       home: _checkingSession
           ? const _SplashView()
           : _session != null
