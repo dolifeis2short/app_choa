@@ -16,6 +16,7 @@ import 'package:app_choa/services/doc_share_bridge.dart';
 import 'package:app_choa/services/health_connect_bridge.dart';
 import 'package:app_choa/theme/app_theme.dart';
 import 'package:app_choa/widgets/candlestick_chart.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -2932,7 +2933,25 @@ void main() {
       expect(find.text('AI 에이전트 정리'), findsOneWidget);
       expect(find.text('Doc 저장'), findsOneWidget);
 
-      // Switch to Tab 5 (지도)
+      // Switch to Tab 5 (지도) with mocked GPS coordinates
+      const locationChannel = MethodChannel('choa.info/location');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(locationChannel, (call) async {
+            if (call.method == 'getCurrentLocation') {
+              return <String, dynamic>{
+                'ok': true,
+                'lat': 37.3947,
+                'lng': 127.1112,
+                'accuracy': 12.0,
+              };
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(locationChannel, null),
+      );
+
       final mapsSubTab = find.descendant(
         of: topSubTabs,
         matching: find.text('지도'),
@@ -2940,7 +2959,18 @@ void main() {
       await tester.ensureVisible(mapsSubTab);
       await tester.tap(mapsSubTab);
       await tester.pumpAndSettle();
-      expect(find.text('Google Maps · 장소 & 이동시간'), findsOneWidget);
+      expect(find.text('Google 지도'), findsOneWidget);
+      expect(find.textContaining('현재 위치 (37.3947, 127.1112)'), findsAtLeastNWidgets(1));
+      await tester.scrollUntilVisible(
+        find.text('📍 판교역'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const ValueKey<String>('work_maps_list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       expect(find.text('📍 판교역'), findsOneWidget);
     },
   );

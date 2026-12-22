@@ -1,11 +1,18 @@
 package info.choa.app_choa
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -13,6 +20,8 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Base64
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.health.connect.client.PermissionController
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -31,18 +40,21 @@ class MainActivity : FlutterFragmentActivity() {
         private const val CARD_NOTIF_CHANNEL = "choa.info/card_notifications"
         private const val SHARE_CHANNEL = "choa.info/share"
         private const val HEALTH_CONNECT_CHANNEL = "choa.info/health_connect"
+        private const val LOCATION_CHANNEL = "choa.info/location"
         private const val REQ_CODE_SPEECH = 4091
         private const val MAX_SHARED_IMAGE_BYTES = 8 * 1024 * 1024
     }
 
     private var pendingSpeechResult: MethodChannel.Result? = null
     private var pendingHealthPermissionResult: MethodChannel.Result? = null
+    private var pendingLocationResult: MethodChannel.Result? = null
     private var shareChannel: MethodChannel? = null
     private var pendingSharePayload: Map<String, Any?>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var healthPermissionLauncher: ActivityResultLauncher<Set<String>>? = null
+    private var locationPermissionLauncher: ActivityResultLauncher<Array<String>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,6 +70,32 @@ class MainActivity : FlutterFragmentActivity() {
                             HealthConnectManager.getStatusMap(applicationContext)
                         }
                         callback.success(status)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        locationPermissionLauncher = try {
+            registerForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { grants ->
+                val callback = pendingLocationResult
+                pendingLocationResult = null
+                if (callback != null) {
+                    val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                        grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+                        hasLocationPermission()
+                    if (granted) {
+                        fetchDeviceLocation(callback)
+                    } else {
+                        callback.success(
+                            mapOf(
+                                "ok" to false,
+                                "denied" to true,
+                                "message" to "위치 권한이 거부되어 기본 위치 지도를 표시합니다.",
+                            )
+                        )
                     }
                 }
             }
@@ -287,6 +325,145 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LOCATION_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getCurrentLocation" -> {
+                        if (hasLocationPermission()) {
+                            fetchDeviceLocation(result)
+                        } else {
+                            val launcher = locationPermissionLauncher
+                            if (launcher == null || pendingLocationResult != null) {
+                                result.success(
+                                    mapOf(
+                                        "ok" to false,
+                                        "denied" to true,
+                                        "message" to "위치 권한을 요청할 수 없어 기본 위치 지도를 표시합니다.",
+                                    )
+                                )
+                            } else {
+                                pendingLocationResult = result
+                                launcher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun fetchDeviceLocation(result: MethodChannel.Result) {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm == null) {
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "message" to "위치 서비스를 사용할 수 없습니다.",
+                )
+            )
+            return
+        }
+
+        fun bestLastKnown(): Location? {
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER,
+            )
+            var best: Location? = null
+            for (provider in providers) {
+                val loc = try {
+                    lm.getLastKnownLocation(provider)
+                } catch (_: Exception) {
+                    null
+                }
+                if (loc != null) {
+                    if (best == null || loc.time > best.time) {
+                        best = loc
+                    }
+                }
+            }
+            return best
+        }
+
+        fun deliver(loc: Location?) {
+            if (loc != null) {
+                result.success(
+                    mapOf(
+                        "ok" to true,
+                        "lat" to loc.latitude,
+                        "lng" to loc.longitude,
+                        "accuracy" to loc.accuracy.toDouble(),
+                    )
+                )
+            } else {
+                result.success(
+                    mapOf(
+                        "ok" to false,
+                        "message" to "현재 GPS 위치를 가져오지 못해 기본 위치 지도를 표시합니다.",
+                    )
+                )
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val provider = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) -> LocationManager.FUSED_PROVIDER
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                else -> null
+            }
+            if (provider != null) {
+                val signal = CancellationSignal()
+                var replied = false
+                val timeoutRunnable = Runnable {
+                    if (!replied) {
+                        replied = true
+                        signal.cancel()
+                        deliver(bestLastKnown())
+                    }
+                }
+                mainHandler.postDelayed(timeoutRunnable, 5000L)
+                try {
+                    lm.getCurrentLocation(provider, signal, mainExecutor) { loc ->
+                        if (!replied) {
+                            replied = true
+                            mainHandler.removeCallbacks(timeoutRunnable)
+                            deliver(loc ?: bestLastKnown())
+                        }
+                    }
+                    return
+                } catch (_: Exception) {
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (!replied) {
+                        replied = true
+                        deliver(bestLastKnown())
+                    }
+                    return
+                }
+            }
+        }
+        deliver(bestLastKnown())
     }
 
     private fun handleIncomingShareIntent(intent: Intent?, notifyFlutter: Boolean) {

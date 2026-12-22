@@ -1,5 +1,8 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/choa_api_client.dart';
 import '../theme/app_theme.dart';
@@ -1428,7 +1431,7 @@ class _WorkYouTubeTabState extends State<WorkYouTubeTab> {
 }
 
 // =============================================================================
-// Tab 5: 지도 (Google Maps Places & Routes)
+// Tab 5: 지도 (Google Maps — 현재 내 위치 지도)
 // =============================================================================
 class WorkMapsTab extends StatefulWidget {
   const WorkMapsTab({
@@ -1449,29 +1452,49 @@ class WorkMapsTab extends StatefulWidget {
 }
 
 class _WorkMapsTabState extends State<WorkMapsTab> {
-  final _originCtrl = TextEditingController();
-  final _destCtrl = TextEditingController();
-  String _travelMode = 'TRANSIT';
+  static const MethodChannel _locationChannel = MethodChannel(
+    'choa.info/location',
+  );
+  static const String _prefLatKey = 'work_maps_last_lat';
+  static const String _prefLngKey = 'work_maps_last_lng';
+  static const double _defaultLat = 37.5665;
+  static const double _defaultLng = 126.9780;
+
+  final _searchCtrl = TextEditingController();
+  WebViewController? _webController;
+  String? _loadedEmbedUrl;
+
+  bool _initialized = false;
+  bool _locating = false;
   bool _searching = false;
   bool _loadedQuickLocations = false;
+  String _mapType = 'm'; // m: 일반, k: 위성
+  int _zoom = 15;
+
+  double? _myLat;
+  double? _myLng;
+  double? _focusLat = _defaultLat;
+  double? _focusLng = _defaultLng;
+  String _focusQuery = '';
+  String _locationLabel = '서울 (기본 위치)';
+  String? _geoNotice;
+
   List<String> _calendarLocations = const [];
-  Map<String, dynamic>? _routeResult;
   List<Map<String, dynamic>> _places = const [];
-  String? _error;
+  int _selectedPlaceIdx = -1;
 
   @override
   void initState() {
     super.initState();
     _applyPrefillIfAny();
     if (widget.isActive) {
-      _loadCalendarLocations();
+      _activateTab();
     }
   }
 
   @override
   void dispose() {
-    _originCtrl.dispose();
-    _destCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -1482,19 +1505,188 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
         widget.prefillDestination != oldWidget.prefillDestination) {
       _applyPrefillIfAny();
     }
-    if (widget.isActive && !oldWidget.isActive && !_loadedQuickLocations) {
+    if (widget.isActive && !oldWidget.isActive) {
+      _activateTab();
+    }
+  }
+
+  void _activateTab() {
+    if (!_loadedQuickLocations) {
       _loadCalendarLocations();
+    }
+    if (!_initialized) {
+      _initialized = true;
+      _bootstrapMap();
     }
   }
 
   void _applyPrefillIfAny() {
     final dest = widget.prefillDestination?.trim();
     if (dest != null && dest.isNotEmpty) {
-      _destCtrl.text = dest;
+      _searchCtrl.text = dest;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         widget.onPrefillConsumed?.call();
         if (mounted) _search();
       });
+    }
+  }
+
+  Future<void> _bootstrapMap() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedLat = prefs.getDouble(_prefLatKey);
+      final savedLng = prefs.getDouble(_prefLngKey);
+      if (savedLat != null && savedLng != null && mounted) {
+        setState(() {
+          _myLat = savedLat;
+          _myLng = savedLng;
+          if (_focusQuery.isEmpty) {
+            _focusLat = savedLat;
+            _focusLng = savedLng;
+            _zoom = 16;
+            _locationLabel =
+                '최근 내 위치 (${savedLat.toStringAsFixed(4)}, ${savedLng.toStringAsFixed(4)})';
+          }
+        });
+      }
+    } catch (_) {}
+
+    _syncWebView();
+    if (_focusQuery.isEmpty) {
+      await _requestMyLocation();
+    }
+  }
+
+  String _buildEmbedUrl() {
+    final params = <String, String>{
+      'hl': 'ko',
+      'z': '$_zoom',
+      't': _mapType == 'k' ? 'k' : 'm',
+      'output': 'embed',
+    };
+    if (_focusLat != null && _focusLng != null) {
+      final coord =
+          '${_focusLat!.toStringAsFixed(6)},${_focusLng!.toStringAsFixed(6)}';
+      params['q'] = _focusQuery.isNotEmpty ? '$_focusQuery @$coord' : coord;
+      params['ll'] = coord;
+    } else if (_focusQuery.isNotEmpty) {
+      params['q'] = _focusQuery;
+    } else {
+      final coord = '$_defaultLat,$_defaultLng';
+      params['q'] = coord;
+      params['ll'] = coord;
+    }
+    return Uri.https('maps.google.com', '/maps', params).toString();
+  }
+
+  String _buildExternalMapUrl() {
+    if (_focusQuery.isNotEmpty) {
+      return Uri.https('www.google.com', '/maps/search/', {
+        'api': '1',
+        'query': _focusQuery,
+      }).toString();
+    }
+    final lat = _focusLat ?? _defaultLat;
+    final lng = _focusLng ?? _defaultLng;
+    return Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}',
+    }).toString();
+  }
+
+  String _buildDirectionsUrl(String destination) {
+    final params = <String, String>{
+      'api': '1',
+      'destination': destination,
+    };
+    if (_myLat != null && _myLng != null) {
+      params['origin'] =
+          '${_myLat!.toStringAsFixed(6)},${_myLng!.toStringAsFixed(6)}';
+    }
+    return Uri.https('www.google.com', '/maps/dir/', params).toString();
+  }
+
+  void _syncWebView() {
+    if (WebViewPlatform.instance == null) return;
+    final url = _buildEmbedUrl();
+    if (_webController == null) {
+      final ctrl = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setBackgroundColor(const Color(0x00000000))
+        ..setNavigationDelegate(
+          NavigationDelegate(
+            onNavigationRequest: (req) {
+              final u = req.url;
+              if (u.startsWith('https://maps.google.com/') ||
+                  u.startsWith('https://www.google.com/maps') ||
+                  u.startsWith('https://maps.gstatic.com/')) {
+                return NavigationDecision.navigate;
+              }
+              return NavigationDecision.prevent;
+            },
+          ),
+        );
+      _webController = ctrl;
+    }
+    if (_loadedEmbedUrl != url) {
+      _loadedEmbedUrl = url;
+      _webController!.loadRequest(Uri.parse(url));
+    }
+  }
+
+  Future<void> _requestMyLocation() async {
+    if (_locating) return;
+    setState(() {
+      _locating = true;
+      _geoNotice = null;
+    });
+    try {
+      final raw = await _locationChannel
+          .invokeMethod<dynamic>('getCurrentLocation')
+          .timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+      final res = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : const <String, dynamic>{};
+      final lat = (res['lat'] as num?)?.toDouble();
+      final lng = (res['lng'] as num?)?.toDouble();
+      if (res['ok'] == true && lat != null && lng != null) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setDouble(_prefLatKey, lat);
+          await prefs.setDouble(_prefLngKey, lng);
+        } catch (_) {}
+        setState(() {
+          _myLat = lat;
+          _myLng = lng;
+          _focusLat = lat;
+          _focusLng = lng;
+          _focusQuery = '';
+          _zoom = 16;
+          _searchCtrl.clear();
+          _places = const [];
+          _selectedPlaceIdx = -1;
+          _locationLabel =
+              '현재 위치 (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})';
+          _geoNotice = null;
+          _locating = false;
+        });
+        _syncWebView();
+      } else {
+        setState(() {
+          _geoNotice = (res['message'] as String?) ??
+              '현재 위치를 확인하지 못해 기본 위치 지도를 표시합니다.';
+          _locating = false;
+        });
+        _syncWebView();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _geoNotice = '위치 권한을 확인한 뒤 "내 위치" 버튼을 눌러주세요.';
+        _locating = false;
+      });
+      _syncWebView();
     }
   }
 
@@ -1512,43 +1704,66 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
         }
         setState(() => _calendarLocations = locs.take(8).toList());
       }
-    } catch (_) {
-      // ignore quick-chip preload failure
-    }
+    } catch (_) {}
   }
 
   Future<void> _search() async {
-    final dest = _destCtrl.text.trim();
-    if (dest.isEmpty || _searching) return;
+    final query = _searchCtrl.text.trim();
+    if (query.isEmpty) {
+      if (_myLat != null && _myLng != null) {
+        setState(() {
+          _focusLat = _myLat;
+          _focusLng = _myLng;
+          _focusQuery = '';
+          _zoom = 16;
+          _places = const [];
+          _selectedPlaceIdx = -1;
+          _locationLabel =
+              '현재 위치 (${_myLat!.toStringAsFixed(4)}, ${_myLng!.toStringAsFixed(4)})';
+        });
+        _syncWebView();
+      }
+      return;
+    }
+    if (_searching) return;
+
     setState(() {
       _searching = true;
-      _error = null;
+      _focusLat = null;
+      _focusLng = null;
+      _focusQuery = query;
+      _zoom = 15;
+      _selectedPlaceIdx = -1;
+      _locationLabel = query;
     });
+    _syncWebView();
+
     try {
-      final results = await Future.wait([
-        widget.api.searchWorkMapsPlaces(dest),
-        widget.api.computeWorkMapsRoute(
-          destination: dest,
-          origin: _originCtrl.text.trim(),
-          mode: _travelMode,
-        ),
-      ]);
+      final placeData = await widget.api.searchWorkMapsPlaces(query);
       if (!mounted) return;
-      final placeData = results[0];
-      final routeData = results[1];
+      final places = ((placeData['places'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
       setState(() {
-        _places = ((placeData['places'] as List<dynamic>?) ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .toList();
-        _routeResult = routeData;
+        _places = places;
+        if (places.isNotEmpty) {
+          final first = places.first;
+          _selectedPlaceIdx = 0;
+          final lat = (first['lat'] as num?)?.toDouble();
+          final lng = (first['lng'] as num?)?.toDouble();
+          if (lat != null && lng != null) {
+            _focusLat = lat;
+            _focusLng = lng;
+            _zoom = 16;
+          }
+          _locationLabel = (first['name'] as String?) ?? query;
+        }
         _searching = false;
       });
-    } catch (e) {
+      _syncWebView();
+    } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _error = 'Google Maps 조회 실패: $e';
-        _searching = false;
-      });
+      setState(() => _searching = false);
     }
   }
 
@@ -1558,6 +1773,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
     final cs = theme.colorScheme;
 
     return ListView(
+      key: const ValueKey<String>('work_maps_list'),
       padding: ChoaLayout.pagePadding,
       children: [
         Row(
@@ -1565,233 +1781,289 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
             const Icon(Icons.map_outlined, size: 20, color: _kWorkAccent),
             const SizedBox(width: 6),
             Expanded(
-              child: Text(
-                'Google Maps · 장소 & 이동시간',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Google 지도',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    _locating ? '현재 위치 확인 중...' : _locationLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
+            ),
+            IconButton(
+              tooltip: '내 위치로 이동',
+              onPressed: _locating ? null : _requestMyLocation,
+              icon: _locating
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.my_location_rounded, size: 20),
+            ),
+            IconButton(
+              tooltip: 'Google 지도 앱에서 열기',
+              onPressed: () => _openExternalUrl(_buildExternalMapUrl()),
+              icon: const Icon(Icons.open_in_new_rounded, size: 19),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: cs.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
-            border: Border.all(
-              color: cs.outlineVariant.withValues(alpha: 0.55),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: _originCtrl,
-                decoration: const InputDecoration(
-                  labelText: '출발지 (비워두면 기본 출발지)',
-                  hintText: '예: 서울역',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _destCtrl,
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _searchCtrl,
                 textInputAction: TextInputAction.search,
                 onSubmitted: (_) => _search(),
-                decoration: const InputDecoration(
-                  labelText: '목적지 / 장소',
-                  hintText: '예: 판교역, 강남역 스타벅스',
+                decoration: InputDecoration(
+                  hintText: '장소·주소 검색 (예: 강남역, 스타벅스)',
                   isDense: true,
-                  border: OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  suffixIcon: _searchCtrl.text.isNotEmpty ||
+                          _focusQuery.isNotEmpty
+                      ? IconButton(
+                          tooltip: '내 위치로 복귀',
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            _search();
+                          },
+                        )
+                      : null,
+                  border: const OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final m in const [
-                    (id: 'TRANSIT', label: '대중교통'),
-                    (id: 'DRIVE', label: '자동차'),
-                    (id: 'WALK', label: '도보'),
-                  ])
-                    ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text(m.label, style: const TextStyle(fontSize: 12)),
-                      selected: _travelMode == m.id,
-                      onSelected: (sel) {
-                        if (sel) setState(() => _travelMode = m.id);
-                      },
-                    ),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _kWorkAccent,
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: _searching ? null : _search,
-                    icon: const Icon(Icons.directions_rounded, size: 16),
-                    label: Text(_searching ? '조회 중...' : '길찾기'),
-                  ),
-                ],
-              ),
-              if (_calendarLocations.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  '이번 달 일정 장소 빠른 선택',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    for (final loc in _calendarLocations)
-                      ActionChip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text(
-                          '📍 $loc',
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        onPressed: () {
-                          _destCtrl.text = loc;
-                          _search();
-                        },
-                      ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            _error!,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: const Color(0xFFDC2626),
             ),
-          ),
-        ],
-
-        if (_routeResult != null) ...[
-          const SizedBox(height: 12),
+            const SizedBox(width: 8),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: _kWorkAccent,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+              onPressed: _searching ? null : _search,
+              child: Text(_searching ? '...' : '검색'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              label: const Text('일반 지도', style: TextStyle(fontSize: 12)),
+              selected: _mapType == 'm',
+              onSelected: (sel) {
+                if (!sel) return;
+                setState(() => _mapType = 'm');
+                _syncWebView();
+              },
+            ),
+            ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              label: const Text('위성 지도', style: TextStyle(fontSize: 12)),
+              selected: _mapType == 'k',
+              onSelected: (sel) {
+                if (!sel) return;
+                setState(() => _mapType = 'k');
+                _syncWebView();
+              },
+            ),
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(Icons.my_location_rounded, size: 15),
+              label: const Text('내 위치', style: TextStyle(fontSize: 12)),
+              onPressed: _locating ? null : _requestMyLocation,
+            ),
+          ],
+        ),
+        if (_geoNotice != null) ...[
+          const SizedBox(height: 8),
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: _kWorkAccent.withValues(alpha: 0.45),
+                color: cs.outlineVariant.withValues(alpha: 0.55),
               ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _routeResult!['found'] == true
-                      ? '예상 이동시간: ${_routeResult!['durationText'] ?? '-'} (${_routeResult!['distanceText'] ?? '-'})'
-                      : ((_routeResult!['note'] as String?) ??
-                          (_routeResult!['message'] as String?) ??
-                          '경로 결과를 찾지 못했습니다.'),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: const Color(0xFF2563EB),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${_routeResult!['origin'] ?? '출발지'} → ${_routeResult!['destination'] ?? _destCtrl.text.trim()}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-                if (((_routeResult!['mapsDirectionsUrl'] as String?) ?? '')
-                    .isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => _openExternalUrl(
-                      _routeResult!['mapsDirectionsUrl'] as String?,
-                    ),
-                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                    label: const Text('Google 지도 앱에서 열기'),
-                  ),
-                ],
-              ],
+            child: Text(
+              _geoNotice!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
             ),
           ),
         ],
-
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
+          child: Container(
+            height: 410,
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.55),
+              ),
+            ),
+            child: _webController != null
+                ? WebViewWidget(controller: _webController!)
+                : Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.map_rounded,
+                          size: 36,
+                          color: _kWorkAccent,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _locationLabel,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+        if (_calendarLocations.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            '이번 달 일정 장소',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: cs.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final loc in _calendarLocations)
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    '📍 $loc',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  onPressed: () {
+                    _searchCtrl.text = loc;
+                    _search();
+                  },
+                ),
+            ],
+          ),
+        ],
         if (_places.isNotEmpty) ...[
           const SizedBox(height: 14),
           Text(
-            '장소 검색 결과 (${_places.length})',
+            '검색 결과 (${_places.length})',
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(height: 6),
-          for (final p in _places) ...[
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: cs.outlineVariant.withValues(alpha: 0.55),
-                ),
-              ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => _openExternalUrl(p['mapsUri'] as String?),
-                child: Padding(
-                  padding: const EdgeInsets.all(11),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.location_on_outlined,
-                        size: 18,
-                        color: _kWorkAccent,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${p['name'] ?? '장소'}${p['rating'] != null ? ' ★${p['rating']}' : ''}',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
+          for (var i = 0; i < _places.length; i++) ...[
+            Builder(
+              builder: (context) {
+                final p = _places[i];
+                final isSelected = i == _selectedPlaceIdx;
+                final name = (p['name'] as String?) ?? '장소';
+                final address = (p['address'] as String?) ?? '';
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? _kWorkAccent.withValues(alpha: 0.10)
+                        : cs.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: isSelected
+                          ? _kWorkAccent
+                          : cs.outlineVariant.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () {
+                      final lat = (p['lat'] as num?)?.toDouble();
+                      final lng = (p['lng'] as num?)?.toDouble();
+                      setState(() {
+                        _selectedPlaceIdx = i;
+                        _focusLat = lat;
+                        _focusLng = lng;
+                        _focusQuery = name;
+                        _zoom = 16;
+                        _locationLabel = name;
+                      });
+                      _syncWebView();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(11),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.location_on_outlined,
+                            size: 18,
+                            color: _kWorkAccent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '$name${p['rating'] != null ? ' ★${p['rating']}' : ''}',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (address.isNotEmpty)
+                                  Text(
+                                    address,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => _openExternalUrl(
+                              _buildDirectionsUrl(
+                                address.isNotEmpty ? address : name,
                               ),
                             ),
-                            if (((p['address'] as String?) ?? '').isNotEmpty)
-                              Text(
-                                p['address'] as String,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                          ],
-                        ),
+                            child: const Text('길찾기'),
+                          ),
+                        ],
                       ),
-                      const Icon(
-                        Icons.open_in_new_rounded,
-                        size: 15,
-                        color: _kWorkAccent,
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ],
         ],
