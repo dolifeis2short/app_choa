@@ -917,28 +917,155 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
   ) {
     final kpi = dash.kpi;
     final brightness = theme.brightness;
+    final isAll = dash.month == 'ALL';
+    final netColor = kpi.netCashflow >= 0
+        ? ChoaColors.success(brightness)
+        : ChoaColors.danger(brightness);
+    final afterInterestColor = kpi.netAfterInterest >= 0
+        ? ChoaColors.success(brightness)
+        : ChoaColors.danger(brightness);
+    final warnColor = ChoaColors.warning(brightness);
+
     return Column(
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _MiniKpiCard(
-                label: '수입',
-                value: formatKrw(kpi.totalIncome),
-                accent: ChoaColors.success(brightness),
-              ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      isAll ? '누적 소득 · 실잔액 요약' : '${dash.month} 소득 · 실잔액 요약',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (kpi.incomeCount > 0)
+                      Text(
+                        '소득 ${kpi.incomeCount}건',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '총 소득',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            formatKrw(kpi.totalIncome),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: ChoaColors.success(brightness),
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '소득 - 지출',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            formatSignedKrw(kpi.netCashflow),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: netColor,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: cs.primary.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '실잔액 (대출 이자 제외)',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              kpi.loanInterest > 0
+                                  ? '예상 대출 이자 -${formatKrw(kpi.loanInterest)} 반영'
+                                  : '등록된 대출 이자 없음',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: kpi.loanInterest > 0
+                                    ? warnColor
+                                    : cs.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        formatSignedKrw(kpi.netAfterInterest),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w900,
+                          color: afterInterestColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _MiniKpiCard(
-                label: '순현금흐름',
-                value: formatSignedKrw(kpi.netCashflow),
-                accent: kpi.netCashflow >= 0
-                    ? ChoaColors.success(brightness)
-                    : ChoaColors.danger(brightness),
-              ),
-            ),
-          ],
+          ),
         ),
         const SizedBox(height: 10),
         Row(
@@ -958,9 +1085,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
                 sub: kpi.uncategorizedCount > 0
                     ? '미분류 ${kpi.uncategorizedCount}건'
                     : '모두 분류됨',
-                accent: kpi.uncategorizedCount > 0
-                    ? ChoaColors.warning(brightness)
-                    : null,
+                accent: kpi.uncategorizedCount > 0 ? warnColor : null,
               ),
             ),
           ],

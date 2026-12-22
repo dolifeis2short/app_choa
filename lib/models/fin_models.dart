@@ -267,40 +267,68 @@ class FinKpiData {
     required this.totalExpense,
     required this.totalIncome,
     required this.netCashflow,
+    this.monthlyLoanInterest = 0,
+    this.loanInterest = 0,
+    int? netAfterInterest,
     required this.totalTransferOut,
     required this.fixedExpense,
     required this.fixedSharePct,
     required this.prevExpense,
+    this.prevIncome = 0,
     this.deltaPct,
+    this.incomeDeltaPct,
     required this.expenseCount,
+    this.incomeCount = 0,
     required this.uncategorizedCount,
     this.topCategory,
-  });
+  }) : netAfterInterest = netAfterInterest ?? (netCashflow - loanInterest);
 
   final int totalExpense;
   final int totalIncome;
   final int netCashflow;
+  final int monthlyLoanInterest;
+  final int loanInterest;
+  final int netAfterInterest;
   final int totalTransferOut;
   final int fixedExpense;
   final double fixedSharePct;
   final int prevExpense;
+  final int prevIncome;
   final double? deltaPct;
+  final double? incomeDeltaPct;
   final int expenseCount;
+  final int incomeCount;
   final int uncategorizedCount;
   final FinCategoryStat? topCategory;
 
   factory FinKpiData.fromJson(Map<String, dynamic> json) {
     final top = json['topCategory'];
+    final totalIncome = _toInt(json['totalIncome']);
+    final totalExpense = _toInt(json['totalExpense']);
+    final netCashflow = json['netCashflow'] != null
+        ? _toInt(json['netCashflow'])
+        : totalIncome - totalExpense;
+    final loanInterest = _toInt(json['loanInterest']);
+    final netAfterInterest = json['netAfterInterest'] != null
+        ? _toInt(json['netAfterInterest'])
+        : netCashflow - loanInterest;
+
     return FinKpiData(
-      totalExpense: _toInt(json['totalExpense']),
-      totalIncome: _toInt(json['totalIncome']),
-      netCashflow: _toInt(json['netCashflow']),
+      totalExpense: totalExpense,
+      totalIncome: totalIncome,
+      netCashflow: netCashflow,
+      monthlyLoanInterest: _toInt(json['monthlyLoanInterest']),
+      loanInterest: loanInterest,
+      netAfterInterest: netAfterInterest,
       totalTransferOut: _toInt(json['totalTransferOut']),
       fixedExpense: _toInt(json['fixedExpense']),
       fixedSharePct: _toDouble(json['fixedSharePct']) ?? 0.0,
       prevExpense: _toInt(json['prevExpense']),
+      prevIncome: _toInt(json['prevIncome']),
       deltaPct: _toDouble(json['deltaPct']),
+      incomeDeltaPct: _toDouble(json['incomeDeltaPct']),
       expenseCount: _toInt(json['expenseCount']),
+      incomeCount: _toInt(json['incomeCount']),
       uncategorizedCount: _toInt(json['uncategorizedCount']),
       topCategory: top is Map<String, dynamic> ? FinCategoryStat.fromJson(top) : null,
     );
