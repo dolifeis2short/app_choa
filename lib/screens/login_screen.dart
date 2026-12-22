@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_config.dart';
@@ -299,43 +300,25 @@ class _LoginScreenState extends State<LoginScreen> {
                               },
                             ),
                             const SizedBox(height: 22),
-                            FilledButton(
-                              onPressed: _submitting ? null : _handleSubmit,
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size.fromHeight(52),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
+                            FButton(
+                              onPress: _submitting ? null : _handleSubmit,
                               child: _submitting
                                   ? const Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         SizedBox(
-                                          width: 18,
-                                          height: 18,
+                                          width: 16,
+                                          height: 16,
                                           child: CircularProgressIndicator(
                                             strokeWidth: 2,
                                             color: Colors.white,
                                           ),
                                         ),
-                                        SizedBox(width: 10),
-                                        Text(
-                                          '로그인 중...',
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
+                                        SizedBox(width: 8),
+                                        Text('로그인 중...'),
                                       ],
                                     )
-                                  : const Text(
-                                      '로그인',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
+                                  : const Text('로그인'),
                             ),
                             if (_slowResponse)
                               Padding(

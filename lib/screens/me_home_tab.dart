@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/choa_api_client.dart';
 import '../services/health_connect_bridge.dart';
 import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
 
 /// Native Choa Me screen (me.choa.info + Android Health Connect).
 /// Reads ALL Garmin Connect & Samsung Health records from Android Health
@@ -555,200 +557,196 @@ class _MeHomeTabState extends State<MeHomeTab> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: ChoaLayout.pagePadding,
         children: [
-          // Header Card
-          Card(
-            child: Padding(
-              padding: ChoaLayout.cardPadding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 8,
-                              runSpacing: 4,
-                              children: [
-                                Text(
-                                  'Choa Me',
-                                  style: theme.textTheme.titleMedium,
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: (statusPillGreen
-                                            ? ChoaColors.success(brightness)
-                                            : cs.primary)
-                                        .withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    statusPillText,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      color: statusPillGreen
-                                          ? ChoaColors.success(brightness)
-                                          : cs.primary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              usingLocalHc
-                                  ? 'Garmin 시계 전체 지표 · 삼성 헬스 제외 (${_hcSnapshot?.today ?? '오늘'})'
-                                  : 'Garmin Connect · Health Connect (삼성 헬스 제외)',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '새로고침',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: _loading ? null : _refreshAll,
-                        icon: const Icon(Icons.refresh_rounded, size: 20),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.icon(
-                        key: const ValueKey<String>('me_hc_connect_btn'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ChoaColors.accentBg(context),
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: _requestingPermission
-                            ? null
-                            : (hcConnected ? _refreshAll : _connectHealthConnect),
-                        icon: Icon(
-                          hcConnected
-                              ? Icons.sync_rounded
-                              : Icons.health_and_safety_outlined,
-                          size: 17,
-                        ),
-                        label: Text(
-                          _requestingPermission
-                              ? '권한 확인 중...'
-                              : (hcConnected
-                                  ? '폰 전체 데이터 새로고침'
-                                  : 'Health Connect 전체 권한 연결'),
-                        ),
-                      ),
-                      if (hcConnected)
-                        OutlinedButton.icon(
-                          key: const ValueKey<String>('me_hc_sync_server_btn'),
-                          onPressed: _syncingToServer
-                              ? null
-                              : () => _syncSnapshotToServer(silent: false),
-                          icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                          label: Text(_syncingToServer ? '동기화 중...' : 'DB 즉시 동기화'),
-                        ),
-                      if (hcConnected && bgSupported && !bgGranted)
-                        OutlinedButton.icon(
-                          onPressed: _requestingPermission
-                              ? null
-                              : _requestBackgroundPermission,
-                          icon: const Icon(Icons.schedule_rounded, size: 16),
-                          label: const Text('백그라운드 권한 허용'),
-                        ),
-                      OutlinedButton.icon(
-                        onPressed: () => widget.healthBridge.openSettings(),
-                        icon: const Icon(Icons.tune_rounded, size: 16),
-                        label: const Text('헬스 커넥트 설정'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          final uri = Uri.parse(widget.api.meBaseUrl);
-                          launchUrl(uri, mode: LaunchMode.externalApplication);
-                        },
-                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                        label: const Text('웹 열기'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          if (_notice != null) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(11),
-              decoration: BoxDecoration(
-                color: _accent.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _accent.withValues(alpha: 0.35)),
-              ),
-              child: Text(
-                _notice!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-
-          const SizedBox(height: 14),
-
-          // Auto-Sync Control Card (10m foreground + 15m background WorkManager)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
-              border: Border.all(
-                color: cs.outlineVariant.withValues(alpha: 0.55),
-              ),
-            ),
+          // Header Card (Forui)
+          ChoaSectionCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.autorenew_rounded, size: 18, color: _accent),
-                    const SizedBox(width: 6),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '자동 DB 동기화 (웹 연동)',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                            ),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                'Choa Me',
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              ChoaStatusPill(
+                                label: statusPillText,
+                                color: statusPillGreen
+                                    ? ChoaColors.success(brightness)
+                                    : cs.primary,
+                              ),
+                            ],
                           ),
+                          const SizedBox(height: 4),
                           Text(
-                            '앱 실행 중 10분 · 백그라운드 15분마다 me.choa.info DB에 자동 적재',
+                            usingLocalHc
+                                ? 'Garmin 시계 전체 지표 · 삼성 헬스 제외 (${_hcSnapshot?.today ?? '오늘'})'
+                                : 'Garmin Connect · Health Connect (삼성 헬스 제외)',
                             style: theme.textTheme.bodySmall?.copyWith(
-                              fontSize: 11.5,
                               color: cs.onSurfaceVariant,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    Switch(
+                    FButton.icon(
+                      variant: .outline,
+                      size: .sm,
+                      semanticsLabel: '새로고침',
+                      onPress: _loading ? null : _refreshAll,
+                      child: const Icon(FLucideIcons.refreshCw, size: 16),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FButton(
+                      key: const ValueKey<String>('me_hc_connect_btn'),
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: Icon(
+                        hcConnected
+                            ? FLucideIcons.refreshCw
+                            : FLucideIcons.heartPulse,
+                        size: 15,
+                      ),
+                      onPress: _requestingPermission
+                          ? null
+                          : (hcConnected ? _refreshAll : _connectHealthConnect),
+                      child: Flexible(
+                        child: Text(
+                          _requestingPermission
+                              ? '권한 확인 중...'
+                              : (hcConnected
+                                  ? '폰 전체 데이터 새로고침'
+                                  : 'Health Connect 전체 권한 연결'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    if (hcConnected)
+                      FButton(
+                        key: const ValueKey<String>('me_hc_sync_server_btn'),
+                        variant: .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.upload, size: 15),
+                        onPress: _syncingToServer
+                            ? null
+                            : () => _syncSnapshotToServer(silent: false),
+                        child: Flexible(
+                          child: Text(
+                            _syncingToServer ? '동기화 중...' : 'DB 즉시 동기화',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    if (hcConnected && bgSupported && !bgGranted)
+                      FButton(
+                        variant: .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        onPress: _requestingPermission
+                            ? null
+                            : _requestBackgroundPermission,
+                        child: const Flexible(
+                          child: Text(
+                            '백그라운드 권한 허용',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.slidersHorizontal, size: 14),
+                      onPress: () => widget.healthBridge.openSettings(),
+                      child: const Flexible(
+                        child: Text(
+                          '헬스 커넥트 설정',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.link, size: 14),
+                      onPress: () {
+                        final uri = Uri.parse(widget.api.meBaseUrl);
+                        launchUrl(uri, mode: LaunchMode.externalApplication);
+                      },
+                      child: const Flexible(
+                        child: Text(
+                          '웹 열기',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          if (_notice != null) ...[
+            const SizedBox(height: 10),
+            StatusBanner(message: _notice!),
+          ],
+
+          const SizedBox(height: 12),
+
+          // Auto-Sync Control Card (Forui)
+          ChoaSectionCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(FLucideIcons.refreshCw, size: 16, color: cs.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '자동 DB 동기화 (웹 연동)',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          Text(
+                            '앱 실행 중 10분 · 백그라운드 15분마다 me.choa.info DB에 자동 적재',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FSwitch(
                       key: const ValueKey<String>('me_auto_sync_switch'),
                       value: _autoSyncEnabled,
-                      activeThumbColor: _accent,
-                      onChanged: _toggleAutoSync,
+                      onChange: _toggleAutoSync,
                     ),
                   ],
                 ),

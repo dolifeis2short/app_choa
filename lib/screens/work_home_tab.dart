@@ -1,8 +1,10 @@
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/choa_api_client.dart';
 import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
 
 /// Tab 0 (`요약`) of Choa Work:
 /// Shows Google 6-service health/summary cards (tapping any card jumps to its
@@ -199,120 +201,100 @@ class _WorkHomeTabState extends State<WorkHomeTab> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: ChoaLayout.pagePadding,
         children: [
-          // Header Card
-          Card(
-            child: Padding(
-              padding: ChoaLayout.cardPadding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 8,
-                              runSpacing: 4,
-                              children: [
-                                Text(
-                                  'Choa Work',
-                                  style: theme.textTheme.titleMedium,
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: (okCount == 6
-                                            ? ChoaColors.success(brightness)
-                                            : cs.primary)
-                                        .withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    _loading
-                                        ? '확인 중...'
-                                        : (okCount == 6
-                                            ? '● 6/6 연동 정상'
-                                            : '연동 $okCount/6'),
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      color: okCount == 6
-                                          ? ChoaColors.success(brightness)
-                                          : cs.primary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${_formatKstToday()} · ${connected ? (email ?? 'Google 연결됨') : 'Google 미연결'}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: cs.onSurfaceVariant,
+          // Header Card (Forui)
+          ChoaSectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                'Choa Work',
+                                style: theme.textTheme.titleMedium,
                               ),
+                              ChoaStatusPill(
+                                label: _loading
+                                    ? '확인 중...'
+                                    : (okCount == 6
+                                        ? '● 6/6 연동 정상'
+                                        : '연동 $okCount/6'),
+                                color: okCount == 6
+                                    ? ChoaColors.success(brightness)
+                                    : cs.primary,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${_formatKstToday()} · ${connected ? (email ?? 'Google 연결됨') : 'Google 미연결'}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        tooltip: '6개 서비스 새로고침',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: _loading ? null : _runGoogleCheck,
-                        icon: const Icon(Icons.refresh_rounded, size: 20),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: ChoaColors.accentBg(context),
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: _connectingGoogle ? null : _connectGoogle,
-                        icon: const Icon(Icons.link_rounded, size: 17),
-                        label: Text(
+                    ),
+                    FButton.icon(
+                      variant: .outline,
+                      size: .sm,
+                      semanticsLabel: '6개 서비스 새로고침',
+                      onPress: _loading ? null : _runGoogleCheck,
+                      child: const Icon(FLucideIcons.refreshCw, size: 16),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FButton(
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.link, size: 15),
+                      onPress: _connectingGoogle ? null : _connectGoogle,
+                      child: Flexible(
+                        child: Text(
                           missingServices.isNotEmpty
                               ? 'Google 권한 추가 (재연결)'
                               : (connected ? 'Google 계정 다시 연결' : 'Google 계정 연결'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: _loading ? null : _runGoogleCheck,
-                        icon: const Icon(Icons.fact_check_outlined, size: 17),
-                        label: const Text('6개 서비스 테스트'),
+                    ),
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.check, size: 15),
+                      onPress: _loading ? null : _runGoogleCheck,
+                      child: const Flexible(
+                        child: Text(
+                          '6개 서비스 테스트',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ],
-                  ),
-                ],
-              ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
 
           if (_notice != null) ...[
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: cs.primaryContainer.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(ChoaLayout.innerRadius),
-                border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
-              ),
-              child: Text(
-                _notice!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
+            StatusBanner(message: _notice!),
           ],
 
           const SizedBox(height: 14),

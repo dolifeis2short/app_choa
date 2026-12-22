@@ -14,8 +14,10 @@ import 'package:app_choa/screens/me_home_tab.dart';
 import 'package:app_choa/services/choa_api_client.dart';
 import 'package:app_choa/services/doc_share_bridge.dart';
 import 'package:app_choa/services/health_connect_bridge.dart';
+import 'package:app_choa/theme/app_theme.dart';
 import 'package:app_choa/widgets/candlestick_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -885,28 +887,33 @@ void main() {
 
     expect(find.text('choa.info'), findsOneWidget);
     expect(find.text(AppConfig.appVersionLabel), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
+    expect(find.widgetWithText(FButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
     await tester.enterText(find.byType(TextFormField).at(1), 'secret');
-    await tester.tap(find.widgetWithText(FilledButton, '로그인'));
+    await tester.tap(find.widgetWithText(FButton, '로그인'));
     await tester.pumpAndSettle();
 
     // Verify central auth & agent status went to choa.info
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
 
-    // First screen after login shows current appVersionLabel in top AppBar + pure Gemini AI chat window
+    final topHeader = find.byKey(const ValueKey<String>('choa_top_header'));
+    final bottomNav = find.byKey(const ValueKey<String>('choa_bottom_nav'));
+    final topSubTabs = find.byKey(const ValueKey<String>('choa_top_sub_tabs'));
+
+    // First screen after login shows current appVersionLabel in Forui FHeader + FBottomNavigationBar + pure Gemini AI chat
     expect(
       find.descendant(
-        of: find.byType(AppBar),
+        of: topHeader,
         matching: find.text(AppConfig.appVersionLabel),
       ),
       findsOneWidget,
     );
+    expect(find.byType(FBottomNavigationBar), findsOneWidget);
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
     expect(find.text('서비스 바로가기'), findsNothing);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(topSubTabs, findsNothing);
 
     // Verify inline model picker sits below the input TextField and mic button is present
     final inputTop = tester.getTopLeft(find.byType(TextField).last).dy;
@@ -954,14 +961,14 @@ void main() {
     expect(find.text('오늘 서울은 맑고 3도입니다. 따뜻하게 입으세요!'), findsOneWidget);
     expect(find.text('기상청 날씨'), findsOneWidget);
 
-    // Switch top menu -> Fin (Native 5-tab UI calling fin.choa.info)
+    // Switch Forui bottom nav -> Fin (Native 5-tab UI calling fin.choa.info)
     await tester.tap(
-      find.descendant(of: find.byType(AppBar), matching: find.text('Fin')),
+      find.descendant(of: bottomNav, matching: find.text('Fin')),
     );
     await tester.pumpAndSettle();
     expect(seenHosts['/api/fin/dashboard'], 'fin.choa.info');
     expect(seenHosts['/api/fin/assets'], 'fin.choa.info');
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(topSubTabs, findsOneWidget);
     expect(find.text('1,320,000원'), findsOneWidget);
     expect(find.text('예산 한도 경고 · 초과 1건 · 80% 주의 1건'), findsOneWidget);
 
@@ -1082,23 +1089,23 @@ void main() {
       findsOneWidget,
     );
 
-    // Fin Tab 3: 고정비
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('고정비'),
-      ),
+    // Fin Tab 3: 고정비 (via Forui top sub-tab bar)
+    final finFixedTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('고정비'),
     );
+    await tester.ensureVisible(finFixedTab);
+    await tester.tap(finFixedTab);
     await tester.pumpAndSettle();
     expect(find.text('넷플릭스'), findsAtLeastNWidgets(1));
 
     // Fin Tab 4: 자산·대출 (BankSalad 뱅샐현황)
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('자산·대출'),
-      ),
+    final finAssetsTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('자산·대출'),
     );
+    await tester.ensureVisible(finAssetsTab);
+    await tester.tap(finAssetsTab);
     await tester.pumpAndSettle();
     expect(find.text('순자산 (자산 - 부채)'), findsOneWidget);
     expect(find.text('KB국민ONE통장'), findsOneWidget);
@@ -1108,12 +1115,12 @@ void main() {
     expect(find.text('신한 주택담보대출'), findsOneWidget);
 
     // Fin Tab 5: 업로드 (includes Hana Card notification auto-capture card at top)
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('업로드'),
-      ),
+    final finUploadTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('업로드'),
     );
+    await tester.ensureVisible(finUploadTab);
+    await tester.tap(finUploadTab);
     await tester.pumpAndSettle();
     expect(seenHosts['/api/fin/rules'], 'fin.choa.info');
     expect(seenHosts['/api/fin/imports'], 'fin.choa.info');
@@ -1129,13 +1136,13 @@ void main() {
     expect(find.text('banksalad_202612.xlsx'), findsOneWidget);
     expect(find.textContaining('병합 3건'), findsOneWidget);
 
-    // Switch top menu -> Doc (Native 4-tab UI calling doc.choa.info)
+    // Switch Forui bottom nav -> Doc (Native 4-tab UI calling doc.choa.info)
     await tester.tap(
-      find.descendant(of: find.byType(AppBar), matching: find.text('Doc')),
+      find.descendant(of: bottomNav, matching: find.text('Doc')),
     );
     await tester.pumpAndSettle();
     expect(seenHosts['/api/doc/posts'], 'doc.choa.info');
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(topSubTabs, findsOneWidget);
     expect(find.text('미국장 06:00 마감 기준 전략'), findsOneWidget);
     expect(find.text('임시 메모 초안'), findsOneWidget);
 
@@ -1148,24 +1155,24 @@ void main() {
     await tester.pumpAndSettle();
 
     // Doc Tab 2: 탐색
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('탐색'),
-      ),
+    final docExploreTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('탐색'),
     );
+    await tester.ensureVisible(docExploreTab);
+    await tester.tap(docExploreTab);
     await tester.pumpAndSettle();
     expect(find.text('카테고리 폴더'), findsOneWidget);
     expect(find.text('태그 클라우드'), findsOneWidget);
     expect(find.text('#미국주식 (1)'), findsOneWidget);
 
     // Doc Tab 3: 글쓰기
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('글쓰기'),
-      ),
+    final docWriteTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('글쓰기'),
     );
+    await tester.ensureVisible(docWriteTab);
+    await tester.tap(docWriteTab);
     await tester.pumpAndSettle();
     expect(find.text('새 글 작성'), findsOneWidget);
     expect(find.text('사진 첨부'), findsOneWidget);
@@ -1175,25 +1182,25 @@ void main() {
     expect(find.text('발행하기'), findsOneWidget);
 
     // Doc Tab 4: 보관함
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('보관함'),
-      ),
+    final docArchiveTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('보관함'),
     );
+    await tester.ensureVisible(docArchiveTab);
+    await tester.tap(docArchiveTab);
     await tester.pumpAndSettle();
     expect(find.text('고정 (1)'), findsOneWidget);
     expect(find.text('임시 (1)'), findsOneWidget);
     expect(find.text('공개 (1)'), findsOneWidget);
     expect(find.text('고정 해제'), findsOneWidget);
 
-    // Switch top menu -> Stock (Native 5-tab UI)
+    // Switch Forui bottom nav -> Stock (Native 6-tab UI)
     await tester.tap(
-      find.descendant(of: find.byType(AppBar), matching: find.text('Stock')),
+      find.descendant(of: bottomNav, matching: find.text('Stock')),
     );
     await tester.pumpAndSettle();
     expect(seenHosts['/api/main/portfolio'], 'stock.choa.info');
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(topSubTabs, findsOneWidget);
 
     // Portfolio tab loaded
     expect(find.text('보유 미국 주식'), findsOneWidget);
@@ -1201,33 +1208,33 @@ void main() {
     expect(find.text('\$15,000.50'), findsOneWidget);
 
     // Switch to Watchlist tab
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('관심 종목'),
-      ),
+    final stockWatchTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('관심 종목'),
     );
+    await tester.ensureVisible(stockWatchTab);
+    await tester.tap(stockWatchTab);
     await tester.pumpAndSettle();
     expect(find.text('내 관심 종목 (1)'), findsOneWidget);
     expect(find.text('애플'), findsAtLeastNWidgets(1));
 
     // Switch to ETF tab
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('미국 ETF'),
-      ),
+    final stockEtfTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('미국 ETF'),
     );
+    await tester.ensureVisible(stockEtfTab);
+    await tester.tap(stockEtfTab);
     await tester.pumpAndSettle();
     expect(find.text('ProShares UltraPro QQQ'), findsOneWidget);
 
-    // Switch to Chart tab via bottom NavigationBar
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('차트'),
-      ),
+    // Switch to Chart tab via Forui top sub-tab bar
+    final stockChartTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('차트'),
     );
+    await tester.ensureVisible(stockChartTab);
+    await tester.tap(stockChartTab);
     await tester.pumpAndSettle();
     expect(seenHosts['/chart:last'], '1m:today');
     expect(find.byType(CandlestickChart), findsOneWidget);
@@ -1269,12 +1276,12 @@ void main() {
     expect(find.text('텔레그램 시세 알림 (AAPL)'), findsOneWidget);
 
     // Switch to Orderbook (호가) tab right next to Chart
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('호가'),
-      ),
+    final stockOrderbookTab = find.descendant(
+      of: topSubTabs,
+      matching: find.text('호가'),
     );
+    await tester.ensureVisible(stockOrderbookTab);
+    await tester.tap(stockOrderbookTab);
     await tester.pumpAndSettle();
     expect(find.text('즐겨찾기 (1)'), findsAtLeastNWidgets(1));
     expect(find.text('마이크로소프트 (MSFT)'), findsNothing);
@@ -1302,13 +1309,24 @@ void main() {
     expect(find.text('실시간 체결 (2)'), findsOneWidget);
     expect(find.text('\$245.52'), findsAtLeastNWidgets(1));
 
-    // Switch top menu back to 홈 and verify chat state preserved
+    // Switch Forui bottom nav back to 홈 and verify chat state preserved
     await tester.tap(
-      find.descendant(of: find.byType(AppBar), matching: find.text('홈')),
+      find.descendant(of: bottomNav, matching: find.text('홈')),
     );
     await tester.pumpAndSettle();
     expect(find.text('오늘 서울은 맑고 3도입니다. 따뜻하게 입으세요!'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(topSubTabs, findsNothing);
+
+    // Open Forui profile sheet -> switch to Dark Mode -> verify FTheme switches to dark cleanly on 360dp S24
+    await tester.tap(find.byKey(const ValueKey<String>('choa_profile_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('화면 테마'), findsOneWidget);
+    await tester.tap(find.text('다크'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    final darkElement = tester.element(bottomNav);
+    expect(FTheme.of(darkElement).colors.brightness, Brightness.dark);
   });
 
   testWidgets('CandlestickChart renders candles without errors', (
@@ -2845,15 +2863,22 @@ void main() {
       await tester.pumpWidget(ChoaApp(api: api));
       await tester.pumpAndSettle();
 
-      // Tap Work pill in top service switcher -> opens Tab 0 (요약)
-      expect(find.text('Work'), findsOneWidget);
-      await tester.tap(find.text('Work'));
+      final bottomNav = find.byKey(const ValueKey<String>('choa_bottom_nav'));
+      final topSubTabs = find.byKey(const ValueKey<String>('choa_top_sub_tabs'));
+
+      // Tap Work in Forui bottom navigation bar -> opens Tab 0 (요약)
+      final workNav = find.descendant(
+        of: bottomNav,
+        matching: find.text('Work'),
+      );
+      expect(workNav, findsOneWidget);
+      await tester.tap(workNav);
       await tester.pumpAndSettle();
 
       expect(find.text('work.choa.info'), findsOneWidget);
       expect(find.text('Choa Work'), findsOneWidget);
       expect(find.text('● 6/6 연동 정상'), findsOneWidget);
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(topSubTabs, findsOneWidget);
       expect(find.text('요약'), findsOneWidget);
       expect(find.text('일정·할일'), findsOneWidget);
       expect(find.text('메일'), findsOneWidget);
@@ -2871,26 +2896,46 @@ void main() {
       expect(find.text('캘린더 테스트 완료'), findsOneWidget);
 
       // Switch to Tab 2 (메일)
-      await tester.tap(find.text('메일'));
+      final mailSubTab = find.descendant(
+        of: topSubTabs,
+        matching: find.text('메일'),
+      );
+      await tester.ensureVisible(mailSubTab);
+      await tester.tap(mailSubTab);
       await tester.pumpAndSettle();
       expect(seenHosts['/api/work/google/gmail'], 'work.choa.info');
       expect(find.text('주간 회의 안내'), findsOneWidget);
 
       // Switch to Tab 3 (드라이브)
-      await tester.tap(find.text('드라이브'));
+      final driveSubTab = find.descendant(
+        of: topSubTabs,
+        matching: find.text('드라이브'),
+      );
+      await tester.ensureVisible(driveSubTab);
+      await tester.tap(driveSubTab);
       await tester.pumpAndSettle();
       expect(seenHosts['/api/work/google/drive'], 'work.choa.info');
       expect(find.text('업무계획.gdoc'), findsOneWidget);
 
       // Switch to Tab 4 (유튜브)
-      await tester.tap(find.text('유튜브'));
+      final ytSubTab = find.descendant(
+        of: topSubTabs,
+        matching: find.text('유튜브'),
+      );
+      await tester.ensureVisible(ytSubTab);
+      await tester.tap(ytSubTab);
       await tester.pumpAndSettle();
       expect(seenHosts['/api/work/google/youtube'], 'work.choa.info');
       expect(find.text('AI 에이전트 정리'), findsOneWidget);
       expect(find.text('Doc 저장'), findsOneWidget);
 
       // Switch to Tab 5 (지도)
-      await tester.tap(find.text('지도'));
+      final mapsSubTab = find.descendant(
+        of: topSubTabs,
+        matching: find.text('지도'),
+      );
+      await tester.ensureVisible(mapsSubTab);
+      await tester.tap(mapsSubTab);
       await tester.pumpAndSettle();
       expect(find.text('Google Maps · 장소 & 이동시간'), findsOneWidget);
       expect(find.text('📍 판교역'), findsOneWidget);
@@ -2991,10 +3036,16 @@ void main() {
       await tester.pumpWidget(ChoaApp(api: api));
       await tester.pumpAndSettle();
 
-      expect(find.text('Me'), findsOneWidget);
-      await tester.tap(find.text('Me'));
+      final bottomNav = find.byKey(const ValueKey<String>('choa_bottom_nav'));
+      final meNav = find.descendant(of: bottomNav, matching: find.text('Me'));
+      expect(meNav, findsOneWidget);
+      await tester.tap(meNav);
       await tester.pumpAndSettle();
 
+      expect(
+        find.byKey(const ValueKey<String>('choa_top_sub_tabs')),
+        findsNothing,
+      );
       expect(find.text('me.choa.info'), findsOneWidget);
       expect(find.text('Choa Me'), findsOneWidget);
       expect(find.text('● me.choa.info 정상'), findsOneWidget);
@@ -3163,6 +3214,11 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.light(),
+          builder: (context, child) => FTheme(
+            data: AppTheme.foruiLight(),
+            child: child ?? const SizedBox.shrink(),
+          ),
           home: Scaffold(
             body: MeHomeTab(
               api: api,
@@ -3312,6 +3368,11 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.light(),
+          builder: (context, child) => FTheme(
+            data: AppTheme.foruiLight(),
+            child: child ?? const SizedBox.shrink(),
+          ),
           home: Scaffold(
             body: MeHomeTab(
               api: api,

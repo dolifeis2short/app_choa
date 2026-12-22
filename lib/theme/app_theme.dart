@@ -1,7 +1,8 @@
 import 'package:flutter/services.dart';
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Unified Choa design tokens: single brand accent (Choa Blue) across
+/// Unified Choa design tokens aligned with Forui (Zinc + Choa Blue) across
 /// Home / Stock / Fin / Doc / Work / Me, semantic status colors, and
 /// Korean stock market conventions (red = up/profit, blue = down/loss).
 class ChoaColors {
@@ -15,8 +16,8 @@ class ChoaColors {
   // Market & semantic colors
   static const Color priceUp = Color(0xFFEF4444);
   static const Color priceDown = Color(0xFF3B82F6);
-  static const Color priceFlatLight = Color(0xFF64748B);
-  static const Color priceFlatDark = Color(0xFF94A3B8);
+  static const Color priceFlatLight = Color(0xFF71717A);
+  static const Color priceFlatDark = Color(0xFFA1A1AA);
 
   static const Color starActive = Color(0xFFF59E0B);
   static const Color liveGreen = Color(0xFF10B981);
@@ -66,7 +67,7 @@ class ChoaColors {
       case '-3x':
         return isDark ? const Color(0xFF312E81) : const Color(0xFFE0E7FF);
       default:
-        return isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+        return isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5);
     }
   }
 
@@ -88,28 +89,87 @@ class ChoaColors {
       case '-3x':
         return isDark ? const Color(0xFFA5B4FC) : const Color(0xFF4338CA);
       default:
-        return isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+        return isDark ? const Color(0xFFD4D4D8) : const Color(0xFF52525B);
     }
   }
 }
 
-/// Shared spacing & radius tokens across all Choa service tabs.
+/// Shared Forui-aligned spacing & radius tokens across all Choa service tabs.
 class ChoaLayout {
   const ChoaLayout._();
 
   static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(14, 12, 14, 24);
   static const EdgeInsets cardPadding = EdgeInsets.all(14);
-  static const double cardRadius = 16;
-  static const double innerRadius = 12;
+  static const double cardRadius = 12;
+  static const double innerRadius = 9;
   static const double sectionGap = 12;
   static const double itemGap = 8;
 }
 
-/// Unified Material 3 light & dark themes with consistent Korean typography,
-/// explicit surface ramps (no bright/white leaks in dark mode), and harmonized
-/// card/chip/dialog/sheet/navigation styling across Home / Stock / Fin / Doc / Work / Me.
+/// Unified Forui (`FThemeData`) + Material 3 light & dark themes.
+/// Both Forui widgets (`FHeader`, `FBottomNavigationBar`, `FCard`, `FButton`,
+/// `FBadge`, `FAlert`, `FSwitch`) and Material widgets share the exact same
+/// Zinc neutral canvas, crisp 1px borders, Choa Blue primary, and dark surface ramp.
 class AppTheme {
   const AppTheme._();
+
+  static FThemeData foruiLight() {
+    final colors = FColors(
+      brightness: Brightness.light,
+      systemOverlayStyle: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
+      ),
+      barrier: const Color(0x5209090B),
+      background: const Color(0xFFFAFAFA),
+      foreground: const Color(0xFF09090B),
+      primary: ChoaColors.primary,
+      primaryForeground: Colors.white,
+      secondary: const Color(0xFFF4F4F5),
+      secondaryForeground: const Color(0xFF18181B),
+      muted: const Color(0xFFF4F4F5),
+      mutedForeground: const Color(0xFF71717A),
+      destructive: const Color(0xFFDC2626),
+      destructiveForeground: Colors.white,
+      error: const Color(0xFFDC2626),
+      errorForeground: Colors.white,
+      card: const Color(0xFFFFFFFF),
+      border: const Color(0xFFE4E4E7),
+    );
+    return FThemeData(
+      touch: true,
+      debugLabel: 'Choa Forui Light',
+      colors: colors,
+    );
+  }
+
+  static FThemeData foruiDark() {
+    final colors = FColors(
+      brightness: Brightness.dark,
+      systemOverlayStyle: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+      ),
+      barrier: const Color(0x7A000000),
+      background: const Color(0xFF09090B),
+      foreground: const Color(0xFFFAFAFA),
+      primary: ChoaColors.primaryDark,
+      primaryForeground: Colors.white,
+      secondary: const Color(0xFF1C1C21),
+      secondaryForeground: const Color(0xFFF4F4F5),
+      muted: const Color(0xFF18181B),
+      mutedForeground: const Color(0xFFA1A1AA),
+      destructive: const Color(0xFFEF4444),
+      destructiveForeground: Colors.white,
+      error: const Color(0xFFF87171),
+      errorForeground: const Color(0xFF1F0909),
+      card: const Color(0xFF111114),
+      border: const Color(0xFF27272A),
+    );
+    return FThemeData(
+      touch: true,
+      debugLabel: 'Choa Forui Dark',
+      colors: colors,
+    );
+  }
 
   static TextTheme _scaledTextTheme(TextTheme base, Color onSurface) {
     return base.copyWith(
@@ -173,15 +233,15 @@ class AppTheme {
   }
 
   static ThemeData light() {
-    const scaffoldBg = Color(0xFFF4F6FA);
+    const scaffoldBg = Color(0xFFFAFAFA);
     const cardBg = Color(0xFFFFFFFF);
-    const containerBg = Color(0xFFF1F5F9);
-    const containerHigh = Color(0xFFE8EEF5);
-    const containerHighest = Color(0xFFE2E8F0);
-    const onSurface = Color(0xFF0F172A);
-    const onSurfaceVariant = Color(0xFF64748B);
-    const borderCol = Color(0xFFE2E8F0);
-    const outlineCol = Color(0xFFCBD5E1);
+    const containerBg = Color(0xFFF4F4F5);
+    const containerHigh = Color(0xFFECECEF);
+    const containerHighest = Color(0xFFE4E4E7);
+    const onSurface = Color(0xFF09090B);
+    const onSurfaceVariant = Color(0xFF71717A);
+    const borderCol = Color(0xFFE4E4E7);
+    const outlineCol = Color(0xFFD4D4D8);
 
     final colorScheme = ColorScheme.fromSeed(
       seedColor: ChoaColors.primary,
@@ -193,8 +253,8 @@ class AppTheme {
       onPrimaryContainer: const Color(0xFF1E3A8A),
       secondary: const Color(0xFF3B82F6),
       onSecondary: Colors.white,
-      secondaryContainer: const Color(0xFFE0ECFF),
-      onSecondaryContainer: const Color(0xFF1E3A8A),
+      secondaryContainer: const Color(0xFFF4F4F5),
+      onSecondaryContainer: const Color(0xFF18181B),
       surface: scaffoldBg,
       surfaceContainerLowest: cardBg,
       surfaceContainerLow: cardBg,
@@ -227,31 +287,31 @@ class AppTheme {
   }
 
   static ThemeData dark() {
-    const scaffoldBg = Color(0xFF0B0F17);
-    const cardBg = Color(0xFF131A26);
-    const navBg = Color(0xFF101622);
-    const containerBg = Color(0xFF192232);
-    const containerHigh = Color(0xFF202B3F);
-    const containerHighest = Color(0xFF28354D);
-    const onSurface = Color(0xFFF1F5F9);
-    const onSurfaceVariant = Color(0xFF94A3B8);
-    const borderCol = Color(0xFF222E43);
-    const outlineCol = Color(0xFF334155);
+    const scaffoldBg = Color(0xFF09090B);
+    const cardBg = Color(0xFF111114);
+    const navBg = Color(0xFF09090B);
+    const containerBg = Color(0xFF18181B);
+    const containerHigh = Color(0xFF1F1F24);
+    const containerHighest = Color(0xFF27272A);
+    const onSurface = Color(0xFFFAFAFA);
+    const onSurfaceVariant = Color(0xFFA1A1AA);
+    const borderCol = Color(0xFF27272A);
+    const outlineCol = Color(0xFF3F3F46);
 
     final colorScheme = ColorScheme.fromSeed(
       seedColor: ChoaColors.primaryDark,
       brightness: Brightness.dark,
     ).copyWith(
       primary: ChoaColors.primaryTextDark,
-      onPrimary: const Color(0xFF0B1220),
-      primaryContainer: const Color(0xFF172A4A),
+      onPrimary: const Color(0xFF09090B),
+      primaryContainer: const Color(0xFF172554),
       onPrimaryContainer: const Color(0xFFBFDBFE),
       secondary: ChoaColors.primaryTextDark,
-      onSecondary: const Color(0xFF0B1220),
-      secondaryContainer: const Color(0xFF1B2942),
-      onSecondaryContainer: const Color(0xFFCBD5E1),
+      onSecondary: const Color(0xFF09090B),
+      secondaryContainer: const Color(0xFF1C1C21),
+      onSecondaryContainer: const Color(0xFFF4F4F5),
       surface: scaffoldBg,
-      surfaceContainerLowest: const Color(0xFF090D14),
+      surfaceContainerLowest: const Color(0xFF09090B),
       surfaceContainerLow: cardBg,
       surfaceContainer: containerBg,
       surfaceContainerHigh: containerHigh,

@@ -41,6 +41,7 @@ dependencies:
   intl: ^0.20.3
   webview_flutter: ^4.14.1
   file_picker: ^13.6.3
+  forui: ^0.28.1
 
 dev_dependencies:
   flutter_test:

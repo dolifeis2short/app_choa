@@ -1,12 +1,12 @@
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/choa_models.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
-/// Standard card container used across Home / Stock / Fin / Doc / Work / Me
-/// so every service shares identical surface color, radius, border, and padding
-/// in both Light and Dark mode.
+/// Standard Forui card container used across Home / Stock / Fin / Doc / Work / Me
+/// so every service shares identical surface color, border, and padding in Light & Dark mode.
 class ChoaSectionCard extends StatelessWidget {
   const ChoaSectionCard({
     super.key,
@@ -21,16 +21,21 @@ class ChoaSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Card(
-      margin: EdgeInsets.zero,
-      shape: borderColor != null
-          ? RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
-              side: BorderSide(color: borderColor!, width: 1),
+    final fColors = context.theme.colors;
+    return FCard(
+      style: borderColor != null
+          ? .delta(
+              decoration: .value(
+                ShapeDecoration(
+                  color: fColors.card,
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: BorderRadius.circular(ChoaLayout.cardRadius),
+                    side: BorderSide(color: borderColor!, width: 1),
+                  ),
+                ),
+              ),
             )
-          : null,
-      color: cs.surfaceContainerLow,
+          : const .context(),
       child: Padding(
         padding: padding,
         child: child,
@@ -57,11 +62,11 @@ class ChoaSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final fColors = context.theme.colors;
     return Row(
       children: [
         if (icon != null) ...[
-          Icon(icon, size: 18, color: cs.primary),
+          Icon(icon, size: 17, color: fColors.primary),
           const SizedBox(width: 6),
         ],
         Expanded(
@@ -77,19 +82,25 @@ class ChoaSectionHeader extends StatelessWidget {
               ),
               if (badgeText != null && badgeText!.isNotEmpty) ...[
                 const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: cs.primaryContainer,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    badgeText!,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: cs.onPrimaryContainer,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                FBadge(
+                  variant: .secondary,
+                  style: .delta(
+                    padding: .value(
+                      const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                    ),
+                    labelTextStyle: .value(
+                      TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: fColors.secondaryForeground,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
+                  child: Text(badgeText!),
                 ),
               ],
             ],
@@ -101,7 +112,7 @@ class ChoaSectionHeader extends StatelessWidget {
   }
 }
 
-/// Consistent status badge pill across all service tabs.
+/// Consistent Forui status badge pill across all service tabs.
 class ChoaStatusPill extends StatelessWidget {
   const ChoaStatusPill({
     super.key,
@@ -114,21 +125,28 @@ class ChoaStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+    return FBadge(
+      variant: .secondary,
+      style: .delta(
+        decoration: .value(
+          BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ),
+        padding: .value(const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
+        labelTextStyle: .value(
+          TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: color,
+          ),
+        ),
       ),
       child: Text(
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: color,
-          fontWeight: FontWeight.w800,
-        ),
       ),
     );
   }
@@ -139,26 +157,31 @@ class LiveBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: ChoaColors.liveGreen.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+    return FBadge(
+      variant: .secondary,
+      style: .delta(
+        decoration: .value(
+          BoxDecoration(
+            color: ChoaColors.liveGreen.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ),
+        padding: .value(const EdgeInsets.symmetric(horizontal: 8, vertical: 3)),
+        labelTextStyle: .value(
+          const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: ChoaColors.liveGreen,
+            letterSpacing: 0.4,
+          ),
+        ),
       ),
       child: const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.circle, size: 8, color: ChoaColors.liveGreen),
-          SizedBox(width: 5),
-          Text(
-            'LIVE',
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w800,
-              color: ChoaColors.liveGreen,
-              letterSpacing: 0.4,
-            ),
-          ),
+          Icon(Icons.circle, size: 7, color: ChoaColors.liveGreen),
+          SizedBox(width: 4),
+          Text('LIVE'),
         ],
       ),
     );
@@ -260,48 +283,22 @@ class StatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final bg = isError
-        ? cs.errorContainer.withValues(alpha: 0.7)
-        : cs.primaryContainer.withValues(alpha: 0.6);
-    final fg = isError ? cs.onErrorContainer : cs.onPrimaryContainer;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            isError
-                ? Icons.error_outline_rounded
-                : Icons.info_outline_rounded,
-            size: 20,
-            color: fg,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(
-                fontSize: 14,
-                color: fg,
-                fontWeight: FontWeight.w600,
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
+    return FAlert(
+      variant: isError ? .destructive : .primary,
+      icon: Icon(isError ? FLucideIcons.circleAlert : FLucideIcons.info),
+      title: Text(
+        message,
+        style: const TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+          height: 1.4,
+        ),
       ),
     );
   }
 }
 
-/// Native bottom sheet showing account profile, session info, theme switch, and logout.
+/// Forui-styled bottom sheet showing account profile, session info, theme switch, and logout.
 class ProfileBottomSheet extends StatelessWidget {
   const ProfileBottomSheet({
     super.key,
@@ -321,11 +318,11 @@ class ProfileBottomSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final fColors = context.theme.colors;
 
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -334,26 +331,35 @@ class ProfileBottomSheet extends StatelessWidget {
               child: Container(
                 width: 36,
                 height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
+                margin: const EdgeInsets.only(bottom: 14),
                 decoration: BoxDecoration(
-                  color: cs.outlineVariant,
+                  color: fColors.border,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
             Row(
               children: [
-                CircleAvatar(
-                  radius: 22,
-                  backgroundColor: cs.primaryContainer,
+                Container(
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: fColors.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: fColors.primary.withValues(alpha: 0.35),
+                    ),
+                  ),
                   child: Text(
                     (session.displayName.isNotEmpty
                             ? session.displayName[0]
                             : 'C')
                         .toUpperCase(),
                     style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: cs.onPrimaryContainer,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: fColors.primary,
                     ),
                   ),
                 ),
@@ -364,14 +370,12 @@ class ProfileBottomSheet extends StatelessWidget {
                     children: [
                       Text(
                         session.displayName,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: theme.textTheme.titleMedium,
                       ),
                       Text(
                         '@${session.username} · choa.info (공용 SSO)',
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
+                          color: fColors.mutedForeground,
                         ),
                       ),
                     ],
@@ -379,41 +383,37 @@ class ProfileBottomSheet extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '세션 만료 시각: ${formatDateTimeShort(profile?.sessionExpiresAt ?? session.expiresAt)}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                  if ((profile?.tokenPreview ?? session.tokenPreview) != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        '세션 토큰: ${profile?.tokenPreview ?? session.tokenPreview}',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
+            const SizedBox(height: 14),
+            FCard(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '세션 만료 시각: ${formatDateTimeShort(profile?.sessionExpiresAt ?? session.expiresAt)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: fColors.mutedForeground,
                       ),
                     ),
-                ],
+                    if ((profile?.tokenPreview ?? session.tokenPreview) != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '세션 토큰: ${profile?.tokenPreview ?? session.tokenPreview}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: fColors.mutedForeground,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             Text(
               '화면 테마',
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+              style: theme.textTheme.labelLarge,
             ),
             const SizedBox(height: 8),
             SegmentedButton<ThemeMode>(
@@ -421,17 +421,17 @@ class ProfileBottomSheet extends StatelessWidget {
                 ButtonSegment(
                   value: ThemeMode.system,
                   label: Text('시스템'),
-                  icon: Icon(Icons.brightness_auto_rounded, size: 16),
+                  icon: Icon(FLucideIcons.monitor, size: 15),
                 ),
                 ButtonSegment(
                   value: ThemeMode.light,
                   label: Text('라이트'),
-                  icon: Icon(Icons.light_mode_rounded, size: 16),
+                  icon: Icon(FLucideIcons.sun, size: 15),
                 ),
                 ButtonSegment(
                   value: ThemeMode.dark,
                   label: Text('다크'),
-                  icon: Icon(Icons.dark_mode_rounded, size: 16),
+                  icon: Icon(FLucideIcons.moon, size: 15),
                 ),
               ],
               selected: {themeMode},
@@ -439,18 +439,17 @@ class ProfileBottomSheet extends StatelessWidget {
                 if (set.isNotEmpty) onThemeModeChanged(set.first);
               },
             ),
-            const SizedBox(height: 20),
-            FilledButton.tonalIcon(
-              onPressed: () {
+            const SizedBox(height: 16),
+            const FDivider(style: .delta(padding: .value(EdgeInsets.zero))),
+            const SizedBox(height: 14),
+            FButton(
+              variant: .destructive,
+              prefix: const Icon(FLucideIcons.logOut, size: 16),
+              onPress: () {
                 Navigator.of(context).pop();
                 onLogout();
               },
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
-                foregroundColor: cs.error,
-              ),
-              icon: const Icon(Icons.logout_rounded),
-              label: const Text('로그아웃'),
+              child: const Text('로그아웃'),
             ),
           ],
         ),
