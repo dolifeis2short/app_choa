@@ -1957,16 +1957,6 @@ class ChoaApiClient {
       timeout: const Duration(seconds: 15),
     );
   }
-
-  Future<Map<String, dynamic>> createMeHealthSample() async {
-    return _requestJson(
-      'POST',
-      '/api/me/health/sample',
-      useMeHost: true,
-      skipAuthRedirect: true,
-      timeout: const Duration(seconds: 12),
-    );
-  }
 }
 
 
