@@ -141,15 +141,22 @@ jobs:
       - name: Verify APK signing certificate fingerprint
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER=$(find "$SDK_DIR/build-tools" /usr/local/lib/android/sdk/build-tools /opt /usr -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found (checked SDK_DIR=$SDK_DIR)"
+            echo "::error::apksigner not found under $SDK_DIR/build-tools"
             exit 1
           fi
           echo "Using apksigner: $APKSIGNER"
-          CERT_INFO=$("$APKSIGNER" verify --print-certs deploy/app-choa-release.apk)
-          echo "$CERT_INFO" | grep -E "Signer #1 certificate (DN|SHA-256)"
-          ACTUAL_SHA256=$(echo "$CERT_INFO" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          set +e
+          CERT_INFO=$("$APKSIGNER" verify --print-certs deploy/app-choa-release.apk 2>&1)
+          SIGN_RC=$?
+          set -e
+          echo "$CERT_INFO"
+          if [ "$SIGN_RC" -ne 0 ]; then
+            echo "::error::apksigner failed with exit code $SIGN_RC"
+            exit "$SIGN_RC"
+          fi
+          ACTUAL_SHA256=$(echo "$CERT_INFO" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' | tr -d '\r')
           if [ "$ACTUAL_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
             echo "::error::Certificate SHA-256 mismatch! expected=$EXPECTED_CERT_SHA256 actual=$ACTUAL_SHA256"
             exit 1
