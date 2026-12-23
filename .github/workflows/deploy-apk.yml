@@ -140,11 +140,13 @@ jobs:
 
       - name: Verify APK signing certificate fingerprint
         run: |
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK_DIR/build-tools" /usr/local/lib/android/sdk/build-tools /opt /usr -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found under $ANDROID_HOME/build-tools"
+            echo "::error::apksigner not found (checked SDK_DIR=$SDK_DIR)"
             exit 1
           fi
+          echo "Using apksigner: $APKSIGNER"
           CERT_INFO=$("$APKSIGNER" verify --print-certs deploy/app-choa-release.apk)
           echo "$CERT_INFO" | grep -E "Signer #1 certificate (DN|SHA-256)"
           ACTUAL_SHA256=$(echo "$CERT_INFO" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}')
