@@ -36,6 +36,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Verify signing secrets exist
@@ -174,14 +175,31 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add pubspec.yaml lib/config/app_config.dart deploy/app-choa-release.apk
-          if git diff --cached --quiet; then
-            echo "No APK/version changes to commit."
-            exit 0
-          fi
-          git commit -m "Release v${{ steps.version.outputs.full }}: auto-build & sync APK [skip ci]"
-          git pull --rebase --autostash origin main || true
-          git push origin HEAD:main
+          mkdir -p /tmp/apk-release-out
+          cp pubspec.yaml /tmp/apk-release-out/pubspec.yaml
+          cp lib/config/app_config.dart /tmp/apk-release-out/app_config.dart
+          cp deploy/app-choa-release.apk /tmp/apk-release-out/app-choa-release.apk
+
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            cp /tmp/apk-release-out/pubspec.yaml pubspec.yaml
+            cp /tmp/apk-release-out/app_config.dart lib/config/app_config.dart
+            cp /tmp/apk-release-out/app-choa-release.apk deploy/app-choa-release.apk
+            git add pubspec.yaml lib/config/app_config.dart deploy/app-choa-release.apk
+            if git diff --cached --quiet; then
+              echo "No APK/version changes to commit."
+              exit 0
+            fi
+            git commit -m "Release v${{ steps.version.outputs.full }}: auto-build & sync APK [skip ci]"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push race detected (attempt $attempt), retrying on latest origin/main..."
+            sleep 3
+          done
+          echo "::error::Failed to push release APK after 3 attempts."
+          exit 1
 
       - name: Sync APK to Google Drive (optional - requires OAuth secrets)
         env:
