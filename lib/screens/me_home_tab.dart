@@ -15,10 +15,50 @@ enum _TrendMetric {
   weight,
 }
 
+class _TargetDef {
+  const _TargetDef({
+    required this.key,
+    required this.label,
+    required this.unit,
+    required this.decimals,
+    this.isHours = false,
+    this.placeholder = '',
+  });
+
+  final String key;
+  final String label;
+  final String unit;
+  final int decimals;
+  final bool isHours;
+  final String placeholder;
+}
+
+class _EditFieldDef {
+  const _EditFieldDef({
+    required this.name,
+    required this.label,
+    this.isText = false,
+    this.isMultiline = false,
+    this.isDecimal = false,
+  });
+
+  final String name;
+  final String label;
+  final bool isText;
+  final bool isMultiline;
+  final bool isDecimal;
+}
+
+class _EditSectionDef {
+  const _EditSectionDef({required this.title, required this.fields});
+
+  final String title;
+  final List<_EditFieldDef> fields;
+}
+
 /// Native Choa Me screen (me.choa.info — Garmin Connect Personal API).
-/// Displays date-by-date drilldown (steps, Body Battery, stress, sleep stages,
-/// vitals) and period trend charts (7 / 14 / 30 days) with past days served
-/// from PostgreSQL DB and today fetched live from Garmin Personal API.
+/// Supports date-by-date drilldown, editable daily health detail sheet,
+/// per-metric custom target/baseline lines on trend charts, and 7/14/30d trends.
 class MeHomeTab extends StatefulWidget {
   const MeHomeTab({
     super.key,
@@ -34,7 +74,8 @@ class MeHomeTab extends StatefulWidget {
 }
 
 class _MeHomeTabState extends State<MeHomeTab> {
-  static const int _stepGoal = 10000;
+  static const int _defaultStepGoal = 10000;
+  static const int _defaultSleepGoalMin = 420;
   static const List<String> _dowKo = ['일', '월', '화', '수', '목', '금', '토'];
   static const Color _deepColor = Color(0xFF3949AB);
   static const Color _lightColor = Color(0xFF42A5F5);
@@ -42,12 +83,194 @@ class _MeHomeTabState extends State<MeHomeTab> {
   static const Color _awakeColor = Color(0xFFFFA726);
   static const Color _bbTeal = Color(0xFF26A69A);
 
+  static const List<_TargetDef> _targetDefs = [
+    _TargetDef(
+      key: 'steps',
+      label: '목표 걸음수',
+      unit: '보',
+      decimals: 0,
+      placeholder: '10000',
+    ),
+    _TargetDef(
+      key: 'sleepMinutes',
+      label: '목표 수면 시간',
+      unit: '시간',
+      decimals: 1,
+      isHours: true,
+      placeholder: '7.0',
+    ),
+    _TargetDef(
+      key: 'weight',
+      label: '목표 체중',
+      unit: 'kg',
+      decimals: 1,
+      placeholder: '70.0',
+    ),
+    _TargetDef(
+      key: 'bodyBattery',
+      label: '기준 Body Battery',
+      unit: '점',
+      decimals: 0,
+      placeholder: '75',
+    ),
+    _TargetDef(
+      key: 'stress',
+      label: '기준 스트레스',
+      unit: '점',
+      decimals: 0,
+      placeholder: '30',
+    ),
+    _TargetDef(
+      key: 'hrv',
+      label: '기준 HRV',
+      unit: 'ms',
+      decimals: 0,
+      placeholder: '60',
+    ),
+    _TargetDef(
+      key: 'restingHr',
+      label: '기준 안정시 심박',
+      unit: 'bpm',
+      decimals: 0,
+      placeholder: '55',
+    ),
+    _TargetDef(
+      key: 'spo2',
+      label: '기준 SpO2',
+      unit: '%',
+      decimals: 1,
+      placeholder: '97.5',
+    ),
+    _TargetDef(
+      key: 'bodyFat',
+      label: '목표 체지방률',
+      unit: '%',
+      decimals: 1,
+      placeholder: '15.0',
+    ),
+  ];
+
+  static const List<_EditSectionDef> _editSections = [
+    _EditSectionDef(
+      title: '활동 · 에너지',
+      fields: [
+        _EditFieldDef(name: 'steps', label: '걸음수 (보)'),
+        _EditFieldDef(name: 'meta.stepGoal', label: '일일 걸음 목표'),
+        _EditFieldDef(
+          name: 'meta.distanceKm',
+          label: '이동거리 (km)',
+          isDecimal: true,
+        ),
+        _EditFieldDef(name: 'activeKcal', label: '활동 칼로리 (kcal)'),
+        _EditFieldDef(name: 'meta.totalKcal', label: '총 칼로리 (kcal)'),
+        _EditFieldDef(name: 'meta.floorsClimbed', label: '오른 층수'),
+        _EditFieldDef(name: 'meta.elevationGainedM', label: '상승고도 (m)'),
+        _EditFieldDef(name: 'meta.intensityModerateMin', label: '중강도 (분)'),
+        _EditFieldDef(name: 'meta.intensityVigorousMin', label: '고강도 (분)'),
+      ],
+    ),
+    _EditSectionDef(
+      title: '회복 · Body Battery · 스트레스 · 심박',
+      fields: [
+        _EditFieldDef(name: 'meta.bodyBatteryCurrent', label: 'BB 현재'),
+        _EditFieldDef(name: 'meta.bodyBatteryHighest', label: 'BB 최고'),
+        _EditFieldDef(name: 'meta.bodyBatteryLowest', label: 'BB 최저'),
+        _EditFieldDef(name: 'meta.bodyBatteryCharged', label: 'BB 충전(+)'),
+        _EditFieldDef(name: 'meta.bodyBatteryDrained', label: 'BB 소모(-)'),
+        _EditFieldDef(name: 'meta.stressAvg', label: '스트레스 평균'),
+        _EditFieldDef(name: 'meta.stressMax', label: '스트레스 최대'),
+        _EditFieldDef(name: 'restingHr', label: '안정시 심박 (bpm)'),
+        _EditFieldDef(name: 'avgHr', label: '평균 심박 (bpm)'),
+        _EditFieldDef(name: 'meta.minHr', label: '최저 심박'),
+        _EditFieldDef(name: 'meta.maxHr', label: '최고 심박'),
+        _EditFieldDef(name: 'meta.hrvMs', label: 'HRV (ms)', isDecimal: true),
+        _EditFieldDef(
+          name: 'meta.hrvWeeklyAvgMs',
+          label: 'HRV 주간 평균',
+          isDecimal: true,
+        ),
+        _EditFieldDef(
+          name: 'meta.hrvStatus',
+          label: 'HRV 상태',
+          isText: true,
+        ),
+      ],
+    ),
+    _EditSectionDef(
+      title: '수면 · 단계',
+      fields: [
+        _EditFieldDef(name: 'sleepMinutes', label: '총 수면 (분)'),
+        _EditFieldDef(name: 'meta.sleepScore', label: '수면 점수'),
+        _EditFieldDef(name: 'meta.sleepDeepMin', label: '깊은 수면 (분)'),
+        _EditFieldDef(name: 'meta.sleepLightMin', label: '얕은 수면 (분)'),
+        _EditFieldDef(name: 'meta.sleepRemMin', label: 'REM 수면 (분)'),
+        _EditFieldDef(name: 'meta.sleepAwakeMin', label: '깸 (분)'),
+      ],
+    ),
+    _EditSectionDef(
+      title: '체성분 · 기타 생체 지표',
+      fields: [
+        _EditFieldDef(name: 'weightKg', label: '체중 (kg)', isDecimal: true),
+        _EditFieldDef(
+          name: 'bodyFatPct',
+          label: '체지방률 (%)',
+          isDecimal: true,
+        ),
+        _EditFieldDef(name: 'meta.bmi', label: 'BMI', isDecimal: true),
+        _EditFieldDef(
+          name: 'meta.muscleMassKg',
+          label: '근육량 (kg)',
+          isDecimal: true,
+        ),
+        _EditFieldDef(
+          name: 'meta.bodyWaterPct',
+          label: '체수분 (%)',
+          isDecimal: true,
+        ),
+        _EditFieldDef(
+          name: 'meta.spo2Pct',
+          label: 'SpO2 (%)',
+          isDecimal: true,
+        ),
+        _EditFieldDef(
+          name: 'meta.respiratoryRate',
+          label: '호흡수 (/분)',
+          isDecimal: true,
+        ),
+        _EditFieldDef(name: 'meta.vo2Max', label: 'VO2 Max', isDecimal: true),
+        _EditFieldDef(
+          name: 'meta.fitnessAge',
+          label: '피트니스 나이',
+          isDecimal: true,
+        ),
+        _EditFieldDef(
+          name: 'meta.hydrationL',
+          label: '수분 섭취 (L)',
+          isDecimal: true,
+        ),
+        _EditFieldDef(name: 'meta.bmrKcal', label: '기초대사량 (kcal)'),
+      ],
+    ),
+    _EditSectionDef(
+      title: '메모',
+      fields: [
+        _EditFieldDef(
+          name: 'meta.notes',
+          label: '컨디션 / 메모',
+          isText: true,
+          isMultiline: true,
+        ),
+      ],
+    ),
+  ];
+
   bool _loadedOnce = false;
   bool _loading = false;
   bool _syncingGarmin = false;
   int _selectedDays = 14;
   String? _selectedDate;
   _TrendMetric _selectedMetric = _TrendMetric.bodyBattery;
+  Map<String, double> _targets = {};
   String? _notice;
 
   Map<String, dynamic>? _serverStatus;
@@ -104,6 +327,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
         _serverStatus = status;
         _serverSummary = summary;
         _selectedDate = nextSelected;
+        _targets = _parseTargetsMap(summary['targets']);
       });
     } catch (e) {
       if (!mounted) return;
@@ -170,6 +394,31 @@ class _MeHomeTabState extends State<MeHomeTab> {
     return null;
   }
 
+  Map<String, double> _parseTargetsMap(Object? raw) {
+    final m = _asMap(raw);
+    if (m == null) return {};
+    final out = <String, double>{};
+    for (final entry in m.entries) {
+      final v = _asDouble(entry.value);
+      if (v != null) out[entry.key] = v;
+    }
+    return out;
+  }
+
+  int _effectiveStepGoal([Map<String, dynamic>? rowMeta]) {
+    final t = _targets['steps'];
+    if (t != null && t > 0) return t.round();
+    final m = _asInt(rowMeta?['stepGoal']);
+    if (m != null && m > 0) return m;
+    return _defaultStepGoal;
+  }
+
+  int _effectiveSleepGoalMin() {
+    final t = _targets['sleepMinutes'];
+    if (t != null && t > 0) return t.round();
+    return _defaultSleepGoalMin;
+  }
+
   String? _str(Object? v) {
     if (v == null) return null;
     final s = v.toString().trim();
@@ -225,6 +474,32 @@ class _MeHomeTabState extends State<MeHomeTab> {
     return count > 0 ? sum / count : null;
   }
 
+  Map<String, double?> _periodAverages(List<Map<String, dynamic>> metrics) {
+    return {
+      'steps': _avgOf(metrics.map((m) => _asDouble(m['steps']))),
+      'sleepMinutes': _avgOf(metrics.map((m) => _asDouble(m['sleep_minutes']))),
+      'weight': _avgOf(metrics.map((m) => _asDouble(m['weight_kg']))),
+      'bodyBattery': _avgOf(
+        metrics.map(
+          (m) =>
+              _asDouble(_asMap(m['raw_meta'])?['bodyBatteryCurrent']) ??
+              _asDouble(_asMap(m['raw_meta'])?['bodyBatteryHighest']),
+        ),
+      ),
+      'stress': _avgOf(
+        metrics.map((m) => _asDouble(_asMap(m['raw_meta'])?['stressAvg'])),
+      ),
+      'hrv': _avgOf(
+        metrics.map((m) => _asDouble(_asMap(m['raw_meta'])?['hrvMs'])),
+      ),
+      'restingHr': _avgOf(metrics.map((m) => _asDouble(m['resting_hr']))),
+      'spo2': _avgOf(
+        metrics.map((m) => _asDouble(_asMap(m['raw_meta'])?['spo2Pct'])),
+      ),
+      'bodyFat': _avgOf(metrics.map((m) => _asDouble(m['body_fat_pct']))),
+    };
+  }
+
   Object? _findLatestMeta(List<Map<String, dynamic>> metrics, String key) {
     for (final row in metrics) {
       final meta = _asMap(row['raw_meta']);
@@ -268,6 +543,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
   String _formatSource(Map<String, dynamic> row) {
     final meta = _asMap(row['raw_meta']);
+    if (meta?['userEdited'] == true) return '직접 수정';
     if (meta?['liveToday'] == true) return 'Garmin 실시간';
     if (meta?['garminFinalized'] == true) return 'Garmin DB';
     final src = _str(row['source']);
@@ -285,6 +561,95 @@ class _MeHomeTabState extends State<MeHomeTab> {
     return '${kst.month}/${kst.day} $hh:$mm';
   }
 
+  String _readRowField(Map<String, dynamic> row, String name) {
+    final meta = _asMap(row['raw_meta']) ?? const <String, dynamic>{};
+    Object? raw;
+    if (name.startsWith('meta.')) {
+      raw = meta[name.substring(5)];
+    } else {
+      raw = switch (name) {
+        'steps' => row['steps'],
+        'sleepMinutes' => row['sleep_minutes'],
+        'restingHr' => row['resting_hr'],
+        'avgHr' => row['avg_hr'],
+        'activeKcal' => row['active_kcal'],
+        'weightKg' => row['weight_kg'],
+        'bodyFatPct' => row['body_fat_pct'],
+        _ => null,
+      };
+    }
+    return raw == null ? '' : raw.toString();
+  }
+
+  // ---- Interactive Sheets (Daily Detail/Edit & Targets) ----
+
+  Future<void> _openDailyEditSheet(Map<String, dynamic> row) async {
+    final dateStr = _str(row['metric_date']);
+    if (dateStr == null) return;
+
+    final initialValues = <String, String>{};
+    for (final sec in _editSections) {
+      for (final f in sec.fields) {
+        initialValues[f.name] = _readRowField(row, f.name);
+      }
+    }
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _MeDailyEditSheet(
+        dateStr: dateStr,
+        dowLabel: _dowLabel(dateStr),
+        sourceLabel: _formatSource(row),
+        sections: _editSections,
+        initialValues: initialValues,
+        onSubmit: (payload) => widget.api.updateMeDailyMetric(dateStr, payload),
+      ),
+    );
+    if (saved == true && mounted) {
+      setState(() {
+        _selectedDate = dateStr;
+        _notice = '$dateStr 일일 헬스 기록이 저장되었습니다.';
+      });
+      await _refreshAll(forceToday: false, clearNotice: false);
+    }
+  }
+
+  Future<void> _openTargetsSheet({String? focusKey}) async {
+    final metrics = _extractMetrics(_serverSummary);
+    final avgs = _periodAverages(metrics);
+
+    final updated = await showModalBottomSheet<Map<String, double>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _MeTargetsSheet(
+        selectedDays: _selectedDays,
+        focusKey: focusKey,
+        defs: _targetDefs,
+        initialTargets: _targets,
+        averages: avgs,
+        onSubmit: (next) async {
+          final res = await widget.api.updateMeHealthTargets(
+            next,
+            replace: true,
+          );
+          if (res['ok'] == true) {
+            return (_parseTargetsMap(res['targets']), null);
+          }
+          return (null, _str(res['message']) ?? '목표 저장 실패');
+        },
+      ),
+    );
+    if (updated != null && mounted) {
+      setState(() {
+        _targets = updated;
+        _notice = '지표별 목표 · 기준선이 저장되어 차트에 반영되었습니다.';
+      });
+    }
+  }
+
   // ---- Build ----
 
   @override
@@ -297,7 +662,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final metrics = _extractMetrics(_serverSummary);
     final chrono = _chronologicalMetrics(metrics);
     final workouts = _extractWorkouts(_serverSummary);
-    final todayStr = _str(_serverSummary?['today']) ?? _str(_serverStatus?['today']);
+    final todayStr =
+        _str(_serverSummary?['today']) ?? _str(_serverStatus?['today']);
     final garminConfigured =
         _serverStatus?['garminApiConfigured'] == true ||
             _serverSummary?['garminApiConfigured'] == true;
@@ -477,7 +843,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 ),
                 IconButton(
                   tooltip: '새로고침',
-                  onPressed: _loading ? null : () => _refreshAll(forceToday: true),
+                  onPressed:
+                      _loading ? null : () => _refreshAll(forceToday: true),
                   icon: _loading
                       ? SizedBox(
                           width: 18,
@@ -496,13 +863,17 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Wrap(
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Wrap(
                     spacing: 6,
-                    runSpacing: 6,
                     children: [7, 14, 30].map((d) {
                       final active = _selectedDays == d;
                       return ChoiceChip(
@@ -513,33 +884,55 @@ class _MeHomeTabState extends State<MeHomeTab> {
                       );
                     }).toList(),
                   ),
-                ),
-                if (garminConfigured)
-                  FilledButton.icon(
-                    onPressed: _syncingGarmin ? null : _syncGarminNow,
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey<String>('me_open_targets_btn'),
+                        onPressed: () => _openTargetsSheet(),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          minimumSize: const Size(0, 34),
+                        ),
+                        icon: const Icon(Icons.flag_rounded, size: 15),
+                        label: const Text(
+                          '목표 설정',
+                          style: TextStyle(fontSize: 12),
+                        ),
                       ),
-                      minimumSize: const Size(0, 36),
-                    ),
-                    icon: _syncingGarmin
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                      if (garminConfigured)
+                        FilledButton.icon(
+                          onPressed: _syncingGarmin ? null : _syncGarminNow,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
                             ),
-                          )
-                        : const Icon(Icons.sync_rounded, size: 16),
-                    label: Text(
-                      _syncingGarmin ? '동기화 중...' : 'Garmin 동기화',
-                      style: const TextStyle(fontSize: 12),
-                    ),
+                            minimumSize: const Size(0, 34),
+                          ),
+                          icon: _syncingGarmin
+                              ? const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.sync_rounded, size: 15),
+                          label: Text(
+                            _syncingGarmin ? '동기화 중...' : 'Garmin 동기화',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
@@ -555,6 +948,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
     required List<Map<String, dynamic>> metrics,
   }) {
     final theme = Theme.of(context);
+    final stepGoal = _effectiveStepGoal();
     final stepAvg = _avgOf(metrics.map((m) => _asDouble(m['steps'])));
     int goalDays = 0;
     int maxSteps = -1;
@@ -562,11 +956,11 @@ class _MeHomeTabState extends State<MeHomeTab> {
       final s = _asInt(m['steps']);
       if (s != null) {
         if (s > maxSteps) maxSteps = s;
-        final goal = _asInt(_asMap(m['raw_meta'])?['stepGoal']) ?? _stepGoal;
-        if (s >= goal) goalDays++;
+        if (s >= stepGoal) goalDays++;
       }
     }
 
+    final sleepGoalMin = _effectiveSleepGoalMin();
     final sleepAvg = _avgOf(metrics.map((m) => _asDouble(m['sleep_minutes'])));
     final sleepScoreAvg = _avgOf(
       metrics.map((m) => _asDouble(_asMap(m['raw_meta'])?['sleepScore'])),
@@ -575,10 +969,14 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final bbCurrent = _asInt(_findLatestMeta(metrics, 'bodyBatteryCurrent')) ??
         _asInt(_findLatestMeta(metrics, 'bodyBatteryHighest'));
     final bbHighAvg = _avgOf(
-      metrics.map((m) => _asDouble(_asMap(m['raw_meta'])?['bodyBatteryHighest'])),
+      metrics.map(
+        (m) => _asDouble(_asMap(m['raw_meta'])?['bodyBatteryHighest']),
+      ),
     );
     final bbLowAvg = _avgOf(
-      metrics.map((m) => _asDouble(_asMap(m['raw_meta'])?['bodyBatteryLowest'])),
+      metrics.map(
+        (m) => _asDouble(_asMap(m['raw_meta'])?['bodyBatteryLowest']),
+      ),
     );
 
     final stressAvg = _avgOf(
@@ -615,8 +1013,16 @@ class _MeHomeTabState extends State<MeHomeTab> {
         .whereType<double>()
         .toList();
     final latestWeight = weightList.isNotEmpty ? weightList.first : null;
+    final targetWeight = _targets['weight'];
     String weightSub = 'kg';
-    if (weightList.length >= 2) {
+    if (targetWeight != null && latestWeight != null) {
+      final gap = latestWeight - targetWeight;
+      final sign = gap > 0 ? '+' : '';
+      weightSub =
+          '목표 ${targetWeight.toStringAsFixed(1)}kg ($sign${gap.toStringAsFixed(1)})';
+    } else if (targetWeight != null) {
+      weightSub = '목표 ${targetWeight.toStringAsFixed(1)}kg';
+    } else if (weightList.length >= 2) {
       final diff = weightList.first - weightList.last;
       final sign = diff > 0 ? '+' : '';
       weightSub = 'kg · 변화 $sign${diff.toStringAsFixed(1)}kg';
@@ -626,45 +1032,59 @@ class _MeHomeTabState extends State<MeHomeTab> {
       (
         '평균 걸음수',
         stepAvg != null ? _formatInt(stepAvg.round()) : '-',
-        maxSteps >= 0 ? '목표달성 $goalDays일 · 최고 ${_formatInt(maxSteps)}' : 'steps / day',
+        maxSteps >= 0
+            ? '목표 ${_formatInt(stepGoal)} · 달성 $goalDays일'
+            : '목표 ${_formatInt(stepGoal)}보',
         accent,
       ),
       (
         '평균 수면',
         sleepAvg != null ? _formatSleep(sleepAvg.round()) : '-',
-        sleepScoreAvg != null ? '평균 점수 ${sleepScoreAvg.round()}점' : 'hours / night',
+        sleepScoreAvg != null
+            ? '목표 ${(sleepGoalMin / 60).toStringAsFixed(1)}h · ${sleepScoreAvg.round()}점'
+            : '목표 ${(sleepGoalMin / 60).toStringAsFixed(1)}시간',
         _deepColor,
       ),
       (
         'Body Battery',
         bbCurrent != null ? '$bbCurrent' : '-',
-        bbHighAvg != null && bbLowAvg != null
-            ? '평균 최고 ${bbHighAvg.round()} · 최저 ${bbLowAvg.round()}'
-            : 'Garmin 회복 지수',
+        _targets['bodyBattery'] != null
+            ? '기준 ${_targets['bodyBattery']!.round()}점'
+            : (bbHighAvg != null && bbLowAvg != null
+                ? '평균 ${bbLowAvg.round()}~${bbHighAvg.round()}'
+                : 'Garmin 회복 지수'),
         _bbTeal,
       ),
       (
         '평균 스트레스',
         stressAvg != null ? '${stressAvg.round()}' : '-',
-        maxStress >= 0 ? '기간 최대 $maxStress / 100' : '0–100',
+        _targets['stress'] != null
+            ? '기준 ${_targets['stress']!.round()} 이하'
+            : (maxStress >= 0 ? '기간 최대 $maxStress / 100' : '0–100'),
         ChoaColors.warning(theme.brightness),
       ),
       (
         'HRV',
         hrvAvg != null ? '${hrvAvg.round()}ms' : '-',
-        hrvStatus ?? '기간 평균',
+        _targets['hrv'] != null
+            ? '기준 ${_targets['hrv']!.round()}ms'
+            : (hrvStatus ?? '기간 평균'),
         _remColor,
       ),
       (
         '안정시 심박',
         latestHr != null ? '${latestHr}bpm' : '-',
-        hrAvg != null ? '기간 평균 ${hrAvg.round()}bpm' : 'bpm',
+        _targets['restingHr'] != null
+            ? '기준 ${_targets['restingHr']!.round()}bpm'
+            : (hrAvg != null ? '기간 평균 ${hrAvg.round()}bpm' : 'bpm'),
         ChoaColors.danger(theme.brightness),
       ),
       (
         '혈중산소 SpO2',
         spo2Latest != null ? '${spo2Latest.toStringAsFixed(1)}%' : '-',
-        spo2Avg != null ? '평균 ${spo2Avg.toStringAsFixed(1)}%' : '%',
+        _targets['spo2'] != null
+            ? '기준 ${_targets['spo2']!.toStringAsFixed(1)}%'
+            : (spo2Avg != null ? '평균 ${spo2Avg.toStringAsFixed(1)}%' : '%'),
         _lightColor,
       ),
       (
@@ -792,13 +1212,13 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final dateStr = _str(selectedRow['metric_date']) ?? '-';
     final meta = _asMap(selectedRow['raw_meta']) ?? const <String, dynamic>{};
     final isToday = dateStr == todayStr;
-    final selectedIdx = chrono.indexWhere((m) => _str(m['metric_date']) == dateStr);
+    final selectedIdx =
+        chrono.indexWhere((m) => _str(m['metric_date']) == dateStr);
 
     final steps = _asInt(selectedRow['steps']);
-    final stepGoal = _asInt(meta['stepGoal']) ?? _stepGoal;
-    final goalPct = steps != null && stepGoal > 0
-        ? ((steps / stepGoal) * 100).round()
-        : 0;
+    final stepGoal = _effectiveStepGoal(meta);
+    final goalPct =
+        steps != null && stepGoal > 0 ? ((steps / stepGoal) * 100).round() : 0;
     final activeKcal = _asInt(selectedRow['active_kcal']);
     final totalKcal = _asInt(meta['totalKcal']);
     final distKm = _asDouble(meta['distanceKm']);
@@ -819,6 +1239,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final hrvStatus = _str(meta['hrvStatus']);
 
     final sleepMin = _asInt(selectedRow['sleep_minutes']);
+    final sleepGoalMin = _effectiveSleepGoalMin();
     final sleepScore = _asInt(meta['sleepScore']);
     final deepMin = _asInt(meta['sleepDeepMin']) ?? 0;
     final lightMin = _asInt(meta['sleepLightMin']) ?? 0;
@@ -836,6 +1257,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final vitalChips = <(String, String)>[];
     final rhr = _asInt(selectedRow['resting_hr']);
     if (rhr != null) vitalChips.add(('안정시 심박', '${rhr}bpm'));
+    final avgHr = _asInt(selectedRow['avg_hr']);
+    if (avgHr != null) vitalChips.add(('평균 심박', '${avgHr}bpm'));
     final minHr = _asInt(meta['minHr']);
     final maxHr = _asInt(meta['maxHr']);
     if (minHr != null && maxHr != null) {
@@ -867,6 +1290,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
     if (water != null) vitalChips.add(('체수분', '${water.toStringAsFixed(1)}%'));
     final hydr = _asDouble(meta['hydrationL']);
     if (hydr != null) vitalChips.add(('수분 섭취', '${hydr.toStringAsFixed(2)}L'));
+    final notes = _str(meta['notes']);
+    if (notes != null) vitalChips.add(('메모', notes));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -912,6 +1337,16 @@ class _MeHomeTabState extends State<MeHomeTab> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  TextButton.icon(
+                    key: const ValueKey<String>('me_edit_selected_day_btn'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: const Size(0, 28),
+                    ),
+                    onPressed: () => _openDailyEditSheet(selectedRow),
+                    icon: const Icon(Icons.edit_rounded, size: 14),
+                    label: const Text('수정', style: TextStyle(fontSize: 11.5)),
+                  ),
                   IconButton(
                     tooltip: '이전 날짜',
                     padding: EdgeInsets.zero,
@@ -1255,9 +1690,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  stressMax != null
-                      ? '최대 $stressMax / 100'
-                      : '스트레스 데이터 없음',
+                  stressMax != null ? '최대 $stressMax / 100' : '스트레스 데이터 없음',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: cs.onSurfaceVariant,
                     fontSize: 11,
@@ -1278,13 +1711,16 @@ class _MeHomeTabState extends State<MeHomeTab> {
               children: [
                 Row(
                   children: [
-                    Text(
-                      '수면 단계 분석',
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: Text(
+                        '수면 단계 분석',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                    const Spacer(),
                     _MiniPill(
                       label: sleepScore != null ? '점수 $sleepScore점' : '점수 -',
                       color: (sleepScore ?? 0) >= 75
@@ -1294,9 +1730,9 @@ class _MeHomeTabState extends State<MeHomeTab> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       _formatSleep(sleepMin),
@@ -1304,12 +1740,11 @@ class _MeHomeTabState extends State<MeHomeTab> {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(width: 8),
                     if (sleepMin != null)
                       Text(
-                        sleepMin >= 420
-                            ? '권장 7시간 달성'
-                            : '7시간 대비 -${420 - sleepMin}분',
+                        sleepMin >= sleepGoalMin
+                            ? '목표 ${(sleepGoalMin / 60).toStringAsFixed(1)}시간 달성'
+                            : '목표 대비 -${sleepGoalMin - sleepMin}분',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
@@ -1455,15 +1890,18 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final dangerColor = ChoaColors.danger(theme.brightness);
 
     // Steps data
+    final stepGoal = _effectiveStepGoal();
     final stepValues = chrono.map((m) => _asDouble(m['steps'])).toList();
     final stepAvg = _avgOf(stepValues);
 
     // Sleep data
+    final sleepGoalMin = _effectiveSleepGoalMin();
     final sleepTotals =
         chrono.map((m) => _asDouble(m['sleep_minutes'])).toList();
     final sleepAvg = _avgOf(sleepTotals);
 
     // Recovery metric config
+    late final String metricTargetKey;
     late final String metricTitle;
     late final String metricUnit;
     late final Color metricColor;
@@ -1476,6 +1914,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
     switch (_selectedMetric) {
       case _TrendMetric.bodyBattery:
+        metricTargetKey = 'bodyBattery';
         metricTitle = 'Body Battery 추세';
         metricUnit = '';
         metricColor = _bbTeal;
@@ -1491,6 +1930,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
           highVals.add(_asDouble(meta?['bodyBatteryHighest']));
         }
       case _TrendMetric.stress:
+        metricTargetKey = 'stress';
         metricTitle = '평균 스트레스 추세';
         metricUnit = '';
         metricColor = warnColor;
@@ -1503,6 +1943,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
           highVals.add(_asDouble(meta?['stressMax']));
         }
       case _TrendMetric.hrv:
+        metricTargetKey = 'hrv';
         metricTitle = 'HRV (심박변이도) 추세';
         metricUnit = 'ms';
         metricColor = _remColor;
@@ -1512,6 +1953,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
           highVals.add(null);
         }
       case _TrendMetric.restingHr:
+        metricTargetKey = 'restingHr';
         metricTitle = '안정시 심박 추세';
         metricUnit = 'bpm';
         metricColor = dangerColor;
@@ -1521,6 +1963,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
           highVals.add(null);
         }
       case _TrendMetric.weight:
+        metricTargetKey = 'weight';
         metricTitle = '체중 추세';
         metricUnit = 'kg';
         metricColor = accent;
@@ -1532,14 +1975,21 @@ class _MeHomeTabState extends State<MeHomeTab> {
         }
     }
 
+    final metricTarget = _targets[metricTargetKey];
+    final targetFormatted = metricTarget != null
+        ? '${metricTarget.toStringAsFixed(decimals)}$metricUnit'
+        : null;
+
     final validPrimary = primaryVals.whereType<double>().toList();
-    String recoverySummary = '기록 없음';
+    String recoverySummary = targetFormatted != null
+        ? '목표 $targetFormatted · 기록 없음'
+        : '기록 없음';
     if (validPrimary.isNotEmpty) {
       final mn = validPrimary.reduce(math.min);
       final mx = validPrimary.reduce(math.max);
       final av = validPrimary.reduce((a, b) => a + b) / validPrimary.length;
       recoverySummary =
-          '최저 ${mn.toStringAsFixed(decimals)}$metricUnit · 평균 ${av.toStringAsFixed(decimals)}$metricUnit · 최고 ${mx.toStringAsFixed(decimals)}$metricUnit';
+          '최저 ${mn.toStringAsFixed(decimals)}$metricUnit · 평균 ${av.toStringAsFixed(decimals)}$metricUnit · 최고 ${mx.toStringAsFixed(decimals)}$metricUnit${targetFormatted != null ? ' · 목표 $targetFormatted' : ''}';
     }
 
     final dates = chrono.map((m) => _str(m['metric_date']) ?? '').toList();
@@ -1570,7 +2020,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 ),
               ),
               Text(
-                '차트 탭으로 날짜 선택',
+                '차트별 목표선 설정 가능',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: cs.onSurfaceVariant,
                   fontSize: 11,
@@ -1588,22 +2038,40 @@ class _MeHomeTabState extends State<MeHomeTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      '걸음수 추세',
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        '걸음수 추세',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                    _MiniPill(
-                      label: stepAvg != null
-                          ? '평균 ${_formatInt(stepAvg.round())}보'
-                          : '-',
-                      color: accent,
-                    ),
-                  ],
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _MiniPill(
+                            label: stepAvg != null
+                                ? '평균 ${_formatInt(stepAvg.round())}보'
+                                : '-',
+                            color: accent,
+                          ),
+                          const SizedBox(width: 6),
+                          _TargetPillButton(
+                            label: '목표 ${_formatInt(stepGoal)}',
+                            active: _targets.containsKey('steps'),
+                            color: successColor,
+                            onTap: () => _openTargetsSheet(focusKey: 'steps'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
                 _InteractiveChartBox(
@@ -1614,7 +2082,8 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     dates: dates.map(_shortDate).toList(),
                     values: stepValues,
                     selectedIndex: selectedIdx,
-                    goalValue: _stepGoal.toDouble(),
+                    goalValue: stepGoal.toDouble(),
+                    goalLabel: '목표 ${_formatInt(stepGoal)}',
                     barColor: accent,
                     goalColor: successColor,
                     gridColor: cs.outlineVariant,
@@ -1635,22 +2104,42 @@ class _MeHomeTabState extends State<MeHomeTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      '수면 시간 · 단계 추세',
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        '수면 시간 · 단계 추세',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                    _MiniPill(
-                      label: sleepAvg != null
-                          ? '평균 ${_formatSleep(sleepAvg.round())}'
-                          : '-',
-                      color: _deepColor,
-                    ),
-                  ],
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _MiniPill(
+                            label: sleepAvg != null
+                                ? '평균 ${_formatSleep(sleepAvg.round())}'
+                                : '-',
+                            color: _deepColor,
+                          ),
+                          const SizedBox(width: 6),
+                          _TargetPillButton(
+                            label:
+                                '목표 ${(sleepGoalMin / 60).toStringAsFixed(1)}h',
+                            active: _targets.containsKey('sleepMinutes'),
+                            color: successColor,
+                            onTap: () =>
+                                _openTargetsSheet(focusKey: 'sleepMinutes'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
                 _InteractiveChartBox(
@@ -1661,15 +2150,30 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     dates: dates.map(_shortDate).toList(),
                     totals: sleepTotals,
                     deeps: chrono
-                        .map((m) => _asDouble(_asMap(m['raw_meta'])?['sleepDeepMin']) ?? 0)
+                        .map(
+                          (m) =>
+                              _asDouble(_asMap(m['raw_meta'])?['sleepDeepMin']) ??
+                              0,
+                        )
                         .toList(),
                     lights: chrono
-                        .map((m) => _asDouble(_asMap(m['raw_meta'])?['sleepLightMin']) ?? 0)
+                        .map(
+                          (m) =>
+                              _asDouble(
+                                _asMap(m['raw_meta'])?['sleepLightMin'],
+                              ) ??
+                              0,
+                        )
                         .toList(),
                     rems: chrono
-                        .map((m) => _asDouble(_asMap(m['raw_meta'])?['sleepRemMin']) ?? 0)
+                        .map(
+                          (m) =>
+                              _asDouble(_asMap(m['raw_meta'])?['sleepRemMin']) ??
+                              0,
+                        )
                         .toList(),
                     selectedIndex: selectedIdx,
+                    goalMinutes: sleepGoalMin.toDouble(),
                     goalColor: successColor,
                     gridColor: cs.outlineVariant,
                     labelColor: cs.onSurfaceVariant,
@@ -1683,7 +2187,10 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     const _LegendDot(color: _deepColor, text: '깊은'),
                     const _LegendDot(color: _lightColor, text: '얕은'),
                     const _LegendDot(color: _remColor, text: 'REM'),
-                    _LegendDot(color: successColor, text: '7시간 기준'),
+                    _LegendDot(
+                      color: successColor,
+                      text: '${(sleepGoalMin / 60).toStringAsFixed(1)}시간 기준',
+                    ),
                   ],
                 ),
               ],
@@ -1699,10 +2206,31 @@ class _MeHomeTabState extends State<MeHomeTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  metricTitle,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        metricTitle,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      _TargetPillButton(
+                        key: const ValueKey<String>('me_recovery_target_btn'),
+                        label: targetFormatted != null
+                            ? '목표 $targetFormatted'
+                            : '기준선 설정',
+                        active: targetFormatted != null,
+                        color: successColor,
+                        onTap: () =>
+                            _openTargetsSheet(focusKey: metricTargetKey),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -1728,7 +2256,10 @@ class _MeHomeTabState extends State<MeHomeTab> {
                       return Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: ChoiceChip(
-                          label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
+                          label: Text(
+                            opt.$2,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
                           selected: selected,
                           visualDensity: VisualDensity.compact,
                           onSelected: (_) =>
@@ -1761,9 +2292,15 @@ class _MeHomeTabState extends State<MeHomeTab> {
                       values: primaryVals,
                       lows: lowVals,
                       highs: highVals,
-                      showRangeBars: _selectedMetric == _TrendMetric.bodyBattery,
+                      showRangeBars:
+                          _selectedMetric == _TrendMetric.bodyBattery,
                       showHighDots: _selectedMetric == _TrendMetric.stress,
                       selectedIndex: selectedIdx,
+                      targetValue: metricTarget,
+                      targetLabel: targetFormatted != null
+                          ? '목표 $targetFormatted'
+                          : null,
+                      targetColor: successColor,
                       lineColor: metricColor,
                       highDotColor: dangerColor,
                       surfaceColor: cs.surface,
@@ -1827,14 +2364,20 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final theme = Theme.of(context);
     final stats = _asMap(_serverSummary?['stats']);
     final totalMin = _asInt(stats?['workoutTotalMinutes']) ??
-        workouts.fold<int>(0, (s, w) => s + (_asInt(w['duration_minutes']) ?? 0));
+        workouts.fold<int>(
+          0,
+          (s, w) => s + (_asInt(w['duration_minutes']) ?? 0),
+        );
     final totalKm = _asDouble(stats?['workoutTotalDistanceKm']) ??
         workouts.fold<double>(
           0,
           (s, w) => s + (_asDouble(w['distance_km']) ?? 0),
         );
     final totalKcal = _asInt(stats?['workoutTotalCaloriesKcal']) ??
-        workouts.fold<int>(0, (s, w) => s + (_asInt(w['calories_kcal']) ?? 0));
+        workouts.fold<int>(
+          0,
+          (s, w) => s + (_asInt(w['calories_kcal']) ?? 0),
+        );
 
     return Card(
       margin: EdgeInsets.zero,
@@ -1997,22 +2540,29 @@ class _MeHomeTabState extends State<MeHomeTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Text(
-                  '일별 헬스 기록',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 2,
+                children: [
+                  Text(
+                    '일별 헬스 기록',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  '${metrics.length}건',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+                  Text(
+                    '${metrics.length}건 · 탭하여 상세/수정',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      fontSize: 11,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 10),
             if (metrics.isEmpty)
@@ -2040,6 +2590,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     _asInt(meta['bodyBatteryHighest']);
                 final stress = _asInt(meta['stressAvg']);
                 final hrv = _asDouble(meta['hrvMs']);
+                final wt = _asDouble(m['weight_kg']);
                 final parts = [
                   '걸음 ${_formatInt(steps)}',
                   if (sleepMin != null)
@@ -2048,13 +2599,18 @@ class _MeHomeTabState extends State<MeHomeTab> {
                   if (bb != null) 'BB $bb',
                   if (stress != null) '스트레스 $stress',
                   if (hrv != null) 'HRV ${hrv.round()}ms',
+                  if (wt != null) '${wt.toStringAsFixed(1)}kg',
                 ].join(' · ');
 
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: InkWell(
+                    key: ValueKey<String>('me_daily_row_$d'),
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => setState(() => _selectedDate = d),
+                    onTap: () {
+                      setState(() => _selectedDate = d);
+                      _openDailyEditSheet(m);
+                    },
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -2094,6 +2650,12 @@ class _MeHomeTabState extends State<MeHomeTab> {
                           ),
                           const SizedBox(width: 8),
                           _MiniPill(label: _formatSource(m), color: accent),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.edit_outlined,
+                            size: 15,
+                            color: cs.onSurfaceVariant,
+                          ),
                         ],
                       ),
                     ),
@@ -2133,6 +2695,53 @@ class _MiniPill extends StatelessWidget {
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
           color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _TargetPillButton extends StatelessWidget {
+  const _TargetPillButton({
+    super.key,
+    required this.label,
+    required this.active,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = active ? color : ChoaColors.accent(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: accent.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.flag_rounded, size: 11, color: accent),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: accent,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -2232,7 +2841,8 @@ class _BodyBatteryBar extends StatelessWidget {
         final hi = (highest ?? current ?? 0).clamp(0, 100) / 100.0;
         final left = math.min(lo, hi) * w;
         final barW = math.max(6.0, (hi - lo).abs() * w);
-        final curX = current != null ? (current!.clamp(0, 100) / 100.0) * w : null;
+        final curX =
+            current != null ? (current!.clamp(0, 100) / 100.0) * w : null;
 
         return SizedBox(
           height: 14,
@@ -2368,6 +2978,7 @@ class _StepsBarPainter extends CustomPainter {
     required this.values,
     required this.selectedIndex,
     required this.goalValue,
+    required this.goalLabel,
     required this.barColor,
     required this.goalColor,
     required this.gridColor,
@@ -2379,6 +2990,7 @@ class _StepsBarPainter extends CustomPainter {
   final List<double?> values;
   final int selectedIndex;
   final double goalValue;
+  final String goalLabel;
   final Color barColor;
   final Color goalColor;
   final Color gridColor;
@@ -2398,7 +3010,8 @@ class _StepsBarPainter extends CustomPainter {
     final maxData = values
         .whereType<double>()
         .fold<double>(0, (mx, v) => v > mx ? v : mx);
-    final yMax = math.max(goalValue * 1.15, (maxData * 1.15 / 2000).ceil() * 2000.0);
+    final yMax =
+        math.max(goalValue * 1.15, (maxData * 1.15 / 2000).ceil() * 2000.0);
     double yFor(double v) => topPad + plotH - (v.clamp(0, yMax) / yMax) * plotH;
 
     final gridPaint = Paint()
@@ -2417,18 +3030,14 @@ class _StepsBarPainter extends CustomPainter {
         gap: 3,
       );
       final lbl = tick >= 1000 ? '${(tick / 1000).round()}k' : '${tick.round()}';
-      _drawText(canvas, lbl, Offset(leftPad - 5, y), axisStyle, align: TextAlign.right);
+      _drawText(
+        canvas,
+        lbl,
+        Offset(leftPad - 5, y),
+        axisStyle,
+        align: TextAlign.right,
+      );
     }
-
-    final goalY = yFor(goalValue);
-    _drawDashedLine(
-      canvas,
-      Offset(leftPad, goalY),
-      Offset(size.width - rightPad, goalY),
-      Paint()
-        ..color = goalColor
-        ..strokeWidth = 1.2,
-    );
 
     final n = values.length;
     final slotW = plotW / n;
@@ -2464,7 +3073,11 @@ class _StepsBarPainter extends CustomPainter {
           canvas,
           '${(v / 1000).toStringAsFixed(1)}k',
           Offset(cx, math.max(8, yTop - 8)),
-          TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: textColor),
+          TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            color: textColor,
+          ),
         );
       }
       if (i % stride == 0 || i == n - 1 || selected) {
@@ -2480,6 +3093,25 @@ class _StepsBarPainter extends CustomPainter {
         );
       }
     }
+
+    final goalY = yFor(goalValue);
+    _drawDashedLine(
+      canvas,
+      Offset(leftPad, goalY),
+      Offset(size.width - rightPad, goalY),
+      Paint()
+        ..color = goalColor
+        ..strokeWidth = 1.4,
+      dash: 5,
+      gap: 3,
+    );
+    _drawText(
+      canvas,
+      goalLabel,
+      Offset(size.width - rightPad - 2, math.max(9, goalY - 8)),
+      TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: goalColor),
+      align: TextAlign.right,
+    );
   }
 
   @override
@@ -2494,6 +3126,7 @@ class _SleepStackedPainter extends CustomPainter {
     required this.lights,
     required this.rems,
     required this.selectedIndex,
+    required this.goalMinutes,
     required this.goalColor,
     required this.gridColor,
     required this.labelColor,
@@ -2506,6 +3139,7 @@ class _SleepStackedPainter extends CustomPainter {
   final List<double> lights;
   final List<double> rems;
   final int selectedIndex;
+  final double goalMinutes;
   final Color goalColor;
   final Color gridColor;
   final Color labelColor;
@@ -2524,8 +3158,12 @@ class _SleepStackedPainter extends CustomPainter {
     final maxMin = totals
         .whereType<double>()
         .fold<double>(0, (mx, v) => v > mx ? v : mx);
-    final yMax = math.max(540.0, ((maxMin + 45) / 60).ceil() * 60.0);
-    double yFor(double min) => topPad + plotH - (min.clamp(0, yMax) / yMax) * plotH;
+    final yMax = math.max(
+      540.0,
+      ((math.max(maxMin, goalMinutes) + 45) / 60).ceil() * 60.0,
+    );
+    double yFor(double min) =>
+        topPad + plotH - (min.clamp(0, yMax) / yMax) * plotH;
 
     final gridPaint = Paint()
       ..color = gridColor
@@ -2549,16 +3187,6 @@ class _SleepStackedPainter extends CustomPainter {
         align: TextAlign.right,
       );
     }
-
-    final goalY = yFor(420);
-    _drawDashedLine(
-      canvas,
-      Offset(leftPad, goalY),
-      Offset(size.width - rightPad, goalY),
-      Paint()
-        ..color = goalColor
-        ..strokeWidth = 1.2,
-    );
 
     final n = totals.length;
     final slotW = plotW / n;
@@ -2631,7 +3259,11 @@ class _SleepStackedPainter extends CustomPainter {
           canvas,
           '${(total / 60).toStringAsFixed(1)}h',
           Offset(cx, math.max(8, topY - 8)),
-          TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: textColor),
+          TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            color: textColor,
+          ),
         );
       }
 
@@ -2648,6 +3280,25 @@ class _SleepStackedPainter extends CustomPainter {
         );
       }
     }
+
+    final goalY = yFor(goalMinutes);
+    _drawDashedLine(
+      canvas,
+      Offset(leftPad, goalY),
+      Offset(size.width - rightPad, goalY),
+      Paint()
+        ..color = goalColor
+        ..strokeWidth = 1.4,
+      dash: 5,
+      gap: 3,
+    );
+    _drawText(
+      canvas,
+      '목표 ${(goalMinutes / 60).toStringAsFixed(1)}h',
+      Offset(size.width - rightPad - 2, math.max(9, goalY - 8)),
+      TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: goalColor),
+      align: TextAlign.right,
+    );
   }
 
   @override
@@ -2669,6 +3320,9 @@ class _RecoveryLinePainter extends CustomPainter {
     required this.gridColor,
     required this.labelColor,
     required this.textColor,
+    this.targetValue,
+    this.targetLabel,
+    this.targetColor,
     this.fixedMin,
     this.fixedMax,
     this.decimals = 0,
@@ -2687,6 +3341,9 @@ class _RecoveryLinePainter extends CustomPainter {
   final Color gridColor;
   final Color labelColor;
   final Color textColor;
+  final double? targetValue;
+  final String? targetLabel;
+  final Color? targetColor;
   final double? fixedMin;
   final double? fixedMax;
   final int decimals;
@@ -2702,9 +3359,10 @@ class _RecoveryLinePainter extends CustomPainter {
     final valid = values.whereType<double>().toList();
     if (plotW <= 0 || plotH <= 0 || valid.isEmpty) return;
 
-    final mn = valid.reduce(math.min);
-    final mx = valid.reduce(math.max);
-    final span = math.max(2.0, (mx - mn) * 0.25);
+    final domain = targetValue != null ? [...valid, targetValue!] : valid;
+    final mn = domain.reduce(math.min);
+    final mx = domain.reduce(math.max);
+    final span = math.max(1.5, (mx - mn) * 0.22);
     double yMin = fixedMin ?? (mn - span).floorToDouble();
     double yMax = fixedMax ?? (mx + span).ceilToDouble();
     if (yMax <= yMin) {
@@ -2741,7 +3399,6 @@ class _RecoveryLinePainter extends CustomPainter {
       );
     }
 
-    // Build path
     final pts = <(int, Offset, double)>[];
     for (var i = 0; i < n; i++) {
       final v = values[i];
@@ -2782,7 +3439,11 @@ class _RecoveryLinePainter extends CustomPainter {
           final hi = highs[i];
           if (lo != null && hi != null) {
             final cx = xFor(i);
-            canvas.drawLine(Offset(cx, yFor(hi)), Offset(cx, yFor(lo)), rangePaint);
+            canvas.drawLine(
+              Offset(cx, yFor(hi)),
+              Offset(cx, yFor(lo)),
+              rangePaint,
+            );
           }
         }
       }
@@ -2796,6 +3457,33 @@ class _RecoveryLinePainter extends CustomPainter {
           ..strokeJoin = StrokeJoin.round
           ..color = lineColor,
       );
+    }
+
+    if (targetValue != null && targetColor != null) {
+      final ty = yFor(targetValue!);
+      _drawDashedLine(
+        canvas,
+        Offset(leftPad, ty),
+        Offset(size.width - rightPad, ty),
+        Paint()
+          ..color = targetColor!
+          ..strokeWidth = 1.5,
+        dash: 5,
+        gap: 3,
+      );
+      if (targetLabel != null) {
+        _drawText(
+          canvas,
+          targetLabel!,
+          Offset(size.width - rightPad - 2, math.max(9, ty - 8)),
+          TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            color: targetColor!,
+          ),
+          align: TextAlign.right,
+        );
+      }
     }
 
     if (showHighDots) {
@@ -2858,7 +3546,11 @@ class _RecoveryLinePainter extends CustomPainter {
           canvas,
           p.$3.toStringAsFixed(decimals),
           Offset(p.$2.dx, math.max(9, p.$2.dy - 11)),
-          TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: textColor),
+          TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            color: textColor,
+          ),
         );
       }
     }
@@ -2866,4 +3558,569 @@ class _RecoveryLinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RecoveryLinePainter oldDelegate) => true;
+}
+
+class _MeDailyEditSheet extends StatefulWidget {
+  const _MeDailyEditSheet({
+    required this.dateStr,
+    required this.dowLabel,
+    required this.sourceLabel,
+    required this.sections,
+    required this.initialValues,
+    required this.onSubmit,
+  });
+
+  final String dateStr;
+  final String dowLabel;
+  final String sourceLabel;
+  final List<_EditSectionDef> sections;
+  final Map<String, String> initialValues;
+  final Future<Map<String, dynamic>> Function(Map<String, Object?> payload)
+      onSubmit;
+
+  @override
+  State<_MeDailyEditSheet> createState() => _MeDailyEditSheetState();
+}
+
+class _MeDailyEditSheetState extends State<_MeDailyEditSheet> {
+  final Map<String, TextEditingController> _controllers = {};
+  bool _saving = false;
+  String? _errorMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final sec in widget.sections) {
+      for (final f in sec.fields) {
+        _controllers[f.name] = TextEditingController(
+          text: widget.initialValues[f.name] ?? '',
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _onSave() async {
+    final payload = <String, Object?>{};
+    final rawMeta = <String, Object?>{};
+    for (final sec in widget.sections) {
+      for (final f in sec.fields) {
+        final text = _controllers[f.name]!.text.trim();
+        Object? val;
+        if (text.isEmpty) {
+          val = null;
+        } else if (f.isText) {
+          val = text;
+        } else {
+          final parsed = double.tryParse(text);
+          if (parsed == null || !parsed.isFinite) {
+            setState(() => _errorMsg = "'${f.label}'에 올바른 숫자를 입력해 주세요.");
+            return;
+          }
+          val = f.isDecimal ? parsed : parsed.round();
+        }
+        if (f.name.startsWith('meta.')) {
+          rawMeta[f.name.substring(5)] = val;
+        } else {
+          payload[f.name] = val;
+        }
+      }
+    }
+    payload['rawMeta'] = rawMeta;
+
+    setState(() {
+      _saving = true;
+      _errorMsg = null;
+    });
+    try {
+      final res = await widget.onSubmit(payload);
+      if (!mounted) return;
+      if (res['ok'] == true) {
+        Navigator.of(context).pop(true);
+      } else {
+        setState(() {
+          _saving = false;
+          _errorMsg = res['message']?.toString() ?? '저장에 실패했습니다.';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _errorMsg = '저장 오류: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.86,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        builder: (_, scrollCtrl) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${widget.dateStr} (${widget.dowLabel}) 상세 · 수정',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          '출처: ${widget.sourceLabel} · 빈 칸으로 두면 항목을 삭제합니다.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView(
+                controller: scrollCtrl,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                children: [
+                  if (_errorMsg != null) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: cs.errorContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        _errorMsg!,
+                        style: TextStyle(
+                          color: cs.onErrorContainer,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                  for (final sec in widget.sections) ...[
+                    Text(
+                      sec.title,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: ChoaColors.accent(context),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: sec.fields.map((f) {
+                        return SizedBox(
+                          width: f.isMultiline ? double.infinity : 156,
+                          child: TextField(
+                            key: ValueKey<String>('edit_${f.name}'),
+                            controller: _controllers[f.name],
+                            maxLines: f.isMultiline ? 3 : 1,
+                            keyboardType: f.isText
+                                ? TextInputType.text
+                                : TextInputType.numberWithOptions(
+                                    decimal: f.isDecimal,
+                                  ),
+                            decoration: InputDecoration(
+                              labelText: f.label,
+                              isDense: true,
+                              border: const OutlineInputBorder(),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed:
+                          _saving ? null : () => Navigator.of(context).pop(false),
+                      child: const Text('취소'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      key: const ValueKey<String>('me_daily_save_btn'),
+                      onPressed: _saving ? null : _onSave,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.save_rounded, size: 18),
+                      label: Text(_saving ? '저장 중...' : '저장'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MeTargetsSheet extends StatefulWidget {
+  const _MeTargetsSheet({
+    required this.selectedDays,
+    required this.focusKey,
+    required this.defs,
+    required this.initialTargets,
+    required this.averages,
+    required this.onSubmit,
+  });
+
+  final int selectedDays;
+  final String? focusKey;
+  final List<_TargetDef> defs;
+  final Map<String, double> initialTargets;
+  final Map<String, double?> averages;
+  final Future<(Map<String, double>?, String?)> Function(
+    Map<String, Object?> next,
+  ) onSubmit;
+
+  @override
+  State<_MeTargetsSheet> createState() => _MeTargetsSheetState();
+}
+
+class _MeTargetsSheetState extends State<_MeTargetsSheet> {
+  final Map<String, TextEditingController> _controllers = {};
+  bool _saving = false;
+  String? _errorMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final def in widget.defs) {
+      final saved = widget.initialTargets[def.key];
+      final initial = saved == null
+          ? ''
+          : (def.isHours
+              ? (saved / 60).toStringAsFixed(1)
+              : saved.toStringAsFixed(def.decimals));
+      _controllers[def.key] = TextEditingController(text: initial);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _onSave() async {
+    final next = <String, Object?>{};
+    for (final def in widget.defs) {
+      final raw = _controllers[def.key]!.text.trim();
+      if (raw.isEmpty) continue;
+      final parsed = double.tryParse(raw);
+      if (parsed == null || !parsed.isFinite || parsed < 0) {
+        setState(() => _errorMsg = "'${def.label}'에 올바른 숫자를 입력해 주세요.");
+        return;
+      }
+      next[def.key] = def.isHours
+          ? (parsed * 60).round()
+          : double.parse(parsed.toStringAsFixed(def.decimals));
+    }
+
+    setState(() {
+      _saving = true;
+      _errorMsg = null;
+    });
+    try {
+      final (updated, err) = await widget.onSubmit(next);
+      if (!mounted) return;
+      if (updated != null) {
+        Navigator.of(context).pop(updated);
+      } else {
+        setState(() {
+          _saving = false;
+          _errorMsg = err ?? '목표 저장 실패';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _errorMsg = '목표 저장 오류: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final accent = ChoaColors.accent(context);
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.82,
+        minChildSize: 0.5,
+        maxChildSize: 0.94,
+        builder: (_, scrollCtrl) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '지표별 목표 · 기준선 설정',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          '설정한 목표값이 모든 추세 차트에 기준선으로 표시됩니다.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView(
+                controller: scrollCtrl,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                children: [
+                  if (_errorMsg != null) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: cs.errorContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        _errorMsg!,
+                        style: TextStyle(
+                          color: cs.onErrorContainer,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                  for (final def in widget.defs) ...[
+                    Builder(
+                      builder: (_) {
+                        final avgRaw = widget.averages[def.key];
+                        final avgStr = avgRaw == null
+                            ? null
+                            : (def.isHours
+                                ? (avgRaw / 60).toStringAsFixed(1)
+                                : avgRaw.toStringAsFixed(def.decimals));
+                        final isFocused = widget.focusKey == def.key;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isFocused
+                                ? accent.withValues(alpha: 0.1)
+                                : cs.surfaceContainerHighest
+                                    .withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isFocused ? accent : cs.outlineVariant,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${def.label} (${def.unit})',
+                                      style:
+                                          theme.textTheme.bodyMedium?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    Text(
+                                      avgStr != null
+                                          ? '최근 ${widget.selectedDays}일 평균 $avgStr${def.unit}'
+                                          : '최근 기간 평균 없음',
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color: cs.onSurfaceVariant,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 82,
+                                child: TextField(
+                                  key: ValueKey<String>('target_${def.key}'),
+                                  controller: _controllers[def.key],
+                                  keyboardType:
+                                      TextInputType.numberWithOptions(
+                                    decimal: def.decimals > 0 || def.isHours,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: def.placeholder,
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 8,
+                                    ),
+                                    border: const OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  minimumSize: const Size(0, 32),
+                                ),
+                                onPressed: avgStr == null
+                                    ? null
+                                    : () {
+                                        _controllers[def.key]!.text = avgStr;
+                                      },
+                                child: const Text(
+                                  '평균',
+                                  style: TextStyle(fontSize: 11.5),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: '지우기',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                onPressed: () {
+                                  _controllers[def.key]!.clear();
+                                },
+                                icon: const Icon(Icons.clear_rounded, size: 16),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: Row(
+                children: [
+                  TextButton(
+                    onPressed: _saving
+                        ? null
+                        : () {
+                            for (final c in _controllers.values) {
+                              c.clear();
+                            }
+                          },
+                    child: const Text('초기화'),
+                  ),
+                  const Spacer(),
+                  OutlinedButton(
+                    onPressed:
+                        _saving ? null : () => Navigator.of(context).pop(),
+                    child: const Text('취소'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    key: const ValueKey<String>('me_targets_save_btn'),
+                    onPressed: _saving ? null : _onSave,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.flag_rounded, size: 17),
+                    label: Text(_saving ? '저장 중...' : '목표 저장'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -3309,6 +3309,160 @@ void main() {
       expect(find.textContaining('Health Connect'), findsNothing);
     },
   );
+
+  testWidgets(
+    'MeHomeTab opens daily detail/edit sheet on record tap and saves custom metric targets for chart reference lines',
+    (WidgetTester tester) async {
+      Map<String, dynamic>? savedDailyBody;
+      Map<String, dynamic>? savedTargetsBody;
+      int currentSteps = 9420;
+      double currentWeight = 71.8;
+      Map<String, dynamic> currentTargets = {};
+
+      final mockClient = MockClient((http.Request req) async {
+        if (req.url.path == '/api/me/status') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'dbConnected': true,
+              'garminApiConfigured': true,
+              'today': '2026-12-21',
+              'metricsCount': 1,
+              'workoutsCount': 0,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/me/health/summary') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'dbConfigured': true,
+              'garminApiConfigured': true,
+              'today': '2026-12-21',
+              'targets': currentTargets,
+              'stats': {},
+              'dailyMetrics': [
+                {
+                  'id': 1,
+                  'metric_date': '2026-12-21',
+                  'source': 'garmin',
+                  'steps': currentSteps,
+                  'sleep_minutes': 440,
+                  'resting_hr': 55,
+                  'weight_kg': currentWeight,
+                  'raw_meta': {
+                    'bodyBatteryCurrent': 74,
+                    'stressAvg': 28,
+                    'hrvMs': 64.0,
+                    if (savedDailyBody != null) 'userEdited': true,
+                  },
+                },
+              ],
+              'workouts': [],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/me/health/daily/2026-12-21' &&
+            req.method == 'PUT') {
+          savedDailyBody = jsonDecode(req.body) as Map<String, dynamic>;
+          currentSteps = (savedDailyBody!['steps'] as num).round();
+          currentWeight = (savedDailyBody!['weightKg'] as num).toDouble();
+          return http.Response(
+            jsonEncode({'ok': true, 'metric': savedDailyBody}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/me/health/targets' && req.method == 'PUT') {
+          savedTargetsBody = jsonDecode(req.body) as Map<String, dynamic>;
+          currentTargets = Map<String, dynamic>.from(
+            savedTargetsBody!['targets'] as Map,
+          );
+          return http.Response(
+            jsonEncode({'ok': true, 'targets': currentTargets}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{"ok":false}', 404);
+      });
+
+      final api = ChoaApiClient(httpClient: mockClient);
+
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(body: MeHomeTab(api: api, isActive: true)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Open Targets modal, set custom target weight = 70.0kg, save
+      await tester.tap(find.byKey(const ValueKey<String>('me_open_targets_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('지표별 목표 · 기준선 설정'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('target_weight')),
+        '70.0',
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('me_targets_save_btn')));
+      await tester.pumpAndSettle();
+
+      expect(savedTargetsBody, isNotNull);
+      expect((savedTargetsBody!['targets'] as Map)['weight'], 70.0);
+      expect(find.textContaining('목표 70.0kg'), findsWidgets);
+
+      // 2. Scroll to daily records list, tap row -> opens full editable sheet -> edit steps & weight -> save
+      final dailyRow = find.byKey(const ValueKey<String>('me_daily_row_2026-12-21'));
+      await tester.scrollUntilVisible(
+        dailyRow,
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(dailyRow);
+      await tester.pumpAndSettle();
+
+      await tester.tap(dailyRow);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2026-12-21'), findsWidgets);
+
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('edit_steps')),
+        '11500',
+      );
+      final weightField = find.byKey(const ValueKey<String>('edit_weightKg'));
+      final sheetScrollable = find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .last;
+      await tester.scrollUntilVisible(
+        weightField,
+        220,
+        scrollable: sheetScrollable,
+      );
+      await tester.ensureVisible(weightField);
+      await tester.pumpAndSettle();
+      await tester.enterText(weightField, '70.5');
+
+      await tester.tap(find.byKey(const ValueKey<String>('me_daily_save_btn')));
+      await tester.pumpAndSettle();
+
+      expect(savedDailyBody, isNotNull);
+      expect(savedDailyBody!['steps'], 11500);
+      expect(savedDailyBody!['weightKg'], 70.5);
+      expect(find.text('직접 수정'), findsWidgets);
+    },
+  );
 }
 
 

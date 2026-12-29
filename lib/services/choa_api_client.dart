@@ -1971,6 +1971,44 @@ class ChoaApiClient {
       timeout: const Duration(seconds: 30),
     );
   }
+
+  Future<Map<String, dynamic>> updateMeDailyMetric(
+    String metricDate,
+    Map<String, Object?> payload,
+  ) async {
+    return _requestJson(
+      'PUT',
+      '/api/me/health/daily/$metricDate',
+      body: payload,
+      useMeHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 15),
+    );
+  }
+
+  Future<Map<String, dynamic>> getMeHealthTargets() async {
+    return _requestJson(
+      'GET',
+      '/api/me/health/targets',
+      useMeHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 10),
+    );
+  }
+
+  Future<Map<String, dynamic>> updateMeHealthTargets(
+    Map<String, Object?> targets, {
+    bool replace = true,
+  }) async {
+    return _requestJson(
+      'PUT',
+      '/api/me/health/targets',
+      body: {'replace': replace, 'targets': targets},
+      useMeHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 15),
+    );
+  }
 }
 
 
