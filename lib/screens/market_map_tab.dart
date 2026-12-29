@@ -193,9 +193,10 @@ class _MarketMapTabState extends State<MarketMapTab>
   String _selectedSector = 'all';
   String _selectedIndustry = 'all';
   String _leaderSort = 'cap'; // cap | gainers | losers
+  final Map<String, MarketMapData> _groupCache = {};
   MarketMapData? _data;
   bool _loading = false;
-  bool _inFlight = false;
+  int _requestSeq = 0;
   bool _loadedOnce = false;
   bool _appResumed = true;
   DateTime? _lastFetchedAt;
@@ -335,34 +336,46 @@ class _MarketMapTabState extends State<MarketMapTab>
   }
 
   Future<void> _load({bool refresh = false, bool silent = false}) async {
-    if (_inFlight) return;
-    _inFlight = true;
-    if (!silent) {
+    final targetGroup = _group;
+    final reqSeq = ++_requestSeq;
+    final cached = !refresh ? _groupCache[targetGroup] : null;
+    final effectiveSilent = silent || cached != null;
+
+    if (cached != null) {
+      setState(() {
+        _data = cached;
+        _loading = false;
+        _error = null;
+      });
+    } else if (!effectiveSilent) {
       setState(() {
         _loading = true;
         _error = null;
       });
     }
+
     try {
       final res = await widget.api.getMarketMap(
-        group: _group,
+        group: targetGroup,
         refresh: refresh,
       );
-      if (!mounted) return;
+      _groupCache[targetGroup] = res;
+      if (!mounted || reqSeq != _requestSeq) return;
       _lastFetchedAt = DateTime.now();
       setState(() {
         _data = res;
         _loadedOnce = true;
-        if (!silent) _error = null;
+        if (!effectiveSilent) _error = null;
       });
     } on ChoaApiException catch (ex) {
-      if (!mounted || ex.isUnauthorized) return;
-      if (!silent) {
+      if (!mounted || ex.isUnauthorized || reqSeq != _requestSeq) return;
+      if (!effectiveSilent) {
         setState(() => _error = ex.message);
       }
     } finally {
-      _inFlight = false;
-      if (mounted && !silent) setState(() => _loading = false);
+      if (mounted && reqSeq == _requestSeq && !effectiveSilent) {
+        setState(() => _loading = false);
+      }
     }
   }
 

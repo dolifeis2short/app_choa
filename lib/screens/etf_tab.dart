@@ -96,10 +96,15 @@ class EtfTab extends StatefulWidget {
 
 class _EtfTabState extends State<EtfTab> {
   static const int _pageSize = 20;
+  static const int _listCacheMax = 25;
+  static const int _detailCacheMax = 40;
 
   final _searchController = TextEditingController();
   Timer? _debounceTimer;
   int _requestSeq = 0;
+
+  final Map<String, EtfSearchResponseData> _listCache = {};
+  final Map<String, EtfDetailData> _detailCache = {};
 
   String _activeGroup = 'index';
   String _activeCategory = '3x';
@@ -131,11 +136,60 @@ class _EtfTabState extends State<EtfTab> {
     super.dispose();
   }
 
+  String _listCacheKey(String group, String category, String query) =>
+      '$group:$category:${query.trim().toLowerCase()}';
+
+  EtfSearchResponseData? _getCachedList(String key) {
+    final existing = _listCache.remove(key);
+    if (existing != null) {
+      _listCache[key] = existing;
+    }
+    return existing;
+  }
+
+  void _putCachedList(String key, EtfSearchResponseData response) {
+    _listCache.remove(key);
+    _listCache[key] = response;
+    while (_listCache.length > _listCacheMax) {
+      _listCache.remove(_listCache.keys.first);
+    }
+  }
+
+  EtfDetailData? _getCachedDetail(String symbol) {
+    final key = symbol.trim().toUpperCase();
+    final existing = _detailCache.remove(key);
+    if (existing != null) {
+      _detailCache[key] = existing;
+    }
+    return existing;
+  }
+
+  void _putCachedDetail(String symbol, EtfDetailData detail) {
+    final key = symbol.trim().toUpperCase();
+    _detailCache.remove(key);
+    _detailCache[key] = detail;
+    while (_detailCache.length > _detailCacheMax) {
+      _detailCache.remove(_detailCache.keys.first);
+    }
+  }
+
   Future<void> _fetchEtfs({int offset = 0, bool append = false}) async {
     final reqSeq = ++_requestSeq;
+    final group = _activeGroup;
+    final category = _activeCategory;
+    final query = _query;
+    final cacheKey = _listCacheKey(group, category, query);
+    final cached = (!append && offset == 0) ? _getCachedList(cacheKey) : null;
+
     setState(() {
       if (append) {
         _loadingMore = true;
+      } else if (cached != null) {
+        _groupCounts = cached.groupCounts;
+        _counts = cached.counts;
+        _total = cached.total;
+        _items = cached.items;
+        _loading = false;
       } else {
         _loading = true;
       }
@@ -144,12 +198,15 @@ class _EtfTabState extends State<EtfTab> {
 
     try {
       final res = await widget.api.searchEtfs(
-        group: _activeGroup,
-        category: _activeCategory,
-        query: _query,
+        group: group,
+        category: category,
+        query: query,
         offset: offset,
         limit: _pageSize,
       );
+      if (!append && offset == 0) {
+        _putCachedList(cacheKey, res);
+      }
       if (!mounted || reqSeq != _requestSeq) return;
       setState(() {
         _groupCounts = res.groupCounts;
@@ -159,10 +216,12 @@ class _EtfTabState extends State<EtfTab> {
       });
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized || reqSeq != _requestSeq) return;
-      setState(() {
-        _errorMessage = ex.message;
-        if (!append) _items = const [];
-      });
+      if (cached == null) {
+        setState(() {
+          _errorMessage = ex.message;
+          if (!append) _items = const [];
+        });
+      }
     } finally {
       if (mounted && reqSeq == _requestSeq) {
         setState(() {
@@ -255,6 +314,7 @@ class _EtfTabState extends State<EtfTab> {
         );
       }
       final nextFav = !currentlyFavorite;
+      _listCache.clear();
       if (mounted) {
         setState(() {
           final updated = _items
@@ -299,6 +359,8 @@ class _EtfTabState extends State<EtfTab> {
       builder: (_) => _EtfDetailSheet(
         api: widget.api,
         initialEtf: etf,
+        cachedDetail: _getCachedDetail(etf.symbol),
+        onDetailLoaded: (detail) => _putCachedDetail(etf.symbol, detail),
         onToggleFavorite: (currentFav) => _toggleFavorite(
           symbol: etf.symbol,
           name: etf.name,
@@ -828,12 +890,16 @@ class _EtfDetailSheet extends StatefulWidget {
   const _EtfDetailSheet({
     required this.api,
     required this.initialEtf,
+    this.cachedDetail,
+    this.onDetailLoaded,
     required this.onToggleFavorite,
     required this.onSelectSymbol,
   });
 
   final ChoaApiClient api;
   final EtfItemData initialEtf;
+  final EtfDetailData? cachedDetail;
+  final ValueChanged<EtfDetailData>? onDetailLoaded;
   final Future<bool> Function(bool currentFavorite) onToggleFavorite;
   final ValueChanged<String> onSelectSymbol;
 
@@ -852,26 +918,36 @@ class _EtfDetailSheetState extends State<_EtfDetailSheet> {
   void initState() {
     super.initState();
     _favorite = widget.initialEtf.isFavorite;
-    _loadDetail();
+    if (widget.cachedDetail != null) {
+      _detail = widget.cachedDetail;
+      _loading = false;
+    }
+    _loadDetail(silent: widget.cachedDetail != null);
   }
 
-  Future<void> _loadDetail() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadDetail({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final data = await widget.api.getEtfDetail(widget.initialEtf.symbol);
+      widget.onDetailLoaded?.call(data);
       if (!mounted) return;
       setState(() {
         _detail = data;
         _favorite = data.isFavorite;
+        _error = null;
       });
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;
-      setState(() => _error = ex.message);
+      if (!silent) {
+        setState(() => _error = ex.message);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
