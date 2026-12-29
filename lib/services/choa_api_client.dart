@@ -1969,6 +1969,17 @@ class ChoaApiClient {
       timeout: const Duration(seconds: 15),
     );
   }
+
+  Future<Map<String, dynamic>> syncMeGarmin({int days = 14}) async {
+    return _requestJson(
+      'POST',
+      '/api/me/garmin/sync',
+      body: {'days': days},
+      useMeHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 30),
+    );
+  }
 }
 
 

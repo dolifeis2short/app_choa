@@ -40,6 +40,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
   bool _loading = false;
   bool _requestingPermission = false;
   bool _syncingToServer = false;
+  bool _syncingGarmin = false;
   bool _autoSyncEnabled = true;
   String? _notice;
   bool? _lastDbSyncOk;
@@ -178,6 +179,37 @@ class _MeHomeTabState extends State<MeHomeTab> {
       });
     } catch (_) {
       // Server may not be deployed yet — local Health Connect data still displays!
+    }
+  }
+
+  Future<void> _syncGarminFromApi() async {
+    if (_syncingGarmin) return;
+    setState(() {
+      _syncingGarmin = true;
+      _notice = null;
+    });
+    try {
+      final res = await widget.api.syncMeGarmin(days: 14);
+      if (!mounted) return;
+      if (res['ok'] == true) {
+        final metricsCnt = res['syncedMetrics'] ?? 0;
+        final workoutsCnt = res['syncedWorkouts'] ?? 0;
+        await _refreshServerData();
+        if (!mounted) return;
+        setState(() {
+          _notice =
+              'Garmin Personal API 동기화 완료! 일별 $metricsCnt일 · 운동 $workoutsCnt건을 불러왔습니다.';
+        });
+      } else {
+        setState(() {
+          _notice = 'Garmin 동기화 실패: ${res['message'] ?? '알 수 없는 오류'}';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _notice = 'Garmin 동기화 오류: $e');
+    } finally {
+      if (mounted) setState(() => _syncingGarmin = false);
     }
   }
 
@@ -423,30 +455,48 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
     final serverOk = _serverStatus?['ok'] == true;
     final serverDbOk = _serverStatus?['dbConnected'] == true;
+    final garminApiConfigured =
+        _serverStatus?['garminApiConfigured'] == true ||
+        _serverSummary?['garminApiConfigured'] == true;
 
-    final usingLocalHc = _hcSnapshot != null && _hcSnapshot!.ok;
+    final serverMetrics =
+        (((_serverSummary?['dailyMetrics'] as List<dynamic>?) ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .where((m) => m['source'] != 'samsung_health')
+                .toList());
+    final serverWorkouts =
+        (((_serverSummary?['workouts'] as List<dynamic>?) ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .where((w) => w['source'] != 'samsung_health')
+                .toList());
+
+    final hasLocalHc = _hcSnapshot != null && _hcSnapshot!.ok;
+    // Prefer server Garmin Personal API rows when available because they carry
+    // rich Garmin-only fields (Body Battery, Stress, Sleep Score, HRV, etc.).
+    final preferServerGarmin =
+        garminApiConfigured && serverMetrics.isNotEmpty;
+    final usingLocalHc = hasLocalHc && !preferServerGarmin;
+
     final stats = usingLocalHc
         ? _hcSnapshot!.stats
         : ((_serverSummary?['stats'] as Map<String, dynamic>?) ?? const {});
-    final rawDailyMetrics = usingLocalHc
-        ? _hcSnapshot!.dailyMetrics
-        : (((_serverSummary?['dailyMetrics'] as List<dynamic>?) ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .toList());
+    final rawDailyMetrics =
+        usingLocalHc ? _hcSnapshot!.dailyMetrics : serverMetrics;
     final dailyMetrics = rawDailyMetrics
         .where((m) => m['source'] != 'samsung_health')
         .toList();
     final rawWorkouts = usingLocalHc
         ? _hcSnapshot!.workouts
-        : (((_serverSummary?['workouts'] as List<dynamic>?) ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .toList());
+        : (serverWorkouts.isNotEmpty
+            ? serverWorkouts
+            : (_hcSnapshot?.workouts ?? const []));
     final workouts = rawWorkouts
         .where((w) => w['source'] != 'samsung_health')
         .toList();
     final rawTodayMetric = usingLocalHc
         ? _hcSnapshot!.todayMetric
-        : (dailyMetrics.isNotEmpty ? dailyMetrics.first : null);
+        : ((_serverSummary?['todayMetric'] as Map<String, dynamic>?) ??
+            (dailyMetrics.isNotEmpty ? dailyMetrics.first : null));
     final todayMetric =
         rawTodayMetric?['source'] == 'samsung_health' ? null : rawTodayMetric;
     final todayMeta = _metaOf(todayMetric);
@@ -454,7 +504,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
         ? _hcSnapshot!.detectedSources
             .where((s) => s != 'samsung_health')
             .toList()
-        : const <String>[];
+        : (garminApiConfigured ? const <String>['garmin'] : const <String>[]);
 
     // Pick latest non-null extended metrics across recent days for dashboard display
     Map<String, dynamic>? latestSleepRow;
@@ -480,6 +530,10 @@ class _MeHomeTabState extends State<MeHomeTab> {
         final v = _metaOf(m)[key];
         if (v != null) return v;
       }
+      for (final m in serverMetrics) {
+        final v = _metaOf(m)[key];
+        if (v != null) return v;
+      }
       return null;
     }
 
@@ -501,11 +555,25 @@ class _MeHomeTabState extends State<MeHomeTab> {
     final latestMaxHr = todayMeta['maxHr'] ?? findLatestMeta('maxHr');
     final latestSpo2 = findLatestMeta('spo2Pct');
     final latestHrv = findLatestMeta('hrvMs');
+    final latestHrvStatus = findLatestMeta('hrvStatus');
     final latestResp = findLatestMeta('respiratoryRate');
     final latestVo2 = findLatestMeta('vo2Max');
     final latestBpSys = findLatestMeta('bpSys');
     final latestBpDia = findLatestMeta('bpDia');
     final latestGlucose = findLatestMeta('bloodGlucoseMgDl');
+    final latestBbCurrent =
+        findLatestMeta('bodyBatteryCurrent') ?? findLatestMeta('bodyBatteryHighest');
+    final latestBbHigh = findLatestMeta('bodyBatteryHighest');
+    final latestBbLow = findLatestMeta('bodyBatteryLowest');
+    final latestStressAvg = findLatestMeta('stressAvg');
+    final latestStressMax = findLatestMeta('stressMax');
+    final latestSleepScore = findLatestMeta('sleepScore');
+    final latestFitnessAge = findLatestMeta('fitnessAge');
+    final latestModMin = findLatestMeta('intensityModerateMin');
+    final latestVigMin = findLatestMeta('intensityVigorousMin');
+    final latestBmi = findLatestMeta('bmi');
+    final latestMuscleKg = findLatestMeta('muscleMassKg');
+    final latestBodyWater = findLatestMeta('bodyWaterPct');
 
     final latestWeight = todayMetric?['weightKg'] ??
         todayMetric?['weight_kg'] ??
@@ -518,30 +586,60 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
     final statusPillText = _loading
         ? '불러오는 중...'
-        : hcConnected
-            ? '● Health Connect ($hcGranted/$hcTotal)'
-            : serverOk && serverDbOk
-                ? '● me.choa.info 정상'
-                : hcAvailable
-                    ? 'Health Connect 권한 필요'
-                    : 'me.choa.info';
-    final statusPillGreen = hcConnected || (serverOk && serverDbOk);
+        : garminApiConfigured
+            ? '● Garmin Personal API'
+            : hcConnected
+                ? '● Health Connect ($hcGranted/$hcTotal)'
+                : serverOk && serverDbOk
+                    ? '● me.choa.info 정상'
+                    : hcAvailable
+                        ? 'Health Connect 권한 필요'
+                        : 'me.choa.info';
+    final statusPillGreen =
+        garminApiConfigured || hcConnected || (serverOk && serverDbOk);
 
     // Build extra vitals chips (only shown when data exists)
     final vitalChips = <(String, String)>[
+      if (latestBbCurrent is num)
+        (
+          'Body Battery',
+          '${latestBbCurrent.round()}${latestBbHigh is num && latestBbLow is num ? ' (${latestBbLow.round()}~${latestBbHigh.round()})' : ''}',
+        ),
+      if (latestStressAvg is num)
+        (
+          '스트레스',
+          '평균 ${latestStressAvg.round()}${latestStressMax is num ? ' · 최대 ${latestStressMax.round()}' : ''}',
+        ),
+      if (latestSleepScore is num) ('수면 점수', '${latestSleepScore.round()}점'),
       if (latestRestingHr is num) ('안정시 심박', '${latestRestingHr.round()} bpm'),
       if (latestAvgHr is num) ('평균 심박', '${latestAvgHr.round()} bpm'),
       if (latestMinHr is num && latestMaxHr is num)
         ('심박 범위', '${latestMinHr.round()}~${latestMaxHr.round()} bpm'),
       if (latestSpo2 is num) ('혈중산소 SpO2', '${latestSpo2.toStringAsFixed(1)}%'),
-      if (latestHrv is num) ('HRV', '${latestHrv.toStringAsFixed(1)} ms'),
+      if (latestHrv is num)
+        (
+          'HRV',
+          '${latestHrv.toStringAsFixed(1)} ms${latestHrvStatus is String && latestHrvStatus.isNotEmpty ? ' ($latestHrvStatus)' : ''}',
+        ),
       if (latestResp is num) ('호흡수', '${latestResp.toStringAsFixed(1)}/분'),
       if (latestVo2 is num) ('VO2 Max', latestVo2.toStringAsFixed(1)),
+      if (latestFitnessAge is num)
+        ('피트니스 나이', '${latestFitnessAge.toStringAsFixed(1)}세'),
+      if (latestModMin is num || latestVigMin is num)
+        (
+          '활동 강도',
+          '중 ${latestModMin is num ? latestModMin.round() : 0}분 · 고 ${latestVigMin is num ? latestVigMin.round() : 0}분',
+        ),
       if (latestBpSys is num && latestBpDia is num)
         ('혈압', '${latestBpSys.round()}/${latestBpDia.round()} mmHg'),
       if (latestGlucose is num)
         ('혈당', '${latestGlucose.toStringAsFixed(0)} mg/dL'),
       if (latestBodyFat is num) ('체지방률', '${latestBodyFat.toStringAsFixed(1)}%'),
+      if (latestBmi is num) ('BMI', latestBmi.toStringAsFixed(1)),
+      if (latestMuscleKg is num)
+        ('근육량', '${latestMuscleKg.toStringAsFixed(1)} kg'),
+      if (latestBodyWater is num)
+        ('체수분', '${latestBodyWater.toStringAsFixed(1)}%'),
       if (latestBmr is num) ('기초대사량', '${_formatNumber(latestBmr)} kcal'),
       if (latestHydration is num)
         ('수분 섭취', '${latestHydration.toStringAsFixed(2)} L'),
@@ -586,9 +684,11 @@ class _MeHomeTabState extends State<MeHomeTab> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            usingLocalHc
-                                ? 'Garmin 시계 전체 지표 · 삼성 헬스 제외 (${_hcSnapshot?.today ?? '오늘'})'
-                                : 'Garmin Connect · Health Connect (삼성 헬스 제외)',
+                            garminApiConfigured
+                                ? 'Garmin Personal API 직접 연동 · 삼성 헬스 제외'
+                                : usingLocalHc
+                                    ? 'Garmin 시계 전체 지표 · 삼성 헬스 제외 (${_hcSnapshot?.today ?? '오늘'})'
+                                    : 'Garmin Connect · Health Connect (삼성 헬스 제외)',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: cs.onSurfaceVariant,
                             ),
@@ -608,6 +708,15 @@ class _MeHomeTabState extends State<MeHomeTab> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    if (garminApiConfigured)
+                      FilledButton.icon(
+                        key: const ValueKey<String>('me_garmin_api_sync_btn'),
+                        icon: const Icon(Icons.watch_rounded, size: 17),
+                        onPressed: _syncingGarmin ? null : _syncGarminFromApi,
+                        label: Text(
+                          _syncingGarmin ? 'Garmin 동기화 중...' : 'Garmin API 동기화',
+                        ),
+                      ),
                     FilledButton.icon(
                       key: const ValueKey<String>('me_hc_connect_btn'),
                       icon: Icon(
