@@ -366,8 +366,12 @@ class ChoaApiClient {
 
   // --- Watchlist & Stock Search ---
 
-  Future<WatchlistResponseData> getWatchlist() async {
-    final json = await _requestJson('GET', '/api/main/watchlist');
+  Future<WatchlistResponseData> getWatchlist({bool includeQuotes = true}) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/main/watchlist',
+      query: includeQuotes ? null : const {'includeQuotes': 'false'},
+    );
     return WatchlistResponseData.fromJson(json);
   }
 

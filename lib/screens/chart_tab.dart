@@ -67,6 +67,10 @@ class _ChartTabState extends State<ChartTab> {
   final _searchController = TextEditingController();
   Timer? _debounceTimer;
   int _searchSeq = 0;
+  int _chartSeq = 0;
+
+  static const int _chartCacheMax = 25;
+  final Map<String, ({StockChartData data, DateTime savedAt})> _chartCache = {};
 
   List<StockSearchItem> _searchResults = const [];
   bool _searching = false;
@@ -97,6 +101,22 @@ class _ChartTabState extends State<ChartTab> {
   bool _alertFeedbackIsError = false;
 
   bool get _isApple => widget.symbol.toUpperCase() == 'AAPL';
+
+  ({StockChartData data, DateTime savedAt})? _readChartCache(String key) {
+    final entry = _chartCache.remove(key);
+    if (entry != null) {
+      _chartCache[key] = entry;
+    }
+    return entry;
+  }
+
+  void _writeChartCache(String key, StockChartData data) {
+    _chartCache.remove(key);
+    if (_chartCache.length >= _chartCacheMax) {
+      _chartCache.remove(_chartCache.keys.first);
+    }
+    _chartCache[key] = (data: data, savedAt: DateTime.now());
+  }
 
   @override
   void initState() {
@@ -207,7 +227,7 @@ class _ChartTabState extends State<ChartTab> {
 
   Future<void> _loadFavorites() async {
     try {
-      final res = await widget.api.getWatchlist();
+      final res = await widget.api.getWatchlist(includeQuotes: false);
       if (mounted) {
         setState(() {
           _favoriteItems = res.items;
@@ -250,9 +270,23 @@ class _ChartTabState extends State<ChartTab> {
     _loadChart();
   }
 
-  Future<void> _loadChart() async {
+  Future<void> _loadChart({bool force = false}) async {
+    final sym = widget.symbol.toUpperCase();
+    final cacheKey = '$sym:$_interval:$_range';
+    final cached = _readChartCache(cacheKey);
+    final hasCached = cached != null && !force;
+    if (hasCached) {
+      setState(() {
+        _chartData = cached.data;
+        _errorMessage = null;
+        _selectedCandle =
+            cached.data.candles.isNotEmpty ? cached.data.candles.last : null;
+      });
+    }
+
+    final seq = ++_chartSeq;
     setState(() {
-      _loading = true;
+      _loading = !hasCached;
       _errorMessage = null;
     });
 
@@ -266,19 +300,20 @@ class _ChartTabState extends State<ChartTab> {
         count: countNum,
         range: useRange ? _range : null,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _chartSeq) return;
+      _writeChartCache(cacheKey, data);
       setState(() {
         _chartData = data;
         _selectedCandle = data.candles.isNotEmpty ? data.candles.last : null;
       });
     } on ChoaApiException catch (ex) {
-      if (!mounted || ex.isUnauthorized) return;
+      if (!mounted || seq != _chartSeq || ex.isUnauthorized) return;
       setState(() {
         _errorMessage = ex.message;
-        _chartData = null;
+        if (!hasCached) _chartData = null;
       });
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && seq == _chartSeq) setState(() => _loading = false);
     }
   }
 
@@ -460,7 +495,7 @@ class _ChartTabState extends State<ChartTab> {
     final isFav = _favoriteSymbols.contains(widget.symbol.toUpperCase());
 
     return RefreshIndicator(
-      onRefresh: _loadChart,
+      onRefresh: () => _loadChart(force: true),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: ChoaLayout.pagePadding,
@@ -660,7 +695,8 @@ class _ChartTabState extends State<ChartTab> {
                       IconButton(
                         tooltip: '새로고침',
                         visualDensity: VisualDensity.compact,
-                        onPressed: _loading ? null : _loadChart,
+                        onPressed:
+                            _loading ? null : () => _loadChart(force: true),
                         icon: const Icon(Icons.refresh_rounded, size: 20),
                       ),
                     ],
@@ -740,9 +776,8 @@ class _ChartTabState extends State<ChartTab> {
                             ButtonSegment(value: '1m', label: Text('분봉')),
                           ],
                           selected: {_interval},
-                          onSelectionChanged: _loading
-                              ? null
-                              : (set) => _onIntervalChanged(set.first),
+                          onSelectionChanged: (set) =>
+                              _onIntervalChanged(set.first),
                         ),
                         SegmentedButton<String>(
                           showSelectedIcon: false,
@@ -769,9 +804,8 @@ class _ChartTabState extends State<ChartTab> {
                               ),
                           ],
                           selected: {_range},
-                          onSelectionChanged: _loading
-                              ? null
-                              : (set) => _onRangeChanged(set.first),
+                          onSelectionChanged: (set) =>
+                              _onRangeChanged(set.first),
                         ),
                       ],
                     ),

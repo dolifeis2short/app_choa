@@ -322,7 +322,7 @@ class _OrderbookTabState extends State<OrderbookTab>
 
   Future<void> _loadFavorites() async {
     try {
-      final res = await widget.api.getWatchlist();
+      final res = await widget.api.getWatchlist(includeQuotes: false);
       if (mounted) {
         setState(() {
           _favoriteItems = res.items;
