@@ -1940,14 +1940,20 @@ class ChoaApiClient {
     );
   }
 
-  Future<Map<String, dynamic>> getMeHealthSummary({int days = 14}) async {
+  Future<Map<String, dynamic>> getMeHealthSummary({
+    int days = 14,
+    bool forceToday = false,
+  }) async {
     return _requestJson(
       'GET',
       '/api/me/health/summary',
-      query: {'days': '$days'},
+      query: {
+        'days': '$days',
+        if (forceToday) 'forceToday': '1',
+      },
       useMeHost: true,
       skipAuthRedirect: true,
-      timeout: const Duration(seconds: 12),
+      timeout: const Duration(seconds: 20),
     );
   }
 

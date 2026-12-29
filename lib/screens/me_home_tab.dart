@@ -118,7 +118,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
     }
   }
 
-  Future<void> _refreshAll() async {
+  Future<void> _refreshAll({bool forceToday = false}) async {
     if (_loading) return;
     _loadedOnce = true;
     setState(() {
@@ -128,7 +128,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
     await Future.wait([
       _refreshHealthConnect(),
-      _refreshServerData(),
+      _refreshServerData(forceToday: forceToday),
     ]);
 
     if (!mounted) return;
@@ -166,11 +166,11 @@ class _MeHomeTabState extends State<MeHomeTab> {
     }
   }
 
-  Future<void> _refreshServerData() async {
+  Future<void> _refreshServerData({bool forceToday = false}) async {
     try {
       final results = await Future.wait([
         widget.api.getMeServiceStatus(),
-        widget.api.getMeHealthSummary(days: 14),
+        widget.api.getMeHealthSummary(days: 14, forceToday: forceToday),
       ]);
       if (!mounted) return;
       setState(() {
@@ -192,13 +192,15 @@ class _MeHomeTabState extends State<MeHomeTab> {
       final res = await widget.api.syncMeGarmin(days: 14);
       if (!mounted) return;
       if (res['ok'] == true) {
-        final metricsCnt = res['syncedMetrics'] ?? 0;
-        final workoutsCnt = res['syncedWorkouts'] ?? 0;
-        await _refreshServerData();
+        final mode = res['syncMode']?.toString() ?? '';
+        final pastCnt = res['backfilledPastDays'] ?? 0;
+        final todayDate = res['todayDate']?.toString() ?? '오늘';
+        await _refreshServerData(forceToday: false);
         if (!mounted) return;
         setState(() {
-          _notice =
-              'Garmin Personal API 동기화 완료! 일별 $metricsCnt일 · 운동 $workoutsCnt건을 불러왔습니다.';
+          _notice = mode == 'today_only'
+              ? '과거 데이터는 DB 사용 · 오늘($todayDate) 실시간 데이터만 갱신 완료!'
+              : '과거 $pastCnt일 DB 저장 + 오늘($todayDate) 실시간 조회 완료!';
         });
       } else {
         setState(() {
@@ -649,7 +651,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
     return RefreshIndicator(
       color: cs.primary,
-      onRefresh: _refreshAll,
+      onRefresh: () => _refreshAll(forceToday: true),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: ChoaLayout.pagePadding,
@@ -685,7 +687,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
                           const SizedBox(height: 4),
                           Text(
                             garminApiConfigured
-                                ? 'Garmin Personal API 직접 연동 · 삼성 헬스 제외'
+                                ? 'Garmin Personal API · 과거 DB 보관 / 오늘 실시간'
                                 : usingLocalHc
                                     ? 'Garmin 시계 전체 지표 · 삼성 헬스 제외 (${_hcSnapshot?.today ?? '오늘'})'
                                     : 'Garmin Connect · Health Connect (삼성 헬스 제외)',
@@ -698,7 +700,9 @@ class _MeHomeTabState extends State<MeHomeTab> {
                     ),
                     IconButton.filledTonal(
                       tooltip: '새로고침',
-                      onPressed: _loading ? null : _refreshAll,
+                      onPressed: _loading
+                          ? null
+                          : () => _refreshAll(forceToday: true),
                       icon: const Icon(Icons.refresh_rounded, size: 19),
                     ),
                   ],
