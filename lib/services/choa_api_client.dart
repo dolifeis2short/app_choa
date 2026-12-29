@@ -1961,25 +1961,6 @@ class ChoaApiClient {
     );
   }
 
-  Future<Map<String, dynamic>> syncMeHealthData({
-    String source = 'health_connect',
-    List<Map<String, Object?>> dailyMetrics = const [],
-    List<Map<String, Object?>> workouts = const [],
-  }) async {
-    return _requestJson(
-      'POST',
-      '/api/me/health/sync',
-      body: {
-        'source': source,
-        'dailyMetrics': dailyMetrics,
-        'workouts': workouts,
-      },
-      useMeHost: true,
-      skipAuthRedirect: true,
-      timeout: const Duration(seconds: 15),
-    );
-  }
-
   Future<Map<String, dynamic>> syncMeGarmin({int days = 14}) async {
     return _requestJson(
       'POST',

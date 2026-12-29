@@ -13,7 +13,6 @@ import 'package:app_choa/screens/fin_transactions_tab.dart';
 import 'package:app_choa/screens/me_home_tab.dart';
 import 'package:app_choa/services/choa_api_client.dart';
 import 'package:app_choa/services/doc_share_bridge.dart';
-import 'package:app_choa/services/health_connect_bridge.dart';
 import 'package:app_choa/theme/app_theme.dart';
 import 'package:app_choa/widgets/candlestick_chart.dart';
 import 'package:flutter/services.dart';
@@ -3017,6 +3016,7 @@ void main() {
               'dbConfigured': true,
               'dbConnected': true,
               'metricsCount': 1,
+              'garminApiConfigured': true,
               'workoutsCount': 1,
             }),
             200,
@@ -3029,6 +3029,8 @@ void main() {
             jsonEncode({
               'ok': true,
               'dbConfigured': true,
+              'garminApiConfigured': true,
+              'garminTodayLive': true,
               'today': '2026-12-21',
               'stats': {
                 'avgSteps7d': 8640,
@@ -3036,16 +3038,20 @@ void main() {
                 'latestRestingHr': 58,
                 'latestWeightKg': 71.4,
                 'totalWorkouts30d': 1,
+                'workoutTotalMinutes': 36,
+                'workoutTotalDistanceKm': 5.42,
+                'workoutTotalCaloriesKcal': 345,
               },
               'dailyMetrics': [
                 {
                   'id': 1,
                   'metric_date': '2026-12-21',
-                  'source': 'health_connect',
+                  'source': 'garmin',
                   'steps': 8640,
                   'sleep_minutes': 435,
                   'resting_hr': 58,
                   'weight_kg': 71.4,
+                  'raw_meta': {'liveToday': true, 'sleepScore': 82},
                 },
               ],
               'workouts': [
@@ -3088,311 +3094,142 @@ void main() {
         findsNothing,
       );
       expect(find.text('me.choa.info'), findsOneWidget);
-      expect(find.text('Choa Me'), findsOneWidget);
-      expect(find.text('● me.choa.info 정상'), findsOneWidget);
-      expect(find.text('8,640보'), findsWidgets);
-      expect(find.text('7시간 15분'), findsOneWidget);
+      expect(find.text('● 오늘 실시간'), findsOneWidget);
+      expect(find.text('8,640'), findsWidgets);
+      expect(find.text('7시간 15분'), findsWidgets);
+      expect(find.textContaining('Health Connect'), findsNothing);
       expect(seenHosts['/api/me/status'], 'me.choa.info');
       expect(seenHosts['/api/me/health/summary'], 'me.choa.info');
     },
   );
 
   testWidgets(
-    'MeHomeTab connects Android Health Connect, renders Garmin metrics + sleep stages, ignores Samsung Health, and auto-syncs to me.choa.info',
+    'MeHomeTab renders Garmin Date-by-Date drilldown, switches dates/periods/trend metrics, and triggers Garmin sync',
     (WidgetTester tester) async {
-      bool granted = false;
-      bool autoSyncConfigured = false;
-      bool syncedToServer = false;
-      Map<String, dynamic>? lastSyncBody;
-
-      final fakeBridge = _FakeHealthConnectBridge(
-        onGetStatus: () => HealthConnectStatus(
-          sdkStatus: 'available',
-          hasPermissions: granted,
-          grantedCount: granted ? 23 : 0,
-          totalCount: 23,
-          backgroundReadSupported: true,
-          backgroundReadGranted: granted,
-          syncState: HealthAutoSyncState(enabled: autoSyncConfigured),
-        ),
-        onRequestPermissions: () {
-          granted = true;
-          return const HealthConnectStatus(
-            sdkStatus: 'available',
-            hasPermissions: true,
-            grantedCount: 23,
-            totalCount: 23,
-            backgroundReadSupported: true,
-            backgroundReadGranted: true,
-          );
-        },
-        onConfigureAutoSync: ({bool? enabled}) {
-          if (enabled != null) autoSyncConfigured = enabled;
-          return HealthAutoSyncState(enabled: autoSyncConfigured);
-        },
-        onReadSnapshot: () => const HealthConnectSnapshot(
-          ok: true,
-          sdkStatus: 'available',
-          hasPermissions: true,
-          grantedCount: 23,
-          totalCount: 23,
-          backgroundReadGranted: true,
-          today: '2026-12-21',
-          detectedSources: ['garmin', 'samsung_health'],
-          todayMetric: {
-            'metricDate': '2026-12-21',
-            'source': 'garmin',
-            'steps': 9420,
-            'sleepMinutes': 440,
-            'restingHr': 56,
-            'avgHr': 72,
-            'activeKcal': 510,
-            'weightKg': 71.2,
-            'bodyFatPct': 17.8,
-            'rawMeta': {
-              'sources': ['garmin'],
-              'distanceKm': 7.45,
-              'floorsClimbed': 14.0,
-              'totalKcal': 2280,
-              'minHr': 48,
-              'maxHr': 156,
-              'sleepDeepMin': 95,
-              'sleepLightMin': 225,
-              'sleepRemMin': 105,
-              'sleepAwakeMin': 15,
-              'spo2Pct': 98.0,
-              'hrvMs': 64.5,
-              'vo2Max': 47.2,
-            },
-          },
-          stats: {
-            'avgSteps7d': 9420,
-            'avgSleepMinutes7d': 440,
-            'latestRestingHr': 56,
-            'latestWeightKg': 71.2,
-            'latestBodyFatPct': 17.8,
-            'totalWorkouts30d': 1,
-          },
-          dailyMetrics: [
-            {
-              'metricDate': '2026-12-21',
-              'source': 'garmin',
-              'steps': 9420,
-              'sleepMinutes': 440,
-              'restingHr': 56,
-              'avgHr': 72,
-              'activeKcal': 510,
-              'weightKg': 71.2,
-              'bodyFatPct': 17.8,
-              'rawMeta': {
-                'sources': ['garmin'],
-                'distanceKm': 7.45,
-                'floorsClimbed': 14.0,
-                'totalKcal': 2280,
-                'minHr': 48,
-                'maxHr': 156,
-                'sleepDeepMin': 95,
-                'sleepLightMin': 225,
-                'sleepRemMin': 105,
-                'sleepAwakeMin': 15,
-                'spo2Pct': 98.0,
-                'hrvMs': 64.5,
-                'vo2Max': 47.2,
-              },
-            },
-            {
-              'metricDate': '2026-12-20',
-              'source': 'samsung_health',
-              'steps': 1234,
-            },
-          ],
-          workouts: [
-            {
-              'externalId': 'garmin-run-99',
-              'source': 'garmin',
-              'workoutType': 'running',
-              'title': '한강 인터벌 러닝',
-              'startedAt': '2026-12-21T07:00:00+09:00',
-              'durationMinutes': 42,
-              'distanceKm': 6.5,
-              'caloriesKcal': 430,
-              'avgHr': 152,
-            },
-            {
-              'externalId': 'samsung-walk-1',
-              'source': 'samsung_health',
-              'workoutType': 'walking',
-              'title': '삼성 헬스 자동 걷기',
-              'startedAt': '2026-12-21T08:00:00+09:00',
-              'durationMinutes': 15,
-            },
-          ],
-        ),
-      );
+      final requestedDays = <String>[];
+      int garminSyncCalls = 0;
 
       final mockClient = MockClient((http.Request req) async {
-        if (req.url.path == '/api/me/health/sync' && req.method == 'POST') {
-          syncedToServer = true;
-          lastSyncBody = jsonDecode(req.body) as Map<String, dynamic>;
-          return http.Response(
-            jsonEncode({
-              'ok': true,
-              'syncedMetrics': 1,
-              'syncedWorkouts': 1,
-            }),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          );
-        }
-        return http.Response('{"ok":false}', 503);
-      });
-
-      final api = ChoaApiClient(httpClient: mockClient);
-
-      tester.view.physicalSize = const Size(360, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: MeHomeTab(
-              api: api,
-              isActive: true,
-              healthBridge: fakeBridge,
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Initially asks for full Health Connect permissions
-      expect(find.text('Health Connect 전체 권한 연결'), findsOneWidget);
-
-      // Tap connect -> grants permissions, enables auto-sync, renders Garmin metrics & syncs to DB
-      await tester.tap(find.byKey(const ValueKey<String>('me_hc_connect_btn')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('● Health Connect (23/23)'), findsOneWidget);
-      expect(find.text('9,420보'), findsWidgets);
-      expect(find.text('거리 7.45 km'), findsOneWidget);
-      expect(find.text('오른 층수 14층'), findsOneWidget);
-      expect(find.text('● Garmin'), findsOneWidget);
-      expect(find.text('● 삼성 헬스'), findsNothing);
-      expect(autoSyncConfigured, isTrue);
-      expect(syncedToServer, isTrue);
-      expect((lastSyncBody?['dailyMetrics'] as List<dynamic>).length, 1);
-      expect((lastSyncBody?['workouts'] as List<dynamic>).length, 1);
-      expect(
-        ((lastSyncBody?['dailyMetrics'] as List<dynamic>).first
-            as Map<String, dynamic>)['source'],
-        'garmin',
-      );
-      expect(
-        ((lastSyncBody?['workouts'] as List<dynamic>).first
-            as Map<String, dynamic>)['source'],
-        'garmin',
-      );
-
-      // Scroll down to verify KPI boxes, sleep stages breakdown, and vitals chips
-      await tester.scrollUntilVisible(
-        find.text('깊은 수면 95분'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('7시간 20분'), findsWidgets);
-      expect(find.text('56 bpm'), findsOneWidget);
-      expect(find.text('71.2kg (17.8%)'), findsOneWidget);
-      expect(find.text('깊은 수면 95분'), findsOneWidget);
-      expect(find.text('삼성 헬스 자동 걷기'), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'MeHomeTab automatically saves received Garmin Health Connect data to DB on initial load for web display',
-    (WidgetTester tester) async {
-      int syncCalls = 0;
-      Map<String, dynamic>? syncedPayload;
-
-      final fakeBridge = _FakeHealthConnectBridge(
-        onGetStatus: () => const HealthConnectStatus(
-          sdkStatus: 'available',
-          hasPermissions: true,
-          grantedCount: 23,
-          totalCount: 23,
-          backgroundReadSupported: true,
-          backgroundReadGranted: true,
-          syncState: HealthAutoSyncState(enabled: false),
-        ),
-        onRequestPermissions: () => const HealthConnectStatus(
-          sdkStatus: 'available',
-          hasPermissions: true,
-          grantedCount: 23,
-          totalCount: 23,
-        ),
-        onConfigureAutoSync: ({bool? enabled}) =>
-            HealthAutoSyncState(enabled: enabled ?? true),
-        onReadSnapshot: () => const HealthConnectSnapshot(
-          ok: true,
-          sdkStatus: 'available',
-          hasPermissions: true,
-          grantedCount: 23,
-          totalCount: 23,
-          today: '2026-12-21',
-          detectedSources: ['garmin'],
-          todayMetric: {
-            'metricDate': '2026-12-21',
-            'source': 'garmin',
-            'steps': 8800,
-            'restingHr': 55,
-          },
-          stats: {
-            'avgSteps7d': 8800,
-            'latestRestingHr': 55,
-            'totalWorkouts30d': 0,
-          },
-          dailyMetrics: [
-            {
-              'metricDate': '2026-12-21',
-              'source': 'garmin',
-              'steps': 8800,
-              'restingHr': 55,
-            },
-          ],
-          workouts: [],
-        ),
-      );
-
-      final mockClient = MockClient((http.Request req) async {
-        if (req.url.path == '/api/me/health/sync' && req.method == 'POST') {
-          syncCalls += 1;
-          syncedPayload = jsonDecode(req.body) as Map<String, dynamic>;
-          return http.Response(
-            jsonEncode({'ok': true, 'syncedMetrics': 1, 'syncedWorkouts': 0}),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          );
-        }
         if (req.url.path == '/api/me/status') {
           return http.Response(
             jsonEncode({
               'ok': true,
               'dbConnected': true,
-              'metricsCount': syncCalls > 0 ? 1 : 0,
-              'workoutsCount': 0,
+              'garminApiConfigured': true,
+              'today': '2026-12-21',
+              'metricsCount': 2,
+              'workoutsCount': 1,
             }),
             200,
             headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }
         if (req.url.path == '/api/me/health/summary') {
+          requestedDays.add(req.url.queryParameters['days'] ?? '14');
           return http.Response(
             jsonEncode({
               'ok': true,
-              'dailyMetrics': [],
-              'workouts': [],
-              'stats': {},
+              'dbConfigured': true,
+              'garminApiConfigured': true,
+              'garminTodayLive': true,
+              'today': '2026-12-21',
+              'stats': {
+                'avgSteps7d': 9810,
+                'avgSleepMinutes7d': 435,
+                'latestRestingHr': 55,
+                'latestWeightKg': 71.2,
+                'latestBodyBattery': 74,
+                'latestStressAvg': 28,
+                'latestHrvMs': 64.5,
+                'totalWorkouts30d': 1,
+                'workoutTotalMinutes': 42,
+                'workoutTotalDistanceKm': 6.5,
+                'workoutTotalCaloriesKcal': 430,
+              },
+              'dailyMetrics': [
+                {
+                  'id': 2,
+                  'metric_date': '2026-12-21',
+                  'source': 'garmin',
+                  'steps': 9420,
+                  'sleep_minutes': 440,
+                  'resting_hr': 55,
+                  'active_kcal': 510,
+                  'weight_kg': 71.2,
+                  'body_fat_pct': 17.8,
+                  'raw_meta': {
+                    'liveToday': true,
+                    'distanceKm': 7.45,
+                    'floorsClimbed': 14,
+                    'totalKcal': 2280,
+                    'bodyBatteryCurrent': 74,
+                    'bodyBatteryHighest': 92,
+                    'bodyBatteryLowest': 31,
+                    'bodyBatteryCharged': 61,
+                    'bodyBatteryDrained': 18,
+                    'stressAvg': 28,
+                    'stressMax': 64,
+                    'sleepScore': 84,
+                    'sleepDeepMin': 95,
+                    'sleepLightMin': 225,
+                    'sleepRemMin': 105,
+                    'sleepAwakeMin': 15,
+                    'spo2Pct': 98.0,
+                    'hrvMs': 64.5,
+                    'hrvStatus': 'BALANCED',
+                    'vo2Max': 47.2,
+                  },
+                },
+                {
+                  'id': 1,
+                  'metric_date': '2026-12-20',
+                  'source': 'garmin',
+                  'steps': 10200,
+                  'sleep_minutes': 430,
+                  'resting_hr': 57,
+                  'active_kcal': 580,
+                  'weight_kg': 71.5,
+                  'raw_meta': {
+                    'garminFinalized': true,
+                    'distanceKm': 8.1,
+                    'bodyBatteryHighest': 88,
+                    'bodyBatteryLowest': 26,
+                    'stressAvg': 34,
+                    'stressMax': 72,
+                    'sleepScore': 79,
+                    'sleepDeepMin': 88,
+                    'sleepLightMin': 232,
+                    'sleepRemMin': 95,
+                    'sleepAwakeMin': 15,
+                    'hrvMs': 61.0,
+                  },
+                },
+              ],
+              'workouts': [
+                {
+                  'id': 1,
+                  'source': 'garmin',
+                  'workout_type': 'running',
+                  'title': '한강 인터벌 러닝',
+                  'duration_minutes': 42,
+                  'distance_km': 6.5,
+                  'calories_kcal': 430,
+                  'avg_hr': 152,
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/me/garmin/sync' && req.method == 'POST') {
+          garminSyncCalls += 1;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'syncMode': 'today_only',
+              'todayDate': '2026-12-21',
+              'backfilledPastDays': 0,
             }),
             200,
             headers: {'content-type': 'application/json; charset=utf-8'},
@@ -3403,63 +3240,77 @@ void main() {
 
       final api = ChoaApiClient(httpClient: mockClient);
 
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
           home: Scaffold(
-            body: MeHomeTab(
-              api: api,
-              isActive: true,
-              healthBridge: fakeBridge,
-            ),
+            body: MeHomeTab(api: api, isActive: true),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(syncCalls, 1);
-      expect((syncedPayload?['dailyMetrics'] as List<dynamic>).length, 1);
-      expect(find.textContaining('DB 저장 완료'), findsOneWidget);
-      expect(find.textContaining('me.choa.info 반영'), findsOneWidget);
+      // Default 14-day period and today selected
+      expect(requestedDays.first, '14');
+      expect(find.text('기간 요약 (최근 14일)'), findsOneWidget);
+      expect(find.text('날짜별 상세'), findsOneWidget);
+      expect(find.text('9,420보'), findsOneWidget);
+      expect(find.text('Garmin 실시간'), findsWidgets);
+
+      // Tap previous date in strip (12/20) -> updates selected day detail
+      await tester.tap(find.text('12/20'));
+      await tester.pumpAndSettle();
+      expect(find.text('10,200보'), findsOneWidget);
+      expect(find.text('Garmin DB'), findsWidgets);
+
+      // Switch period to 30일
+      await tester.tap(find.text('30일'));
+      await tester.pumpAndSettle();
+      expect(requestedDays, contains('30'));
+      expect(find.text('기간 요약 (최근 30일)'), findsOneWidget);
+
+      // Trigger Garmin sync button
+      await tester.tap(find.text('Garmin 동기화'));
+      await tester.pumpAndSettle();
+      expect(garminSyncCalls, 1);
+      expect(find.textContaining('실시간 데이터만 갱신 완료'), findsOneWidget);
+
+      // Scroll down to verify Trend charts & switch metric to HRV
+      final hrvChip = find.descendant(
+        of: find.byType(ChoiceChip),
+        matching: find.text('HRV'),
+      );
+      await tester.scrollUntilVisible(
+        hrvChip,
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(hrvChip);
+      await tester.pumpAndSettle();
+      expect(find.text('Body Battery 추세'), findsOneWidget);
+
+      await tester.tap(hrvChip);
+      await tester.pumpAndSettle();
+      expect(find.text('HRV (심박변이도) 추세'), findsOneWidget);
+
+      // Scroll down to verify Workout totals strip & row
+      await tester.scrollUntilVisible(
+        find.text('한강 인터벌 러닝'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('총 1회'), findsOneWidget);
+      expect(find.text('42분'), findsOneWidget);
+      expect(find.text('6.5 km'), findsOneWidget);
+      expect(find.textContaining('Health Connect'), findsNothing);
     },
   );
 }
 
-class _FakeHealthConnectBridge extends HealthConnectBridge {
-  const _FakeHealthConnectBridge({
-    required this.onGetStatus,
-    required this.onRequestPermissions,
-    required this.onConfigureAutoSync,
-    required this.onReadSnapshot,
-  });
-
-  final HealthConnectStatus Function() onGetStatus;
-  final HealthConnectStatus Function() onRequestPermissions;
-  final HealthAutoSyncState Function({bool? enabled}) onConfigureAutoSync;
-  final HealthConnectSnapshot Function() onReadSnapshot;
-
-  @override
-  Future<HealthConnectStatus> getStatus() async => onGetStatus();
-
-  @override
-  Future<HealthConnectStatus> requestPermissions() async =>
-      onRequestPermissions();
-
-  @override
-  Future<HealthAutoSyncState> configureAutoSync({
-    bool? enabled,
-    String? endpointUrl,
-    String? sessionToken,
-  }) async =>
-      onConfigureAutoSync(enabled: enabled);
-
-  @override
-  Future<bool> openSettings() async => true;
-
-  @override
-  Future<HealthConnectSnapshot> readSnapshot({int days = 14}) async =>
-      onReadSnapshot();
-}
 
 
 

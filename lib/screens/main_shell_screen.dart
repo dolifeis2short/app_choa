@@ -8,7 +8,6 @@ import '../models/doc_models.dart';
 import '../models/fin_models.dart';
 import '../services/choa_api_client.dart';
 import '../services/doc_share_bridge.dart';
-import '../services/health_connect_bridge.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/doc_category_manager_sheet.dart';
 import 'chart_tab.dart';
@@ -69,7 +68,6 @@ class MainShellScreen extends StatefulWidget {
 
 class _MainShellScreenState extends State<MainShellScreen> {
   final _docShareBridge = DocShareBridge();
-  final _healthConnectBridge = const HealthConnectBridge();
   ChoaService _service = ChoaService.home;
   int _stockTabIndex = 0;
   int _finTabIndex = 0;
@@ -104,24 +102,6 @@ class _MainShellScreenState extends State<MainShellScreen> {
     _loadProfile();
     _docShareBridge.setShareListener(_handleIncomingDocShare);
     _checkPendingDocShare();
-    _bootstrapHealthAutoSync();
-  }
-
-  Future<void> _bootstrapHealthAutoSync() async {
-    try {
-      await widget.api.init();
-      final status = await _healthConnectBridge.getStatus();
-      if (!status.isAvailable || !status.hasPermissions) return;
-      final state = await _healthConnectBridge.configureAutoSync(
-        endpointUrl: '${widget.api.meBaseUrl}/api/me/health/sync',
-        sessionToken: widget.api.sessionToken,
-      );
-      if (state.enabled && (widget.api.sessionToken?.isNotEmpty ?? false)) {
-        await _healthConnectBridge.syncNow(days: 7);
-      }
-    } catch (_) {
-      // Non-Android / test environment or network unavailable
-    }
   }
 
   @override

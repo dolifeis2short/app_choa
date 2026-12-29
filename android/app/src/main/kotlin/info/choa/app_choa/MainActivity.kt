@@ -22,16 +22,9 @@ import android.util.Base64
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.health.connect.client.PermissionController
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 class MainActivity : FlutterFragmentActivity() {
@@ -39,43 +32,21 @@ class MainActivity : FlutterFragmentActivity() {
         private const val SPEECH_CHANNEL = "choa.info/speech"
         private const val CARD_NOTIF_CHANNEL = "choa.info/card_notifications"
         private const val SHARE_CHANNEL = "choa.info/share"
-        private const val HEALTH_CONNECT_CHANNEL = "choa.info/health_connect"
         private const val LOCATION_CHANNEL = "choa.info/location"
         private const val REQ_CODE_SPEECH = 4091
         private const val MAX_SHARED_IMAGE_BYTES = 8 * 1024 * 1024
     }
 
     private var pendingSpeechResult: MethodChannel.Result? = null
-    private var pendingHealthPermissionResult: MethodChannel.Result? = null
     private var pendingLocationResult: MethodChannel.Result? = null
     private var shareChannel: MethodChannel? = null
     private var pendingSharePayload: Map<String, Any?>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private var healthPermissionLauncher: ActivityResultLauncher<Set<String>>? = null
     private var locationPermissionLauncher: ActivityResultLauncher<Array<String>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        healthPermissionLauncher = try {
-            registerForActivityResult(
-                PermissionController.createRequestPermissionResultContract()
-            ) { _ ->
-                val callback = pendingHealthPermissionResult
-                pendingHealthPermissionResult = null
-                if (callback != null) {
-                    activityScope.launch {
-                        val status = withContext(Dispatchers.IO) {
-                            HealthConnectManager.getStatusMap(applicationContext)
-                        }
-                        callback.success(status)
-                    }
-                }
-            }
-        } catch (_: Throwable) {
-            null
-        }
         locationPermissionLauncher = try {
             registerForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions()
@@ -103,11 +74,6 @@ class MainActivity : FlutterFragmentActivity() {
             null
         }
         handleIncomingShareIntent(intent, notifyFlutter = false)
-    }
-
-    override fun onDestroy() {
-        activityScope.cancel()
-        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -220,111 +186,6 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
-
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, HEALTH_CONNECT_CHANNEL)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "getStatus" -> {
-                        activityScope.launch {
-                            val status = withContext(Dispatchers.IO) {
-                                HealthConnectManager.getStatusMap(applicationContext)
-                            }
-                            result.success(status)
-                        }
-                    }
-                    "requestPermissions" -> {
-                        val sdkStatus = HealthConnectManager.getSdkStatusString(applicationContext)
-                        if (sdkStatus != "available") {
-                            result.success(
-                                mapOf(
-                                    "sdkStatus" to sdkStatus,
-                                    "hasPermissions" to false,
-                                    "grantedCount" to 0,
-                                    "totalCount" to HealthConnectManager.DATA_READ_PERMISSIONS.size,
-                                    "backgroundReadSupported" to false,
-                                    "backgroundReadGranted" to false,
-                                )
-                            )
-                            return@setMethodCallHandler
-                        }
-                        if (pendingHealthPermissionResult != null) {
-                            result.error("BUSY", "이미 Health Connect 권한 요청이 진행 중입니다.", null)
-                            return@setMethodCallHandler
-                        }
-                        val launcher = healthPermissionLauncher
-                        if (launcher == null) {
-                            result.error("UNAVAILABLE", "이 기기에서 Health Connect 권한 요청기를 초기화할 수 없습니다.", null)
-                            return@setMethodCallHandler
-                        }
-                        try {
-                            pendingHealthPermissionResult = result
-                            val perms = HealthConnectManager.getRequestablePermissions(applicationContext)
-                            launcher.launch(perms)
-                        } catch (e: Exception) {
-                            pendingHealthPermissionResult = null
-                            result.error("LAUNCH_FAILED", e.message ?: "권한 화면을 열지 못했습니다.", null)
-                        }
-                    }
-                    "requestBackgroundPermission" -> {
-                        if (pendingHealthPermissionResult != null) {
-                            result.error("BUSY", "이미 권한 요청이 진행 중입니다.", null)
-                            return@setMethodCallHandler
-                        }
-                        val launcher = healthPermissionLauncher
-                        if (launcher == null) {
-                            result.error("UNAVAILABLE", "이 기기에서 Health Connect 권한 요청기를 초기화할 수 없습니다.", null)
-                            return@setMethodCallHandler
-                        }
-                        try {
-                            pendingHealthPermissionResult = result
-                            launcher.launch(
-                                setOf(androidx.health.connect.client.permission.HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
-                            )
-                        } catch (e: Exception) {
-                            pendingHealthPermissionResult = null
-                            result.error("LAUNCH_FAILED", e.message ?: "백그라운드 권한 요청 실패", null)
-                        }
-                    }
-                    "configureAutoSync" -> {
-                        val enabled = call.argument<Boolean>("enabled")
-                        val endpointUrl = call.argument<String>("endpointUrl")
-                        val sessionToken = call.argument<String>("sessionToken")
-                        val state = HealthSyncStore.configure(
-                            context = applicationContext,
-                            enabled = enabled,
-                            endpointUrl = endpointUrl,
-                            sessionToken = sessionToken,
-                        )
-                        result.success(state)
-                    }
-                    "syncNow" -> {
-                        val days = call.argument<Int>("days") ?: 14
-                        activityScope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                HealthSyncStore.runSyncNow(applicationContext, days)
-                            }
-                            result.success(res)
-                        }
-                    }
-                    "openSettings" -> {
-                        result.success(HealthConnectManager.openSettings(this))
-                    }
-                    "readSnapshot" -> {
-                        val days = call.argument<Int>("days") ?: 14
-                        activityScope.launch {
-                            try {
-                                val snapshot = withContext(Dispatchers.IO) {
-                                    HealthConnectManager.readHealthSnapshot(applicationContext, days)
-                                }
-                                result.success(snapshot)
-                            } catch (e: Exception) {
-                                result.error("READ_FAILED", e.message ?: "Health Connect 데이터 조회 실패", null)
-                            }
-                        }
-                    }
-                    else -> result.notImplemented()
-                }
-            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LOCATION_CHANNEL)
             .setMethodCallHandler { call, result ->
