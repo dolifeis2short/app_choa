@@ -4302,6 +4302,167 @@ void main() {
       expect(summaryCallsByDays['7'], 1);
     },
   );
+
+  test(
+    'ChoaApiClient keeps past-month fin/calendar cached beyond 60s, extends me health TTL to 3m, and invalidates on writes or forceRefresh',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+      });
+      var now = DateTime.utc(2026, 12, 15, 3, 0, 0); // 2026-12-15 12:00 KST
+      final finHits = <String, int>{};
+      final calHits = <String, int>{};
+      var healthHits = 0;
+
+      final client = ChoaApiClient(
+        clock: () => now,
+        httpClient: MockClient((http.Request req) async {
+          if (req.url.path == '/api/fin/dashboard' && req.method == 'GET') {
+            final month = req.url.queryParameters['month'] ?? 'default';
+            finHits[month] = (finHits[month] ?? 0) + 1;
+            return http.Response(
+              jsonEncode({
+                'month': month == 'default' ? '2026-12' : month,
+                'months': [
+                  {'month': '2026-12', 'count': 5},
+                  {'month': '2026-01', 'count': 10},
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          if (req.url.path == '/api/fin/transactions/1' &&
+              req.method == 'DELETE') {
+            return http.Response('{}', 200);
+          }
+
+          if (req.url.path == '/api/work/google/calendar' &&
+              req.method == 'GET') {
+            final month = req.url.queryParameters['month'] ?? 'default';
+            calHits[month] = (calHits[month] ?? 0) + 1;
+            return http.Response(
+              jsonEncode({'ok': true, 'events': const <Object?>[]}),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          if (req.url.path == '/api/agent/google/disconnect' &&
+              req.method == 'POST') {
+            return http.Response(
+              jsonEncode({'connected': false}),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          if (req.url.path == '/api/me/health/summary' && req.method == 'GET') {
+            healthHits++;
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'today': '2026-12-15',
+                'dailyMetrics': const <Object?>[],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          if (req.url.path == '/api/me/garmin/sync' && req.method == 'POST') {
+            return http.Response(
+              jsonEncode({'ok': true}),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          return http.Response('{}', 200);
+        }),
+      );
+
+      // 1. Past-month getFinDashboard('2026-01') stays cached > 60s (30m TTL), while current month expires after 30s.
+      await client.getFinDashboard(month: '2026-01');
+      await client.getFinDashboard(month: '2026-12');
+      expect(finHits['2026-01'], 1);
+      expect(finHits['2026-12'], 1);
+
+      now = now.add(const Duration(seconds: 90));
+      await client.getFinDashboard(month: '2026-01');
+      await client.getFinDashboard(month: '2026-12');
+      expect(finHits['2026-01'], 1);
+      expect(finHits['2026-12'], 2);
+
+      now = now.add(const Duration(minutes: 20));
+      await client.getFinDashboard(month: '2026-01');
+      expect(finHits['2026-01'], 1);
+
+      // forceRefresh bypasses long-lived past-month cache.
+      await client.getFinDashboard(month: '2026-01', forceRefresh: true);
+      expect(finHits['2026-01'], 2);
+
+      // Fin write invalidates past-month cache immediately.
+      await client.deleteFinTransaction(1);
+      await client.getFinDashboard(month: '2026-01');
+      expect(finHits['2026-01'], 3);
+
+      // Past-month cache expires after 30 minutes.
+      now = now.add(const Duration(minutes: 31));
+      await client.getFinDashboard(month: '2026-01');
+      expect(finHits['2026-01'], 4);
+
+      // 2. Past-month getWorkCalendar('2026-01') stays cached > 60s (30m TTL), while current month expires after 60s.
+      await client.getWorkCalendar(month: '2026-01');
+      await client.getWorkCalendar(month: '2026-12');
+      expect(calHits['2026-01'], 1);
+      expect(calHits['2026-12'], 1);
+
+      now = now.add(const Duration(seconds: 90));
+      await client.getWorkCalendar(month: '2026-01');
+      await client.getWorkCalendar(month: '2026-12');
+      expect(calHits['2026-01'], 1);
+      expect(calHits['2026-12'], 2);
+
+      now = now.add(const Duration(minutes: 20));
+      await client.getWorkCalendar(month: '2026-01');
+      expect(calHits['2026-01'], 1);
+
+      // forceRefresh bypasses past-month calendar cache.
+      await client.getWorkCalendar(month: '2026-01', forceRefresh: true);
+      expect(calHits['2026-01'], 2);
+
+      // Work write/disconnect invalidates past-month calendar cache immediately.
+      await client.disconnectAgentGoogle();
+      await client.getWorkCalendar(month: '2026-01');
+      expect(calHits['2026-01'], 3);
+
+      // Past-month calendar cache expires after 30 minutes.
+      now = now.add(const Duration(minutes: 31));
+      await client.getWorkCalendar(month: '2026-01');
+      expect(calHits['2026-01'], 4);
+
+      // 3. getMeHealthSummary stays cached beyond 60s (3m TTL) and invalidates on Garmin sync / forceRefresh.
+      await client.getMeHealthSummary(days: 14);
+      expect(healthHits, 1);
+
+      now = now.add(const Duration(seconds: 90));
+      await client.getMeHealthSummary(days: 14);
+      expect(healthHits, 1);
+
+      await client.getMeHealthSummary(days: 14, forceRefresh: true);
+      expect(healthHits, 2);
+
+      await client.syncMeGarmin(days: 14);
+      await client.getMeHealthSummary(days: 14);
+      expect(healthHits, 3);
+
+      now = now.add(const Duration(minutes: 4));
+      await client.getMeHealthSummary(days: 14);
+      expect(healthHits, 4);
+    },
+  );
 }
 
 

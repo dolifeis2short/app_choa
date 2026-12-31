@@ -34,7 +34,7 @@ class _CacheEntry<T> {
   final T value;
   final DateTime expiresAt;
 
-  bool get isFresh => DateTime.now().isBefore(expiresAt);
+  bool isFreshAt(DateTime now) => now.isBefore(expiresAt);
 }
 
 /// REST API client for choa.info (portal auth), stock.choa.info (stock APIs),
@@ -52,6 +52,7 @@ class ChoaApiClient {
     String? meBaseUrl,
     http.Client? httpClient,
     this.streamClientFactory,
+    DateTime Function()? clock,
   })  : _portalBaseUrl = _stripTrailingSlash(
             portalBaseUrl ?? baseUrl ?? AppConfig.portalBaseUrl),
         _stockBaseUrl = _stripTrailingSlash(
@@ -64,7 +65,8 @@ class ChoaApiClient {
             workBaseUrl ?? baseUrl ?? AppConfig.workBaseUrl),
         _meBaseUrl = _stripTrailingSlash(
             meBaseUrl ?? baseUrl ?? AppConfig.meBaseUrl),
-        _http = httpClient ?? http.Client();
+        _http = httpClient ?? http.Client(),
+        _clock = clock ?? DateTime.now;
 
   static String _stripTrailingSlash(String url) =>
       url.endsWith('/') ? url.substring(0, url.length - 1) : url;
@@ -81,6 +83,7 @@ class ChoaApiClient {
   final String _meBaseUrl;
   final http.Client _http;
   final http.Client Function()? streamClientFactory;
+  final DateTime Function() _clock;
 
   String? _sessionToken;
   String? _lastUsername;
@@ -176,7 +179,7 @@ class ChoaApiClient {
   }) {
     if (!forceRefresh) {
       final cached = _cache[key];
-      if (cached != null && cached.isFresh) {
+      if (cached != null && cached.isFreshAt(_clock())) {
         return Future<T>.value(cached.value as T);
       }
       final existing = _inFlight[key];
@@ -191,7 +194,7 @@ class ChoaApiClient {
       try {
         final value = await fetcher();
         if (_cacheInvalidationSeq == startSeq) {
-          _cache[key] = _CacheEntry<T>(value, DateTime.now().add(ttl));
+          _cache[key] = _CacheEntry<T>(value, _clock().add(ttl));
         }
         return value;
       } finally {
@@ -231,9 +234,16 @@ class ChoaApiClient {
     return false;
   }
 
-  static String _currentKstYearMonth() {
-    final nowKst = DateTime.now().toUtc().add(const Duration(hours: 9));
+  static final RegExp _yearMonthRegex = RegExp(r'^\d{4}-\d{2}$');
+
+  String _currentKstYearMonth() {
+    final nowKst = _clock().toUtc().add(const Duration(hours: 9));
     return '${nowKst.year}-${nowKst.month.toString().padLeft(2, '0')}';
+  }
+
+  bool _isPastKstMonth(String month) {
+    return _yearMonthRegex.hasMatch(month) &&
+        month.compareTo(_currentKstYearMonth()) < 0;
   }
 
   /// Extracts CHOA_SESSION_TOKEN from a response's Set-Cookie header.
@@ -512,7 +522,7 @@ class ChoaApiClient {
     const fullKey = 'stock:watchlist:quotes=true:group=all';
     if (!forceRefresh && !includeQuotes && groupId == null) {
       final fullCached = _cache[fullKey];
-      if (fullCached != null && fullCached.isFresh) {
+      if (fullCached != null && fullCached.isFreshAt(_clock())) {
         return fullCached.value as WatchlistResponseData;
       }
       final fullInFlight = _inFlight[fullKey];
@@ -1235,7 +1245,9 @@ class ChoaApiClient {
   }) async {
     final normalizedMonth = month?.trim() ?? '';
     final key = 'fin:dashboard:$normalizedMonth';
-    const ttl = Duration(seconds: 30);
+    final ttl = _isPastKstMonth(normalizedMonth)
+        ? const Duration(minutes: 30)
+        : const Duration(seconds: 30);
     final startSeq = _cacheInvalidationSeq;
     final result = await _cachedGet<FinDashboardData>(
       key,
@@ -1258,11 +1270,15 @@ class ChoaApiClient {
     if (normalizedMonth.isEmpty &&
         result.month.trim().isNotEmpty &&
         _cacheInvalidationSeq == startSeq) {
-      final resolvedKey = 'fin:dashboard:${result.month.trim()}';
+      final resolvedMonth = result.month.trim();
+      final resolvedKey = 'fin:dashboard:$resolvedMonth';
+      final resolvedTtl = _isPastKstMonth(resolvedMonth)
+          ? const Duration(minutes: 30)
+          : ttl;
       final existing = _cache[resolvedKey];
-      if (forceRefresh || existing == null || !existing.isFresh) {
+      if (forceRefresh || existing == null || !existing.isFreshAt(_clock())) {
         _cache[resolvedKey] =
-            _CacheEntry<FinDashboardData>(result, DateTime.now().add(ttl));
+            _CacheEntry<FinDashboardData>(result, _clock().add(resolvedTtl));
       }
     }
     return result;
@@ -2078,10 +2094,13 @@ class ChoaApiClient {
         normalizedMonth.isEmpty ? _currentKstYearMonth() : normalizedMonth;
     final query =
         normalizedMonth.isNotEmpty ? {'month': normalizedMonth} : null;
+    final ttl = _isPastKstMonth(normalizedMonth)
+        ? const Duration(minutes: 30)
+        : const Duration(seconds: 60);
 
     return _cachedGet<Map<String, dynamic>>(
       'work:calendar:$effectiveKeyMonth',
-      const Duration(seconds: 60),
+      ttl,
       () async {
         try {
           return await _requestJson(
@@ -2333,7 +2352,7 @@ class ChoaApiClient {
   }) {
     return _cachedGet<Map<String, dynamic>>(
       'me:health:summary:$days',
-      const Duration(seconds: 30),
+      const Duration(minutes: 3),
       () => _requestJson(
         'GET',
         '/api/me/health/summary',
