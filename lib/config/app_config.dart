@@ -4,8 +4,8 @@ class AppConfig {
 
   static const String appTitle = 'choa.info';
   // Keep in sync with pubspec.yaml `version: x.y.z+build` on every release build.
-  static const String appVersion = '1.0.59';
-  static const int appBuildNumber = 60;
+  static const String appVersion = '1.0.60';
+  static const int appBuildNumber = 61;
   static const String appVersionLabel = 'v$appVersion';
   static const String portalBaseUrl = 'https://choa.info';
   static const String stockBaseUrl = 'https://stock.choa.info';
