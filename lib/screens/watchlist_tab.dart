@@ -41,15 +41,19 @@ class WatchlistTab extends StatefulWidget {
 
 class _WatchlistTabState extends State<WatchlistTab>
     with WidgetsBindingObserver {
+  static const Duration _revisitFreshTtl = Duration(seconds: 15);
+
   final _searchController = TextEditingController();
 
   List<WatchlistQuoteItem> _watchlist = const [];
   List<WatchlistGroupItem> _groups = const [];
   int? _activeGroupId; // null => 전체
   String? _updatedAt;
-  bool _loadingList = true;
+  bool _loadingList = false;
   bool _refreshing = false;
   bool _autoRefresh = true;
+  bool _hasLoadedOnce = false;
+  DateTime? _lastFetchedAt;
   String? _listError;
 
   bool _groupBusy = false;
@@ -74,13 +78,22 @@ class _WatchlistTabState extends State<WatchlistTab>
   Timer? _pollTimer;
   bool _appResumed = true;
 
+  bool _isFresh() {
+    final last = _lastFetchedAt;
+    if (last == null) return false;
+    return DateTime.now().difference(last) < _revisitFreshTtl;
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _restoreSavedGroupId();
-    _loadWatchlist();
-    _loadAlertStatus();
+    if (widget.isActive) {
+      _hasLoadedOnce = true;
+      _loadWatchlist();
+      _loadAlertStatus();
+    }
     _restartTimer();
   }
 
@@ -120,26 +133,39 @@ class _WatchlistTabState extends State<WatchlistTab>
   @override
   void didUpdateWidget(covariant WatchlistTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive) {
+      _restartTimer();
+    }
     if (!oldWidget.isActive && widget.isActive) {
-      _loadWatchlist(silent: _watchlist.isNotEmpty);
-      _loadAlertStatus();
+      if (!_hasLoadedOnce) {
+        _hasLoadedOnce = true;
+        _loadWatchlist();
+        _loadAlertStatus();
+      } else if (!_isFresh()) {
+        _loadWatchlist(silent: _watchlist.isNotEmpty);
+        _loadAlertStatus();
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appResumed = state == AppLifecycleState.resumed;
-    if (_appResumed && widget.isActive && _autoRefresh) {
-      _loadWatchlist(silent: true);
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    _restartTimer();
+    if (_appResumed && widget.isActive && _autoRefresh && !_isFresh()) {
+      _loadWatchlist(silent: _watchlist.isNotEmpty);
     }
   }
 
   void _restartTimer() {
     _pollTimer?.cancel();
-    if (!_autoRefresh) return;
+    _pollTimer = null;
+    if (!_autoRefresh || !widget.isActive || !_appResumed) return;
     _pollTimer = Timer.periodic(AppConfig.watchlistPollInterval, (_) {
       if (mounted && widget.isActive && _appResumed && !_refreshing) {
-        _loadWatchlist(silent: true);
+        _loadWatchlist(silent: true, forceRefresh: true);
       }
     });
   }
@@ -181,7 +207,10 @@ class _WatchlistTabState extends State<WatchlistTab>
         for (final item in _watchlist) item.symbol: item,
       };
 
-  Future<void> _loadWatchlist({bool silent = false}) async {
+  Future<void> _loadWatchlist({
+    bool silent = false,
+    bool forceRefresh = false,
+  }) async {
     if (silent) {
       if (mounted) setState(() => _refreshing = true);
     } else {
@@ -190,8 +219,9 @@ class _WatchlistTabState extends State<WatchlistTab>
     if (mounted) setState(() => _listError = null);
 
     try {
-      final data = await widget.api.getWatchlist();
+      final data = await widget.api.getWatchlist(forceRefresh: forceRefresh);
       if (!mounted) return;
+      _lastFetchedAt = DateTime.now();
       final nextGroups = data.groups;
       int? nextActive = _activeGroupId;
       if (nextActive != null && !nextGroups.any((g) => g.id == nextActive)) {
@@ -217,9 +247,11 @@ class _WatchlistTabState extends State<WatchlistTab>
     }
   }
 
-  Future<void> _loadAlertStatus() async {
+  Future<void> _loadAlertStatus({bool forceRefresh = false}) async {
     try {
-      final status = await widget.api.getWatchlistAlertStatus();
+      final status = await widget.api.getWatchlistAlertStatus(
+        forceRefresh: forceRefresh,
+      );
       if (mounted) setState(() => _alertStatus = status);
     } catch (_) {
       // ignore transient errors
@@ -654,8 +686,8 @@ class _WatchlistTabState extends State<WatchlistTab>
     return RefreshIndicator(
       onRefresh: () async {
         await Future.wait([
-          _loadWatchlist(silent: true),
-          _loadAlertStatus(),
+          _loadWatchlist(silent: true, forceRefresh: true),
+          _loadAlertStatus(forceRefresh: true),
         ]);
       },
       child: ListView(
@@ -1010,7 +1042,7 @@ class _WatchlistTabState extends State<WatchlistTab>
                 visualDensity: VisualDensity.compact,
                 onPressed: (_refreshing || _loadingList)
                     ? null
-                    : () => _loadWatchlist(silent: true),
+                    : () => _loadWatchlist(silent: true, forceRefresh: true),
                 icon: _refreshing
                     ? const SizedBox(
                         width: 16,

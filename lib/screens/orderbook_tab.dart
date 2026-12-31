@@ -61,20 +61,24 @@ class _OrderbookTabState extends State<OrderbookTab>
   bool _pollingInFlight = false;
   int _reconnectAttempt = 0;
   int _levelsPerSide = 5; // 위 5호가 + 아래 5호가 = 10호가 (10호가 모드: 위 10 + 아래 10)
+  static const Duration _fallbackPollInterval = Duration(seconds: 5);
+
   DateTime? _lastEventReceivedAt;
   DateTime? _lastRefreshedAt;
   String? _errorMessage;
   bool _appResumed = true;
+  bool _hasLoadedOnce = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _restoreSavedGroupId();
-    _loadFavorites();
     if (widget.isActive) {
+      _hasLoadedOnce = true;
+      _loadFavorites();
       _connectStream();
-      _startOneSecondRefreshTimer();
+      _startFallbackRefreshTimer();
     }
   }
 
@@ -150,15 +154,20 @@ class _OrderbookTabState extends State<OrderbookTab>
       _lastEventReceivedAt = null;
       _lastRefreshedAt = null;
       if (widget.isActive) {
+        if (!_hasLoadedOnce) {
+          _hasLoadedOnce = true;
+          _loadFavorites();
+        }
         _connectStream();
-        _startOneSecondRefreshTimer();
+        _startFallbackRefreshTimer();
       } else {
         _disconnectStream();
       }
     } else if (!oldWidget.isActive && widget.isActive) {
+      _hasLoadedOnce = true;
       _loadFavorites();
       _connectStream();
-      _startOneSecondRefreshTimer();
+      _startFallbackRefreshTimer();
     } else if (oldWidget.isActive && !widget.isActive) {
       _disconnectStream();
     }
@@ -166,31 +175,38 @@ class _OrderbookTabState extends State<OrderbookTab>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appResumed = state == AppLifecycleState.resumed;
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
     if (_appResumed && widget.isActive) {
       _connectStream();
-      _startOneSecondRefreshTimer();
+      _startFallbackRefreshTimer();
     } else if (!_appResumed) {
       _disconnectStream();
     }
   }
 
-  void _startOneSecondRefreshTimer() {
+  void _startFallbackRefreshTimer() {
     _refreshTimer?.cancel();
+    _refreshTimer = null;
     if (!widget.isActive || !_appResumed) return;
-    _refreshTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _onOneSecondTick();
+    _refreshTimer = Timer.periodic(_fallbackPollInterval, (_) {
+      _onFallbackTick();
     });
   }
 
-  Future<void> _onOneSecondTick() async {
+  Future<void> _onFallbackTick() async {
     if (!mounted || !widget.isActive || !_appResumed) return;
     final now = DateTime.now();
     final last = _lastEventReceivedAt;
-    // Backend SSE pushes every 1s even with zero trades; if SSE has been quiet
-    // for >1.6s (e.g. during reconnect), fall back to REST snapshot so the user
-    // still gets a guaranteed 1-second refresh.
-    if (last != null && now.difference(last).inMilliseconds < 1600) {
+    // Only fall back to REST snapshot polling when SSE is disconnected or has
+    // been silent for >5s, preventing continuous REST storms during quiet/closed markets.
+    if (_wsConnected &&
+        last != null &&
+        now.difference(last) < _fallbackPollInterval) {
+      return;
+    }
+    if (last != null && now.difference(last) < _fallbackPollInterval) {
       return;
     }
     if (_pollingInFlight) return;
@@ -211,7 +227,7 @@ class _OrderbookTabState extends State<OrderbookTab>
       if (!mounted || ex.isUnauthorized) return;
       // Keep existing snapshot visible; SSE reconnect handles transient errors.
     } catch (_) {
-      // ignore transient network glitches on background 1s fallback poll
+      // ignore transient network glitches on background 5s fallback poll
     } finally {
       _pollingInFlight = false;
     }
@@ -250,6 +266,7 @@ class _OrderbookTabState extends State<OrderbookTab>
       (event) {
         if (!mounted || widget.symbol != symbol) return;
         final now = DateTime.now();
+        _lastEventReceivedAt = now;
         switch (event.type) {
           case OrderbookEventType.snapshot:
             setState(() {
@@ -323,6 +340,7 @@ class _OrderbookTabState extends State<OrderbookTab>
           case OrderbookEventType.status:
             setState(() {
               _wsConnected = event.connected ?? false;
+              _lastEventReceivedAt = now;
               if (_wsConnected) {
                 _reconnecting = false;
                 _reconnectAttempt = 0;

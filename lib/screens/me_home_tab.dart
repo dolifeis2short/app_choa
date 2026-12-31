@@ -266,6 +266,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
 
   bool _loadedOnce = false;
   bool _loading = false;
+  int _loadSeq = 0;
   bool _syncingGarmin = false;
   int _selectedDays = 7;
   String? _selectedDate;
@@ -297,23 +298,35 @@ class _MeHomeTabState extends State<MeHomeTab> {
   Future<void> _refreshAll({
     bool forceToday = false,
     bool clearNotice = true,
+    bool includeStatus = true,
   }) async {
-    if (_loading) return;
+    final seq = ++_loadSeq;
     setState(() {
       _loading = true;
       if (clearNotice) _notice = null;
     });
     try {
-      final results = await Future.wait<Map<String, dynamic>>([
-        widget.api.getMeServiceStatus(),
-        widget.api.getMeHealthSummary(
+      Map<String, dynamic>? status = _serverStatus;
+      late final Map<String, dynamic> summary;
+      if (includeStatus || status == null) {
+        final results = await Future.wait<Map<String, dynamic>>([
+          widget.api.getMeServiceStatus(),
+          widget.api.getMeHealthSummary(
+            days: _selectedDays,
+            forceToday: forceToday,
+            forceRefresh: forceToday,
+          ),
+        ]);
+        status = results[0];
+        summary = results[1];
+      } else {
+        summary = await widget.api.getMeHealthSummary(
           days: _selectedDays,
           forceToday: forceToday,
-        ),
-      ]);
-      if (!mounted) return;
-      final status = results[0];
-      final summary = results[1];
+          forceRefresh: forceToday,
+        );
+      }
+      if (!mounted || seq != _loadSeq) return;
       final metrics = _extractMetrics(summary);
       String? nextSelected = _selectedDate;
       final exists = nextSelected != null &&
@@ -330,12 +343,12 @@ class _MeHomeTabState extends State<MeHomeTab> {
         _targets = _parseTargetsMap(summary['targets']);
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _notice = 'me.choa.info 조회 실패: $e';
       });
     } finally {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         setState(() => _loading = false);
       }
     }
@@ -344,7 +357,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
   Future<void> _changePeriod(int days) async {
     if (_selectedDays == days) return;
     setState(() => _selectedDays = days);
-    await _refreshAll(forceToday: false);
+    await _refreshAll(forceToday: false, includeStatus: false);
   }
 
   Future<void> _syncGarminNow() async {

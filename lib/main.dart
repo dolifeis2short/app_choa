@@ -9,9 +9,21 @@ import 'screens/service_webview_tab.dart';
 import 'services/choa_api_client.dart';
 import 'theme/app_theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(ChoaApp(api: ChoaApiClient()));
+  final api = ChoaApiClient();
+  UserSessionInfo? cachedSession;
+  try {
+    cachedSession = await api.loadCachedSession();
+  } catch (_) {
+    // Fallback to standard session check if SharedPreferences fails.
+  }
+  runApp(
+    ChoaApp(
+      api: api,
+      cachedInitialSession: cachedSession,
+    ),
+  );
 }
 
 /// Root widget for the unified choa.info Android / iOS application.
@@ -20,12 +32,14 @@ class ChoaApp extends StatefulWidget {
     super.key,
     required this.api,
     this.initialSession,
+    this.cachedInitialSession,
     this.skipInitialCheck = false,
     this.serviceWebViewBuilder,
   });
 
   final ChoaApiClient api;
   final UserSessionInfo? initialSession;
+  final UserSessionInfo? cachedInitialSession;
   final bool skipInitialCheck;
   final ServiceWebViewOverrideBuilder? serviceWebViewBuilder;
 
@@ -50,6 +64,10 @@ class _ChoaAppState extends State<ChoaApp> {
     if (widget.initialSession != null || widget.skipInitialCheck) {
       _session = widget.initialSession;
       _checkingSession = false;
+    } else if (widget.cachedInitialSession != null) {
+      _session = widget.cachedInitialSession;
+      _checkingSession = false;
+      _verifySessionInBackground();
     } else {
       _restoreSession();
     }
@@ -87,7 +105,31 @@ class _ChoaAppState extends State<ChoaApp> {
     }
   }
 
+  Future<void> _verifySessionInBackground() async {
+    final verified = await widget.api.checkSession();
+    if (!mounted || _session == null) return;
+    if (verified != null) {
+      setState(() => _session = verified);
+    } else if (!widget.api.hasSessionToken) {
+      setState(() {
+        _session = null;
+        _sessionExpiredNotice = true;
+      });
+    }
+  }
+
   Future<void> _restoreSession() async {
+    final cached = await widget.api.loadCachedSession();
+    if (!mounted) return;
+    if (cached != null) {
+      setState(() {
+        _session = cached;
+        _checkingSession = false;
+      });
+      await _verifySessionInBackground();
+      return;
+    }
+
     final session = await widget.api.checkSession();
     if (!mounted) return;
     setState(() {

@@ -28,6 +28,15 @@ class ChoaApiException implements Exception {
   String toString() => message;
 }
 
+class _CacheEntry<T> {
+  _CacheEntry(this.value, this.expiresAt);
+
+  final T value;
+  final DateTime expiresAt;
+
+  bool get isFresh => DateTime.now().isBefore(expiresAt);
+}
+
 /// REST API client for choa.info (portal auth), stock.choa.info (stock APIs),
 /// fin.choa.info (personal ledger APIs), doc.choa.info (memo & blog APIs),
 /// work.choa.info (workspace APIs), and me.choa.info (health & life APIs)
@@ -62,6 +71,7 @@ class ChoaApiClient {
 
   static const String _prefTokenKey = 'choa_session_token';
   static const String _prefUsernameKey = 'choa_last_username';
+  static const String _prefCachedSessionUserKey = 'choa_cached_session_user';
 
   final String _portalBaseUrl;
   final String _stockBaseUrl;
@@ -74,7 +84,12 @@ class ChoaApiClient {
 
   String? _sessionToken;
   String? _lastUsername;
+  UserSessionInfo? _cachedSessionUser;
   bool _initialized = false;
+
+  final Map<String, _CacheEntry<dynamic>> _cache = {};
+  final Map<String, Future<dynamic>> _inFlight = {};
+  int _cacheInvalidationSeq = 0;
 
   void Function()? onUnauthorized;
 
@@ -83,6 +98,7 @@ class ChoaApiClient {
   String get meBaseUrl => _meBaseUrl;
   String? get lastUsername => _lastUsername;
   String? get sessionToken => _sessionToken;
+  UserSessionInfo? get cachedSessionUser => _cachedSessionUser;
   bool get hasSessionToken => _sessionToken != null && _sessionToken!.isNotEmpty;
 
   Map<String, String> get imageAuthHeaders {
@@ -96,14 +112,51 @@ class ChoaApiClient {
     final prefs = await SharedPreferences.getInstance();
     _sessionToken = prefs.getString(_prefTokenKey);
     _lastUsername = prefs.getString(_prefUsernameKey);
+    final rawCachedUser = prefs.getString(_prefCachedSessionUserKey);
+    if (rawCachedUser != null && rawCachedUser.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawCachedUser);
+        if (decoded is Map<String, dynamic>) {
+          final info = UserSessionInfo.fromJson(decoded);
+          if (info.authenticated && info.username.isNotEmpty) {
+            _cachedSessionUser = info;
+          }
+        }
+      } catch (_) {
+        // Ignore corrupted cached session JSON.
+      }
+    }
     _initialized = true;
+  }
+
+  /// Loads the persisted [UserSessionInfo] if a stored session token is also present.
+  Future<UserSessionInfo?> loadCachedSession() async {
+    await init();
+    if (!hasSessionToken) return null;
+    return _cachedSessionUser;
+  }
+
+  Future<void> _saveCachedSessionUser(UserSessionInfo? user) async {
+    _cachedSessionUser = user;
+    final prefs = await SharedPreferences.getInstance();
+    if (user == null) {
+      await prefs.remove(_prefCachedSessionUserKey);
+    } else {
+      await prefs.setString(
+        _prefCachedSessionUserKey,
+        jsonEncode(user.toJson()),
+      );
+    }
   }
 
   Future<void> _saveToken(String? token) async {
     _sessionToken = token;
     final prefs = await SharedPreferences.getInstance();
     if (token == null || token.isEmpty) {
+      _cachedSessionUser = null;
+      clearCache();
       await prefs.remove(_prefTokenKey);
+      await prefs.remove(_prefCachedSessionUserKey);
     } else {
       await prefs.setString(_prefTokenKey, token);
     }
@@ -113,6 +166,74 @@ class ChoaApiClient {
     _lastUsername = username;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefUsernameKey, username);
+  }
+
+  Future<T> _cachedGet<T>(
+    String key,
+    Duration ttl,
+    Future<T> Function() fetcher, {
+    bool forceRefresh = false,
+  }) {
+    if (!forceRefresh) {
+      final cached = _cache[key];
+      if (cached != null && cached.isFresh) {
+        return Future<T>.value(cached.value as T);
+      }
+      final existing = _inFlight[key];
+      if (existing != null) {
+        return existing as Future<T>;
+      }
+    }
+
+    final startSeq = _cacheInvalidationSeq;
+    late final Future<T> future;
+    future = () async {
+      try {
+        final value = await fetcher();
+        if (_cacheInvalidationSeq == startSeq) {
+          _cache[key] = _CacheEntry<T>(value, DateTime.now().add(ttl));
+        }
+        return value;
+      } finally {
+        if (identical(_inFlight[key], future)) {
+          _inFlight.remove(key);
+        }
+      }
+    }();
+
+    _inFlight[key] = future;
+    return future;
+  }
+
+  void invalidateCachePrefix(String prefix) {
+    _cacheInvalidationSeq++;
+    _cache.removeWhere((key, _) => key.startsWith(prefix));
+    _inFlight.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
+  void clearCache() {
+    _cacheInvalidationSeq++;
+    _cache.clear();
+    _inFlight.clear();
+  }
+
+  static bool _shouldFallbackWorkToPortal(Object error) {
+    if (error is ChoaApiException) {
+      if (error.isUnauthorized || error.code == 'TIMEOUT') {
+        return false;
+      }
+      return error.statusCode == 404 ||
+          error.statusCode == 502 ||
+          error.statusCode == 503 ||
+          error.statusCode == 504 ||
+          error.code == 'NETWORK_ERROR';
+    }
+    return false;
+  }
+
+  static String _currentKstYearMonth() {
+    final nowKst = DateTime.now().toUtc().add(const Duration(hours: 9));
+    return '${nowKst.year}-${nowKst.month.toString().padLeft(2, '0')}';
   }
 
   /// Extracts CHOA_SESSION_TOKEN from a response's Set-Cookie header.
@@ -129,8 +250,6 @@ class ChoaApiClient {
   Map<String, String> _buildHeaders({bool jsonBody = false}) {
     final headers = <String, String>{
       'Accept': 'application/json',
-      'Cache-Control': 'no-cache',
-      'Pragma': 'no-cache',
     };
     if (jsonBody) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
@@ -307,7 +426,12 @@ class ChoaApiClient {
         usePortalHost: true,
       );
       final info = UserSessionInfo.fromJson(json);
-      return info.authenticated ? info : null;
+      if (info.authenticated) {
+        await _saveCachedSessionUser(info);
+        return info;
+      }
+      await _saveToken(null);
+      return null;
     } on ChoaApiException {
       return null;
     }
@@ -326,7 +450,11 @@ class ChoaApiClient {
       usePortalHost: true,
     );
     await _saveUsername(trimmed);
-    return UserSessionInfo.fromJson(json);
+    final info = UserSessionInfo.fromJson(json);
+    if (info.authenticated) {
+      await _saveCachedSessionUser(info);
+    }
+    return info;
   }
 
   Future<UserProfile> getProfile() async {
@@ -355,13 +483,23 @@ class ChoaApiClient {
 
   // --- Portfolio ---
 
-  Future<PortfolioData> getPortfolio({bool refresh = false}) async {
-    final json = await _requestJson(
-      'GET',
-      '/api/main/portfolio',
-      query: refresh ? {'refresh': 'true'} : null,
+  Future<PortfolioData> getPortfolio({
+    bool refresh = false,
+    bool forceRefresh = false,
+  }) {
+    return _cachedGet<PortfolioData>(
+      'stock:portfolio',
+      const Duration(seconds: 15),
+      () async {
+        final json = await _requestJson(
+          'GET',
+          '/api/main/portfolio',
+          query: refresh ? {'refresh': 'true'} : null,
+        );
+        return PortfolioData.fromJson(json);
+      },
+      forceRefresh: forceRefresh || refresh,
     );
-    return PortfolioData.fromJson(json);
   }
 
   // --- Watchlist & Stock Search ---
@@ -369,17 +507,38 @@ class ChoaApiClient {
   Future<WatchlistResponseData> getWatchlist({
     bool includeQuotes = true,
     int? groupId,
+    bool forceRefresh = false,
   }) async {
-    final query = <String, String>{
-      if (!includeQuotes) 'includeQuotes': 'false',
-      if (groupId != null) 'groupId': '$groupId',
-    };
-    final json = await _requestJson(
-      'GET',
-      '/api/main/watchlist',
-      query: query.isEmpty ? null : query,
+    const fullKey = 'stock:watchlist:quotes=true:group=all';
+    if (!forceRefresh && !includeQuotes && groupId == null) {
+      final fullCached = _cache[fullKey];
+      if (fullCached != null && fullCached.isFresh) {
+        return fullCached.value as WatchlistResponseData;
+      }
+      final fullInFlight = _inFlight[fullKey];
+      if (fullInFlight != null) {
+        return fullInFlight as Future<WatchlistResponseData>;
+      }
+    }
+    final key =
+        'stock:watchlist:quotes=$includeQuotes:group=${groupId ?? 'all'}';
+    return _cachedGet<WatchlistResponseData>(
+      key,
+      const Duration(seconds: 15),
+      () async {
+        final query = <String, String>{
+          if (!includeQuotes) 'includeQuotes': 'false',
+          if (groupId != null) 'groupId': '$groupId',
+        };
+        final json = await _requestJson(
+          'GET',
+          '/api/main/watchlist',
+          query: query.isEmpty ? null : query,
+        );
+        return WatchlistResponseData.fromJson(json);
+      },
+      forceRefresh: forceRefresh,
     );
-    return WatchlistResponseData.fromJson(json);
   }
 
   Future<void> addToWatchlist({
@@ -400,6 +559,8 @@ class ChoaApiClient {
         'groupId': ?groupId,
       },
     );
+    invalidateCachePrefix('stock:watchlist:');
+    invalidateCachePrefix('stock:alerts:watchlist');
   }
 
   Future<List<WatchlistGroupItem>> moveWatchlistItemGroup({
@@ -411,6 +572,7 @@ class ChoaApiClient {
       '/api/main/watchlist/${Uri.encodeComponent(symbol)}',
       body: {'groupId': groupId},
     );
+    invalidateCachePrefix('stock:watchlist:');
     final raw = (json['groups'] as List<dynamic>?) ?? const [];
     return raw
         .whereType<Map<String, dynamic>>()
@@ -423,6 +585,8 @@ class ChoaApiClient {
       'DELETE',
       '/api/main/watchlist/${Uri.encodeComponent(symbol)}',
     );
+    invalidateCachePrefix('stock:watchlist:');
+    invalidateCachePrefix('stock:alerts:watchlist');
   }
 
   Future<ImportHoldingsResult> importHoldingsToWatchlist({int? groupId}) async {
@@ -431,6 +595,8 @@ class ChoaApiClient {
       '/api/main/watchlist/import-holdings',
       body: groupId != null ? {'groupId': groupId} : null,
     );
+    invalidateCachePrefix('stock:watchlist:');
+    invalidateCachePrefix('stock:alerts:watchlist');
     return ImportHoldingsResult.fromJson(json);
   }
 
@@ -441,6 +607,7 @@ class ChoaApiClient {
       '/api/main/watchlist/groups',
       body: {'name': name.trim()},
     );
+    invalidateCachePrefix('stock:watchlist:');
     final rawGroup = json['group'];
     final rawGroups = (json['groups'] as List<dynamic>?) ?? const [];
     return (
@@ -464,6 +631,7 @@ class ChoaApiClient {
       '/api/main/watchlist/groups/$groupId',
       body: {'name': name.trim()},
     );
+    invalidateCachePrefix('stock:watchlist:');
     final rawGroup = json['group'];
     final rawGroups = (json['groups'] as List<dynamic>?) ?? const [];
     return (
@@ -482,6 +650,7 @@ class ChoaApiClient {
       'DELETE',
       '/api/main/watchlist/groups/$groupId',
     );
+    invalidateCachePrefix('stock:watchlist:');
     return DeleteWatchlistGroupResult.fromJson(json);
   }
 
@@ -576,9 +745,18 @@ class ChoaApiClient {
 
   // --- Telegram Alerts ---
 
-  Future<WatchlistAlertStatus> getWatchlistAlertStatus() async {
-    final json = await _requestJson('GET', '/api/main/alerts/watchlist');
-    return WatchlistAlertStatus.fromJson(json);
+  Future<WatchlistAlertStatus> getWatchlistAlertStatus({
+    bool forceRefresh = false,
+  }) {
+    return _cachedGet<WatchlistAlertStatus>(
+      'stock:alerts:watchlist',
+      const Duration(seconds: 60),
+      () async {
+        final json = await _requestJson('GET', '/api/main/alerts/watchlist');
+        return WatchlistAlertStatus.fromJson(json);
+      },
+      forceRefresh: forceRefresh,
+    );
   }
 
   Future<WatchlistAlertStatus> updateWatchlistAlert(bool enabled) async {
@@ -587,16 +765,19 @@ class ChoaApiClient {
       '/api/main/alerts/watchlist',
       body: {'enabled': enabled},
     );
+    invalidateCachePrefix('stock:alerts:watchlist');
     return WatchlistAlertStatus.fromJson(json);
   }
 
   Future<WatchlistAlertStatus> sendWatchlistTestAlert() async {
     final json = await _requestJson('POST', '/api/main/alerts/watchlist/test');
+    invalidateCachePrefix('stock:alerts:watchlist');
     return WatchlistAlertStatus.fromJson(json);
   }
 
   Future<WatchlistAlertStatus> resetWatchlistTodayAlerts() async {
     final json = await _requestJson('POST', '/api/main/alerts/watchlist/reset');
+    invalidateCachePrefix('stock:alerts:watchlist');
     return WatchlistAlertStatus.fromJson(json);
   }
 
@@ -833,6 +1014,7 @@ class ChoaApiClient {
       '/api/agent/google/disconnect',
       usePortalHost: true,
     );
+    invalidateCachePrefix('work:');
     return AgentGoogleStatusData.fromJson(json);
   }
 
@@ -1047,18 +1229,43 @@ class ChoaApiClient {
 
   // --- Personal Ledger / Finance (fin.choa.info /api/fin/*) ---
 
-  Future<FinDashboardData> getFinDashboard({String? month}) async {
-    final query = <String, String>{};
-    if (month != null && month.trim().isNotEmpty) {
-      query['month'] = month.trim();
-    }
-    final json = await _requestJson(
-      'GET',
-      '/api/fin/dashboard',
-      query: query,
-      useFinHost: true,
+  Future<FinDashboardData> getFinDashboard({
+    String? month,
+    bool forceRefresh = false,
+  }) async {
+    final normalizedMonth = month?.trim() ?? '';
+    final key = 'fin:dashboard:$normalizedMonth';
+    const ttl = Duration(seconds: 30);
+    final startSeq = _cacheInvalidationSeq;
+    final result = await _cachedGet<FinDashboardData>(
+      key,
+      ttl,
+      () async {
+        final query = <String, String>{};
+        if (normalizedMonth.isNotEmpty) {
+          query['month'] = normalizedMonth;
+        }
+        final json = await _requestJson(
+          'GET',
+          '/api/fin/dashboard',
+          query: query,
+          useFinHost: true,
+        );
+        return FinDashboardData.fromJson(json);
+      },
+      forceRefresh: forceRefresh,
     );
-    return FinDashboardData.fromJson(json);
+    if (normalizedMonth.isEmpty &&
+        result.month.trim().isNotEmpty &&
+        _cacheInvalidationSeq == startSeq) {
+      final resolvedKey = 'fin:dashboard:${result.month.trim()}';
+      final existing = _cache[resolvedKey];
+      if (forceRefresh || existing == null || !existing.isFresh) {
+        _cache[resolvedKey] =
+            _CacheEntry<FinDashboardData>(result, DateTime.now().add(ttl));
+      }
+    }
+    return result;
   }
 
   Future<FinTransactionsResponse> getFinTransactions({
@@ -1123,6 +1330,7 @@ class ChoaApiClient {
       },
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     final item = json['item'];
     if (item is Map<String, dynamic>) {
       return FinTransactionItem.fromJson(item);
@@ -1168,6 +1376,7 @@ class ChoaApiClient {
       body: body,
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     final item = json['item'];
     if (item is Map<String, dynamic>) {
       return FinTransactionItem.fromJson(item);
@@ -1184,6 +1393,7 @@ class ChoaApiClient {
       '/api/fin/transactions/$id',
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
   }
 
   Future<List<FinCategoryItem>> getFinCategories({String? month}) async {
@@ -1212,6 +1422,7 @@ class ChoaApiClient {
       body: {'name': name.trim()},
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     final item = json['item'];
     if (item is Map<String, dynamic>) {
       return FinCategoryItem.fromJson(item);
@@ -1229,6 +1440,7 @@ class ChoaApiClient {
       body: {'name': name.trim()},
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     return FinCategoryRenameResult.fromJson(json);
   }
 
@@ -1238,6 +1450,7 @@ class ChoaApiClient {
       '/api/fin/categories/$id',
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     return FinCategoryDeleteResult.fromJson(json);
   }
 
@@ -1255,6 +1468,7 @@ class ChoaApiClient {
       },
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     final raw = (json['items'] as List<dynamic>?) ?? const [];
     return raw
         .whereType<Map<String, dynamic>>()
@@ -1277,6 +1491,7 @@ class ChoaApiClient {
       },
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     return FinBudgetInfo.fromJson(json);
   }
 
@@ -1308,6 +1523,7 @@ class ChoaApiClient {
       },
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     final item = json['item'];
     if (item is Map<String, dynamic>) {
       return (
@@ -1337,6 +1553,7 @@ class ChoaApiClient {
       },
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     final item = json['item'];
     if (item is Map<String, dynamic>) {
       return (
@@ -1356,6 +1573,7 @@ class ChoaApiClient {
       '/api/fin/rules/$id',
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
   }
 
   Future<({int scanned, int updated})> applyFinRules() async {
@@ -1364,6 +1582,7 @@ class ChoaApiClient {
       '/api/fin/rules/apply',
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     return (
       scanned: (json['scanned'] as num?)?.toInt() ?? 0,
       updated: (json['updated'] as num?)?.toInt() ?? 0,
@@ -1384,6 +1603,7 @@ class ChoaApiClient {
       useFinHost: true,
       timeout: const Duration(seconds: 120),
     );
+    invalidateCachePrefix('fin:');
     return FinImportResult.fromJson(json);
   }
 
@@ -1400,13 +1620,20 @@ class ChoaApiClient {
         .toList();
   }
 
-  Future<FinAssetsData> getFinAssets() async {
-    final json = await _requestJson(
-      'GET',
-      '/api/fin/assets',
-      useFinHost: true,
+  Future<FinAssetsData> getFinAssets({bool forceRefresh = false}) {
+    return _cachedGet<FinAssetsData>(
+      'fin:assets',
+      const Duration(seconds: 60),
+      () async {
+        final json = await _requestJson(
+          'GET',
+          '/api/fin/assets',
+          useFinHost: true,
+        );
+        return FinAssetsData.fromJson(json);
+      },
+      forceRefresh: forceRefresh,
     );
-    return FinAssetsData.fromJson(json);
   }
 
   Future<FinAssetEntry> createFinAsset({
@@ -1436,6 +1663,7 @@ class ChoaApiClient {
       body: body,
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     final item = json['item'];
     if (item is Map<String, dynamic>) {
       return FinAssetEntry.fromJson(item);
@@ -1475,6 +1703,7 @@ class ChoaApiClient {
       body: body,
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     final item = json['item'];
     if (item is Map<String, dynamic>) {
       return FinAssetEntry.fromJson(item);
@@ -1491,6 +1720,7 @@ class ChoaApiClient {
       '/api/fin/assets/$id',
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
   }
 
   Future<FinAssetsData> reorderFinAssets(List<int> orderedIds) async {
@@ -1500,6 +1730,7 @@ class ChoaApiClient {
       body: {'orderedIds': orderedIds},
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     return FinAssetsData.fromJson(json);
   }
 
@@ -1554,6 +1785,7 @@ class ChoaApiClient {
       },
       useFinHost: true,
     );
+    invalidateCachePrefix('fin:');
     return FinNotificationIngestResult.fromJson(json);
   }
 
@@ -1570,7 +1802,9 @@ class ChoaApiClient {
     String sort = 'latest',
     int? page,
     int? limit,
-  }) async {
+    bool summary = false,
+    bool forceRefresh = false,
+  }) {
     final q = <String, String>{};
     if (category.trim().isNotEmpty && category.trim() != '전체') {
       q['category'] = category.trim();
@@ -1602,13 +1836,27 @@ class ChoaApiClient {
     if (limit != null && limit > 0) {
       q['limit'] = '$limit';
     }
-    final json = await _requestJson(
-      'GET',
-      '/api/doc/posts',
-      query: q,
-      useDocHost: true,
+    if (summary) {
+      q['summary'] = '1';
+    }
+    final sortedKeys = q.keys.toList()..sort();
+    final cacheKey =
+        'doc:posts:${sortedKeys.map((k) => '$k=${q[k]}').join('&')}';
+
+    return _cachedGet<DocPostsResponse>(
+      cacheKey,
+      const Duration(seconds: 20),
+      () async {
+        final json = await _requestJson(
+          'GET',
+          '/api/doc/posts',
+          query: q,
+          useDocHost: true,
+        );
+        return DocPostsResponse.fromJson(json, summaryOnly: summary);
+      },
+      forceRefresh: forceRefresh,
     );
-    return DocPostsResponse.fromJson(json);
   }
 
   Future<DocPostItem> getDocPost(int id) async {
@@ -1652,6 +1900,7 @@ class ChoaApiClient {
       },
       useDocHost: true,
     );
+    invalidateCachePrefix('doc:');
     final post = json['post'];
     if (post is Map<String, dynamic>) {
       return DocPostItem.fromJson(post);
@@ -1687,6 +1936,7 @@ class ChoaApiClient {
       body: payload,
       useDocHost: true,
     );
+    invalidateCachePrefix('doc:');
     final post = json['post'];
     if (post is Map<String, dynamic>) {
       return DocPostItem.fromJson(post);
@@ -1703,6 +1953,7 @@ class ChoaApiClient {
       '/api/doc/posts/$id',
       useDocHost: true,
     );
+    invalidateCachePrefix('doc:');
   }
 
   Future<DocImageUploadResult> uploadDocImage({
@@ -1758,6 +2009,7 @@ class ChoaApiClient {
       body: {'name': name.trim()},
       useDocHost: true,
     );
+    invalidateCachePrefix('doc:');
     final item = json['item'];
     if (item is Map<String, dynamic>) {
       return DocCategoryItem.fromJson(item);
@@ -1775,6 +2027,7 @@ class ChoaApiClient {
       body: {'name': name.trim()},
       useDocHost: true,
     );
+    invalidateCachePrefix('doc:');
     return DocCategoryRenameResult.fromJson(json);
   }
 
@@ -1784,6 +2037,7 @@ class ChoaApiClient {
       '/api/doc/categories/$id',
       useDocHost: true,
     );
+    invalidateCachePrefix('doc:');
     return DocCategoryDeleteResult.fromJson(json);
   }
 
@@ -1792,7 +2046,6 @@ class ChoaApiClient {
       'GET',
       '/api/work/status',
       useWorkHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 6),
     );
   }
@@ -1803,43 +2056,54 @@ class ChoaApiClient {
         'GET',
         '/api/work/google/check',
         useWorkHost: true,
-        skipAuthRedirect: true,
         timeout: const Duration(seconds: 15),
       );
-    } catch (_) {
+    } catch (err) {
+      if (!_shouldFallbackWorkToPortal(err)) rethrow;
       return _requestJson(
         'GET',
         '/api/agent/google/check',
         usePortalHost: true,
-        skipAuthRedirect: true,
         timeout: const Duration(seconds: 15),
       );
     }
   }
 
-  Future<Map<String, dynamic>> getWorkCalendar({String? month}) async {
-    final query = (month != null && month.trim().isNotEmpty)
-        ? {'month': month.trim()}
-        : null;
-    try {
-      return await _requestJson(
-        'GET',
-        '/api/work/google/calendar',
-        query: query,
-        useWorkHost: true,
-        skipAuthRedirect: true,
-        timeout: const Duration(seconds: 15),
-      );
-    } catch (_) {
-      return _requestJson(
-        'GET',
-        '/api/agent/google/calendar',
-        query: query,
-        usePortalHost: true,
-        skipAuthRedirect: true,
-        timeout: const Duration(seconds: 15),
-      );
-    }
+  Future<Map<String, dynamic>> getWorkCalendar({
+    String? month,
+    bool forceRefresh = false,
+  }) {
+    final normalizedMonth = month?.trim() ?? '';
+    final effectiveKeyMonth =
+        normalizedMonth.isEmpty ? _currentKstYearMonth() : normalizedMonth;
+    final query =
+        normalizedMonth.isNotEmpty ? {'month': normalizedMonth} : null;
+
+    return _cachedGet<Map<String, dynamic>>(
+      'work:calendar:$effectiveKeyMonth',
+      const Duration(seconds: 60),
+      () async {
+        try {
+          return await _requestJson(
+            'GET',
+            '/api/work/google/calendar',
+            query: query,
+            useWorkHost: true,
+            timeout: const Duration(seconds: 15),
+          );
+        } catch (err) {
+          if (!_shouldFallbackWorkToPortal(err)) rethrow;
+          return _requestJson(
+            'GET',
+            '/api/agent/google/calendar',
+            query: query,
+            usePortalHost: true,
+            timeout: const Duration(seconds: 15),
+          );
+        }
+      },
+      forceRefresh: forceRefresh,
+    );
   }
 
   Future<Map<String, dynamic>> searchWorkMapsPlaces(
@@ -1862,16 +2126,15 @@ class ChoaApiClient {
         '/api/work/google/maps/place',
         query: params,
         useWorkHost: true,
-        skipAuthRedirect: true,
         timeout: const Duration(seconds: 12),
       );
-    } catch (_) {
+    } catch (err) {
+      if (!_shouldFallbackWorkToPortal(err)) rethrow;
       return _requestJson(
         'GET',
         '/api/agent/google/maps/place',
         query: params,
         usePortalHost: true,
-        skipAuthRedirect: true,
         timeout: const Duration(seconds: 12),
       );
     }
@@ -1893,7 +2156,6 @@ class ChoaApiClient {
         'limit': '$limit',
       },
       useWorkHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 12),
     );
   }
@@ -1904,7 +2166,6 @@ class ChoaApiClient {
       '/api/work/google/maps/place-detail',
       query: {'placeId': placeId.trim()},
       useWorkHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 12),
     );
   }
@@ -1925,16 +2186,15 @@ class ChoaApiClient {
         '/api/work/google/maps/route',
         query: params,
         useWorkHost: true,
-        skipAuthRedirect: true,
         timeout: const Duration(seconds: 12),
       );
-    } catch (_) {
+    } catch (err) {
+      if (!_shouldFallbackWorkToPortal(err)) rethrow;
       return _requestJson(
         'GET',
         '/api/agent/google/maps/route',
         query: params,
         usePortalHost: true,
-        skipAuthRedirect: true,
         timeout: const Duration(seconds: 12),
       );
     }
@@ -1954,16 +2214,15 @@ class ChoaApiClient {
         '/api/work/google/tasks',
         query: query,
         useWorkHost: true,
-        skipAuthRedirect: true,
         timeout: const Duration(seconds: 15),
       );
-    } catch (_) {
+    } catch (err) {
+      if (!_shouldFallbackWorkToPortal(err)) rethrow;
       return _requestJson(
         'GET',
         '/api/agent/google/tasks',
         query: query,
         usePortalHost: true,
-        skipAuthRedirect: true,
         timeout: const Duration(seconds: 15),
       );
     }
@@ -1982,7 +2241,6 @@ class ChoaApiClient {
       '/api/work/google/gmail',
       query: params,
       useWorkHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 15),
     );
   }
@@ -2005,7 +2263,6 @@ class ChoaApiClient {
       '/api/work/google/drive',
       query: params,
       useWorkHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 15),
     );
   }
@@ -2028,25 +2285,13 @@ class ChoaApiClient {
       if (section == null && allSubscriptions) 'allSubscriptions': '1',
       if (section == null && allPlaylists) 'allPlaylists': '1',
     };
-    try {
-      return await _requestJson(
-        'GET',
-        '/api/work/google/youtube',
-        query: params,
-        useWorkHost: true,
-        skipAuthRedirect: true,
-        timeout: const Duration(seconds: 25),
-      );
-    } catch (_) {
-      return _requestJson(
-        'GET',
-        '/api/agent/google/youtube',
-        query: params,
-        usePortalHost: true,
-        skipAuthRedirect: true,
-        timeout: const Duration(seconds: 25),
-      );
-    }
+    return _requestJson(
+      'GET',
+      '/api/work/google/youtube',
+      query: params,
+      useWorkHost: true,
+      timeout: const Duration(seconds: 25),
+    );
   }
 
   Future<Map<String, dynamic>> archiveWorkYouTubeVideo({
@@ -2054,7 +2299,7 @@ class ChoaApiClient {
     required String url,
     String? channelTitle,
   }) async {
-    return _requestJson(
+    final json = await _requestJson(
       'POST',
       '/api/work/youtube/archive',
       body: {
@@ -2064,9 +2309,10 @@ class ChoaApiClient {
           'channelTitle': channelTitle,
       },
       useWorkHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 12),
     );
+    invalidateCachePrefix('doc:');
+    return json;
   }
 
   // --- Personal Health & Life Hub (me.choa.info /api/me/*) ---
@@ -2076,7 +2322,6 @@ class ChoaApiClient {
       'GET',
       '/api/me/status',
       useMeHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 10),
     );
   }
@@ -2084,43 +2329,50 @@ class ChoaApiClient {
   Future<Map<String, dynamic>> getMeHealthSummary({
     int days = 7,
     bool forceToday = false,
-  }) async {
-    return _requestJson(
-      'GET',
-      '/api/me/health/summary',
-      query: {
-        'days': '$days',
-        if (forceToday) 'forceToday': '1',
-      },
-      useMeHost: true,
-      skipAuthRedirect: true,
-      timeout: const Duration(seconds: 20),
+    bool forceRefresh = false,
+  }) {
+    return _cachedGet<Map<String, dynamic>>(
+      'me:health:summary:$days',
+      const Duration(seconds: 30),
+      () => _requestJson(
+        'GET',
+        '/api/me/health/summary',
+        query: {
+          'days': '$days',
+          if (forceToday) 'forceToday': '1',
+        },
+        useMeHost: true,
+        timeout: const Duration(seconds: 20),
+      ),
+      forceRefresh: forceRefresh || forceToday,
     );
   }
 
   Future<Map<String, dynamic>> syncMeGarmin({int days = 14}) async {
-    return _requestJson(
+    final json = await _requestJson(
       'POST',
       '/api/me/garmin/sync',
       body: {'days': days},
       useMeHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 30),
     );
+    invalidateCachePrefix('me:');
+    return json;
   }
 
   Future<Map<String, dynamic>> updateMeDailyMetric(
     String metricDate,
     Map<String, Object?> payload,
   ) async {
-    return _requestJson(
+    final json = await _requestJson(
       'PUT',
       '/api/me/health/daily/$metricDate',
       body: payload,
       useMeHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 15),
     );
+    invalidateCachePrefix('me:');
+    return json;
   }
 
   Future<Map<String, dynamic>> getMeHealthTargets() async {
@@ -2128,7 +2380,6 @@ class ChoaApiClient {
       'GET',
       '/api/me/health/targets',
       useMeHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 10),
     );
   }
@@ -2137,14 +2388,15 @@ class ChoaApiClient {
     Map<String, Object?> targets, {
     bool replace = true,
   }) async {
-    return _requestJson(
+    final json = await _requestJson(
       'PUT',
       '/api/me/health/targets',
       body: {'replace': replace, 'targets': targets},
       useMeHost: true,
-      skipAuthRedirect: true,
       timeout: const Duration(seconds: 15),
     );
+    invalidateCachePrefix('me:');
+    return json;
   }
 }
 

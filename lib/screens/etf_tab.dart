@@ -118,7 +118,8 @@ class _EtfTabState extends State<EtfTab> {
   Map<String, int> _counts = const {};
   int _total = 0;
   List<EtfItemData> _items = const [];
-  bool _loading = true;
+  bool _loading = false;
+  bool _hasLoadedOnce = false;
   bool _loadingMore = false;
   String? _errorMessage;
   final Set<String> _busySymbols = {};
@@ -126,7 +127,19 @@ class _EtfTabState extends State<EtfTab> {
   @override
   void initState() {
     super.initState();
-    _fetchEtfs();
+    if (widget.isActive) {
+      _hasLoadedOnce = true;
+      _fetchEtfs();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant EtfTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActive && widget.isActive && !_hasLoadedOnce) {
+      _hasLoadedOnce = true;
+      _fetchEtfs();
+    }
   }
 
   @override

@@ -300,6 +300,27 @@ class _DocEditorTabState extends State<DocEditorTab> {
     _visibility = post.visibility == 'public' ? 'public' : 'private';
     _isPinned = post.isPinned;
     _previewMode = false;
+    if (post.isSummary) {
+      _loadFullPostForEdit(post.id);
+    }
+  }
+
+  Future<void> _loadFullPostForEdit(int postId) async {
+    try {
+      final full = await widget.api.getDocPost(postId);
+      if (!mounted || _loadedEditId != postId) return;
+      _titleCtrl.text = full.title;
+      final postCat = full.category.trim();
+      _tagsCtrl.text = full.tags.join(', ');
+      _bodyCtrl.text = full.body;
+      setState(() {
+        _selectedCategory = postCat.isEmpty ? kDocUncategorized : postCat;
+        _visibility = full.visibility == 'public' ? 'public' : 'private';
+        _isPinned = full.isPinned;
+      });
+    } catch (_) {
+      // Keep summary fields if single-post fetch fails.
+    }
   }
 
   void _resetForm() {

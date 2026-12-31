@@ -70,6 +70,7 @@ class _ChartTabState extends State<ChartTab> {
   int _chartSeq = 0;
 
   static const int _chartCacheMax = 25;
+  static const Duration _chartCacheTtl = Duration(seconds: 15);
   final Map<String, ({StockChartData data, DateTime savedAt})> _chartCache = {};
 
   List<StockSearchItem> _searchResults = const [];
@@ -87,7 +88,8 @@ class _ChartTabState extends State<ChartTab> {
   String _range = '90d';
   String _lastDailyRange = '90d';
   String _lastMinuteRange = 'today';
-  bool _loading = true;
+  bool _loading = false;
+  bool _hasLoadedOnce = false;
   StockChartData? _chartData;
   String? _errorMessage;
   CandlePointData? _selectedCandle;
@@ -122,9 +124,12 @@ class _ChartTabState extends State<ChartTab> {
   void initState() {
     super.initState();
     _loadMaConfigs();
-    _loadChart();
-    _loadFavorites();
-    if (_isApple) _loadAppleAlert();
+    if (widget.isActive) {
+      _hasLoadedOnce = true;
+      _loadChart();
+      _loadFavorites();
+      if (_isApple) _loadAppleAlert();
+    }
   }
 
   Future<void> _loadMaConfigs() async {
@@ -209,12 +214,29 @@ class _ChartTabState extends State<ChartTab> {
   @override
   void didUpdateWidget(covariant ChartTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final becameActive = !oldWidget.isActive && widget.isActive;
     if (oldWidget.symbol != widget.symbol) {
       _selectedCandle = null;
-      _loadChart();
-      if (_isApple) _loadAppleAlert();
-    } else if (!oldWidget.isActive && widget.isActive) {
-      _loadFavorites();
+      if (widget.isActive) {
+        _hasLoadedOnce = true;
+        _loadChart();
+        if (becameActive || !_favoritesLoaded) _loadFavorites();
+        if (_isApple) _loadAppleAlert();
+      }
+    } else if (becameActive) {
+      if (!_hasLoadedOnce) {
+        _hasLoadedOnce = true;
+        _loadChart();
+        _loadFavorites();
+        if (_isApple) _loadAppleAlert();
+      } else {
+        final sym = widget.symbol.toUpperCase();
+        if (_chartData == null || _chartData!.symbol.toUpperCase() != sym) {
+          _loadChart();
+          if (_isApple) _loadAppleAlert();
+        }
+        _loadFavorites();
+      }
     }
   }
 
@@ -276,12 +298,18 @@ class _ChartTabState extends State<ChartTab> {
     final cached = _readChartCache(cacheKey);
     final hasCached = cached != null && !force;
     if (hasCached) {
+      final isFresh = DateTime.now().difference(cached.savedAt) < _chartCacheTtl;
       setState(() {
         _chartData = cached.data;
+        _loading = false;
         _errorMessage = null;
         _selectedCandle =
             cached.data.candles.isNotEmpty ? cached.data.candles.last : null;
       });
+      if (isFresh) {
+        ++_chartSeq;
+        return;
+      }
     }
 
     final seq = ++_chartSeq;

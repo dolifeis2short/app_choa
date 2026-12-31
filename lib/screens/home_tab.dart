@@ -54,9 +54,15 @@ class _HomeTabState extends State<HomeTab> {
   String _customSystemPrompt = '';
   bool _configured = true;
   bool _statusLoaded = false;
+  static const Duration _streamFlushInterval = Duration(milliseconds: 60);
+
   bool _streaming = false;
   bool _listening = false;
   StreamSubscription<AgentStreamEvent>? _streamSub;
+  Timer? _streamFlushTimer;
+  final StringBuffer _pendingDeltaBuffer = StringBuffer();
+  int? _streamingReplyIndex;
+  DateTime? _lastStreamFlushAt;
 
   @override
   void initState() {
@@ -77,6 +83,7 @@ class _HomeTabState extends State<HomeTab> {
 
   @override
   void dispose() {
+    _streamFlushTimer?.cancel();
     _streamSub?.cancel();
     _inputController.dispose();
     _scrollController.dispose();
@@ -360,9 +367,48 @@ class _HomeTabState extends State<HomeTab> {
     });
   }
 
+  void _flushPendingDelta({bool forceScroll = false}) {
+    _streamFlushTimer?.cancel();
+    _streamFlushTimer = null;
+    if (_pendingDeltaBuffer.isEmpty) {
+      if (forceScroll) _scrollToBottom();
+      return;
+    }
+    final chunk = _pendingDeltaBuffer.toString();
+    _pendingDeltaBuffer.clear();
+    final idx = _streamingReplyIndex;
+    if (!mounted || idx == null || idx >= _messages.length) return;
+    _lastStreamFlushAt = DateTime.now();
+    setState(() {
+      final cur = _messages[idx];
+      _messages[idx] = cur.copyWith(
+        text: cur.text + chunk,
+        clearLiveToolStatus: true,
+      );
+    });
+    _scrollToBottom();
+  }
+
+  void _enqueueStreamDelta(int replyIndex, String chunk) {
+    _streamingReplyIndex = replyIndex;
+    _pendingDeltaBuffer.write(chunk);
+    final now = DateTime.now();
+    final last = _lastStreamFlushAt;
+    if (last == null || now.difference(last) >= _streamFlushInterval) {
+      _flushPendingDelta();
+      return;
+    }
+    if (_streamFlushTimer?.isActive == true) return;
+    final remaining = _streamFlushInterval - now.difference(last);
+    _streamFlushTimer = Timer(remaining, _flushPendingDelta);
+  }
+
   void _stopStreaming() {
+    _flushPendingDelta();
     _streamSub?.cancel();
     _streamSub = null;
+    _streamingReplyIndex = null;
+    _lastStreamFlushAt = null;
     if (!mounted) return;
     setState(() {
       _streaming = false;
@@ -375,6 +421,11 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   void _startNewChat() {
+    _streamFlushTimer?.cancel();
+    _streamFlushTimer = null;
+    _pendingDeltaBuffer.clear();
+    _streamingReplyIndex = null;
+    _lastStreamFlushAt = null;
     _streamSub?.cancel();
     _streamSub = null;
     setState(() {
@@ -464,6 +515,11 @@ class _HomeTabState extends State<HomeTab> {
     _scrollToBottom();
 
     final replyIndex = _messages.length - 1;
+    _streamFlushTimer?.cancel();
+    _streamFlushTimer = null;
+    _pendingDeltaBuffer.clear();
+    _streamingReplyIndex = replyIndex;
+    _lastStreamFlushAt = null;
 
     _streamSub?.cancel();
     _streamSub = widget.api
@@ -479,6 +535,7 @@ class _HomeTabState extends State<HomeTab> {
         if (!mounted || replyIndex >= _messages.length) return;
         switch (event.type) {
           case AgentStreamEventType.toolStatus:
+            _flushPendingDelta();
             final st = event.toolStatus;
             setState(() {
               final cur = _messages[replyIndex];
@@ -492,6 +549,7 @@ class _HomeTabState extends State<HomeTab> {
             _scrollToBottom();
             break;
           case AgentStreamEventType.tools:
+            _flushPendingDelta();
             final list = event.tools ?? const [];
             if (list.isEmpty) return;
             setState(() {
@@ -507,16 +565,10 @@ class _HomeTabState extends State<HomeTab> {
           case AgentStreamEventType.delta:
             final chunk = event.text ?? '';
             if (chunk.isEmpty) return;
-            setState(() {
-              final cur = _messages[replyIndex];
-              _messages[replyIndex] = cur.copyWith(
-                text: cur.text + chunk,
-                clearLiveToolStatus: true,
-              );
-            });
-            _scrollToBottom();
+            _enqueueStreamDelta(replyIndex, chunk);
             break;
           case AgentStreamEventType.sources:
+            _flushPendingDelta();
             final list = event.sources ?? const [];
             if (list.isEmpty) return;
             setState(() {
@@ -526,6 +578,7 @@ class _HomeTabState extends State<HomeTab> {
             _scrollToBottom();
             break;
           case AgentStreamEventType.error:
+            _flushPendingDelta();
             final msg = event.message ?? 'AI 응답 오류가 발생했습니다.';
             setState(() {
               final cur = _messages[replyIndex];
@@ -541,6 +594,7 @@ class _HomeTabState extends State<HomeTab> {
             _scrollToBottom();
             break;
           case AgentStreamEventType.done:
+            _flushPendingDelta();
             setState(() {
               final cur = _messages[replyIndex];
               _messages[replyIndex] = cur.copyWith(
@@ -549,11 +603,13 @@ class _HomeTabState extends State<HomeTab> {
               );
               _streaming = false;
             });
+            _scrollToBottom();
             break;
         }
       },
       onError: (_) {
         if (!mounted || replyIndex >= _messages.length) return;
+        _flushPendingDelta();
         setState(() {
           final cur = _messages[replyIndex];
           _messages[replyIndex] = cur.copyWith(
@@ -568,6 +624,9 @@ class _HomeTabState extends State<HomeTab> {
       },
       onDone: () {
         if (!mounted) return;
+        _flushPendingDelta();
+        _streamingReplyIndex = null;
+        _lastStreamFlushAt = null;
         setState(() => _streaming = false);
       },
     );

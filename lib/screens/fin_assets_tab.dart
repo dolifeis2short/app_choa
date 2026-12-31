@@ -53,14 +53,14 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final res = await widget.api.getFinAssets();
+      final res = await widget.api.getFinAssets(forceRefresh: forceRefresh);
       if (!mounted) return;
       setState(() {
         _data = res;
@@ -383,7 +383,7 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
     final data = _data;
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [

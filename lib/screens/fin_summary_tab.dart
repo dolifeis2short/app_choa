@@ -72,7 +72,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     final seq = ++_loadSeq;
     setState(() {
       _loading = true;
@@ -80,8 +80,11 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
     });
     try {
       final results = await Future.wait<Object?>([
-        widget.api.getFinDashboard(month: widget.selectedMonth),
-        widget.api.getFinAssets().catchError((_) => const FinAssetsData(
+        widget.api.getFinDashboard(
+          month: widget.selectedMonth,
+          forceRefresh: forceRefresh,
+        ),
+        widget.api.getFinAssets(forceRefresh: forceRefresh).catchError((_) => const FinAssetsData(
               assetsTotal: 0,
               investmentsTotal: 0,
               debtsTotal: 0,
@@ -467,7 +470,7 @@ class _FinSummaryTabState extends State<FinSummaryTab> {
     final dash = _dashboard;
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [

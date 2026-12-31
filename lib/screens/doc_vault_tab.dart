@@ -51,14 +51,17 @@ class _DocVaultTabState extends State<DocVaultTab> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final res = await widget.api.getDocPosts();
+      final res = await widget.api.getDocPosts(
+        summary: true,
+        forceRefresh: forceRefresh,
+      );
       if (!mounted) return;
       setState(() {
         _allPosts = res.items;
@@ -76,7 +79,7 @@ class _DocVaultTabState extends State<DocVaultTab> {
     try {
       await widget.api.updateDocPost(post.id, isPinned: false);
       widget.onDataMutated();
-      await _load();
+      await _load(forceRefresh: true);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('상단 고정을 해제했습니다.')),
@@ -107,7 +110,7 @@ class _DocVaultTabState extends State<DocVaultTab> {
           onEditRequested: widget.onEditPost,
           onDataMutated: () {
             widget.onDataMutated();
-            _load();
+            _load(forceRefresh: true);
           },
         ),
       ),
@@ -141,7 +144,7 @@ class _DocVaultTabState extends State<DocVaultTab> {
       await widget.api.deleteDocPost(post.id);
       if (!mounted) return;
       widget.onDataMutated();
-      await _load();
+      await _load(forceRefresh: true);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('글을 삭제했습니다.')),
@@ -207,7 +210,7 @@ class _DocVaultTabState extends State<DocVaultTab> {
           ),
         Expanded(
           child: RefreshIndicator(
-            onRefresh: _load,
+            onRefresh: () => _load(forceRefresh: true),
             child: _loading && !_loadedOnce
                 ? const Center(child: CircularProgressIndicator())
                 : visible.isEmpty

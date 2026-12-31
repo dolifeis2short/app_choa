@@ -68,6 +68,10 @@ class MainShellScreen extends StatefulWidget {
 
 class _MainShellScreenState extends State<MainShellScreen> {
   final _docShareBridge = DocShareBridge();
+  final Set<ChoaService> _visitedServices = {ChoaService.home};
+  final ValueNotifier<UserProfile?> _profileNotifier =
+      ValueNotifier<UserProfile?>(null);
+  bool _loadingProfile = false;
   ChoaService _service = ChoaService.home;
   int _stockTabIndex = 0;
   int _finTabIndex = 0;
@@ -93,13 +97,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
   SharedDocDraft? _pendingDocShare;
   int _docRefreshToken = 0;
   String _activeSymbol = 'AAPL';
-  UserProfile? _profile;
   DateTime? _lastBackPressedAt;
 
   @override
   void initState() {
     super.initState();
-    _loadProfile();
     _docShareBridge.setShareListener(_handleIncomingDocShare);
     _checkPendingDocShare();
   }
@@ -107,6 +109,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   @override
   void dispose() {
     _docShareBridge.setShareListener(null);
+    _profileNotifier.dispose();
     super.dispose();
   }
 
@@ -120,6 +123,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   void _handleIncomingDocShare(SharedDocDraft draft) {
     if (!mounted) return;
     setState(() {
+      _visitedServices.add(ChoaService.doc);
       _service = ChoaService.doc;
       _docTabIndex = 2;
       _docEditingPost = null;
@@ -128,23 +132,31 @@ class _MainShellScreenState extends State<MainShellScreen> {
   }
 
   Future<void> _loadProfile() async {
+    if (_loadingProfile) return;
+    _loadingProfile = true;
     try {
       final profile = await widget.api.getProfile();
-      if (mounted) setState(() => _profile = profile);
+      if (mounted) _profileNotifier.value = profile;
     } catch (_) {
       // ignore
+    } finally {
+      _loadingProfile = false;
     }
   }
 
   void _selectService(ChoaService service) {
     if (_service == service) return;
-    setState(() => _service = service);
+    setState(() {
+      _visitedServices.add(service);
+      _service = service;
+    });
   }
 
   void _openChartForSymbol(String symbol) {
     final normalized = symbol.trim().toUpperCase();
     if (normalized.isEmpty) return;
     setState(() {
+      _visitedServices.add(ChoaService.stock);
       _service = ChoaService.stock;
       _activeSymbol = normalized;
       _stockTabIndex = 3;
@@ -169,14 +181,20 @@ class _MainShellScreenState extends State<MainShellScreen> {
   }
 
   void _openProfileSheet() {
+    if (_profileNotifier.value == null) {
+      _loadProfile();
+    }
     showModalBottomSheet<void>(
       context: context,
-      builder: (_) => ProfileBottomSheet(
-        session: widget.session,
-        profile: _profile,
-        themeMode: widget.themeMode,
-        onThemeModeChanged: widget.onThemeModeChanged,
-        onLogout: _handleLogout,
+      builder: (_) => ValueListenableBuilder<UserProfile?>(
+        valueListenable: _profileNotifier,
+        builder: (_, profile, _) => ProfileBottomSheet(
+          session: widget.session,
+          profile: profile,
+          themeMode: widget.themeMode,
+          onThemeModeChanged: widget.onThemeModeChanged,
+          onLogout: _handleLogout,
+        ),
       ),
     );
   }
@@ -187,6 +205,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
     FinTransactionsViewMode viewMode = FinTransactionsViewMode.list,
   }) {
     setState(() {
+      _visitedServices.add(ChoaService.fin);
       _service = ChoaService.fin;
       _finFilterCategory = category;
       _finFilterMethod = method;
@@ -225,6 +244,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   void _openDocEditor(DocPostItem post) {
     setState(() {
+      _visitedServices.add(ChoaService.doc);
       _service = ChoaService.doc;
       _docEditingPost = post;
       _docTabIndex = 2;
@@ -586,242 +606,258 @@ class _MainShellScreenState extends State<MainShellScreen> {
               api: widget.api,
               isActive: _service == ChoaService.home,
             ),
-            IndexedStack(
-              index: _stockTabIndex,
-              children: [
-                PortfolioTab(
-                  api: widget.api,
-                  isActive:
-                      _service == ChoaService.stock && _stockTabIndex == 0,
-                  onSelectSymbol: _openChartForSymbol,
-                ),
-                WatchlistTab(
-                  api: widget.api,
-                  isActive:
-                      _service == ChoaService.stock && _stockTabIndex == 1,
-                  onSelectSymbol: _openChartForSymbol,
-                ),
-                EtfTab(
-                  api: widget.api,
-                  isActive:
-                      _service == ChoaService.stock && _stockTabIndex == 2,
-                  onSelectSymbol: _openChartForSymbol,
-                ),
-                ChartTab(
-                  api: widget.api,
-                  symbol: _activeSymbol,
-                  isActive:
-                      _service == ChoaService.stock && _stockTabIndex == 3,
-                  onSymbolChanged: (sym) =>
-                      setState(() => _activeSymbol = sym),
-                ),
-                OrderbookTab(
-                  api: widget.api,
-                  symbol: _activeSymbol,
-                  isActive:
-                      _service == ChoaService.stock && _stockTabIndex == 4,
-                  onSymbolChanged: (sym) =>
-                      setState(() => _activeSymbol = sym),
-                  onOpenChart: _openChartForSymbol,
-                ),
-                MarketMapTab(
-                  api: widget.api,
-                  isActive:
-                      _service == ChoaService.stock && _stockTabIndex == 5,
-                  onSelectSymbol: _openChartForSymbol,
-                ),
-              ],
-            ),
-            IndexedStack(
-              index: _finTabIndex,
-              children: [
-                FinSummaryTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.fin && _finTabIndex == 0,
-                  selectedMonth: _finSelectedMonth,
-                  refreshToken: _finRefreshToken,
-                  onMonthChanged: (m) =>
-                      setState(() => _finSelectedMonth = m),
-                  onFilterTransactions: _openFinTransactions,
-                  onOpenCalendar: () => _openFinTransactions(
-                    viewMode: FinTransactionsViewMode.calendar,
+            if (_visitedServices.contains(ChoaService.stock))
+              IndexedStack(
+                index: _stockTabIndex,
+                children: [
+                  PortfolioTab(
+                    api: widget.api,
+                    isActive:
+                        _service == ChoaService.stock && _stockTabIndex == 0,
+                    onSelectSymbol: _openChartForSymbol,
                   ),
-                  onOpenAssets: () => setState(() => _finTabIndex = 3),
-                  onOpenUpload: () => setState(() => _finTabIndex = 4),
-                  onDataMutated: _bumpFinRefresh,
-                  onDashboardLoaded: (dash) {
-                    setState(() {
-                      _finMonths = dash.months;
-                      _finPaymentMethods = dash.allPaymentMethodNames;
-                      _finDefaultMonth = dash.month;
-                      _finAlertCount = dash.month == 'ALL'
-                          ? 0
-                          : dash.budgetAlerts.length;
-                      _finHasExceededAlert = dash.month != 'ALL' &&
-                          dash.budgetAlerts.any((a) => a.isExceeded);
-                      if (dash.availableCategories.isNotEmpty) {
-                        _finCategories = dash.availableCategories;
+                  WatchlistTab(
+                    api: widget.api,
+                    isActive:
+                        _service == ChoaService.stock && _stockTabIndex == 1,
+                    onSelectSymbol: _openChartForSymbol,
+                  ),
+                  EtfTab(
+                    api: widget.api,
+                    isActive:
+                        _service == ChoaService.stock && _stockTabIndex == 2,
+                    onSelectSymbol: _openChartForSymbol,
+                  ),
+                  ChartTab(
+                    api: widget.api,
+                    symbol: _activeSymbol,
+                    isActive:
+                        _service == ChoaService.stock && _stockTabIndex == 3,
+                    onSymbolChanged: (sym) =>
+                        setState(() => _activeSymbol = sym),
+                  ),
+                  OrderbookTab(
+                    api: widget.api,
+                    symbol: _activeSymbol,
+                    isActive:
+                        _service == ChoaService.stock && _stockTabIndex == 4,
+                    onSymbolChanged: (sym) =>
+                        setState(() => _activeSymbol = sym),
+                    onOpenChart: _openChartForSymbol,
+                  ),
+                  MarketMapTab(
+                    api: widget.api,
+                    isActive:
+                        _service == ChoaService.stock && _stockTabIndex == 5,
+                    onSelectSymbol: _openChartForSymbol,
+                  ),
+                ],
+              )
+            else
+              const SizedBox.shrink(),
+            if (_visitedServices.contains(ChoaService.fin))
+              IndexedStack(
+                index: _finTabIndex,
+                children: [
+                  FinSummaryTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.fin && _finTabIndex == 0,
+                    selectedMonth: _finSelectedMonth,
+                    refreshToken: _finRefreshToken,
+                    onMonthChanged: (m) =>
+                        setState(() => _finSelectedMonth = m),
+                    onFilterTransactions: _openFinTransactions,
+                    onOpenCalendar: () => _openFinTransactions(
+                      viewMode: FinTransactionsViewMode.calendar,
+                    ),
+                    onOpenAssets: () => setState(() => _finTabIndex = 3),
+                    onOpenUpload: () => setState(() => _finTabIndex = 4),
+                    onDataMutated: _bumpFinRefresh,
+                    onDashboardLoaded: (dash) {
+                      setState(() {
+                        _finMonths = dash.months;
+                        _finPaymentMethods = dash.allPaymentMethodNames;
+                        _finDefaultMonth = dash.month;
+                        _finAlertCount = dash.month == 'ALL'
+                            ? 0
+                            : dash.budgetAlerts.length;
+                        _finHasExceededAlert = dash.month != 'ALL' &&
+                            dash.budgetAlerts.any((a) => a.isExceeded);
+                        if (dash.availableCategories.isNotEmpty) {
+                          _finCategories = dash.availableCategories;
+                        }
+                      });
+                    },
+                  ),
+                  FinTransactionsTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.fin && _finTabIndex == 1,
+                    selectedMonth: _finSelectedMonth ?? _finDefaultMonth,
+                    initialCategory: _finFilterCategory,
+                    initialMethod: _finFilterMethod,
+                    refreshToken: _finRefreshToken,
+                    availableMonths: _finMonths,
+                    availableMethods: _finPaymentMethods,
+                    availableCategories: _finCategories,
+                    onCategoriesChanged: (cats) {
+                      if (cats.isNotEmpty) {
+                        setState(() => _finCategories = cats);
                       }
-                    });
-                  },
-                ),
-                FinTransactionsTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.fin && _finTabIndex == 1,
-                  selectedMonth: _finSelectedMonth ?? _finDefaultMonth,
-                  initialCategory: _finFilterCategory,
-                  initialMethod: _finFilterMethod,
-                  refreshToken: _finRefreshToken,
-                  availableMonths: _finMonths,
-                  availableMethods: _finPaymentMethods,
-                  availableCategories: _finCategories,
-                  onCategoriesChanged: (cats) {
-                    if (cats.isNotEmpty) {
-                      setState(() => _finCategories = cats);
-                    }
-                  },
-                  viewMode: _finTransactionsViewMode,
-                  onViewModeChanged: (mode) =>
-                      setState(() => _finTransactionsViewMode = mode),
-                  onMonthChanged: (m) =>
-                      setState(() => _finSelectedMonth = m),
-                  onClearExternalFilters: () => setState(() {
-                    _finFilterCategory = null;
-                    _finFilterMethod = null;
-                  }),
-                  onDataMutated: _bumpFinRefresh,
-                ),
-                FinFixedTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.fin && _finTabIndex == 2,
-                  selectedMonth: _finSelectedMonth ?? _finDefaultMonth,
-                  refreshToken: _finRefreshToken,
-                  onMonthChanged: (m) =>
-                      setState(() => _finSelectedMonth = m),
-                  onDataMutated: _bumpFinRefresh,
-                ),
-                FinAssetsTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.fin && _finTabIndex == 3,
-                  refreshToken: _finRefreshToken,
-                  onOpenUpload: () => setState(() => _finTabIndex = 4),
-                  onDataMutated: _bumpFinRefresh,
-                ),
-                FinUploadRulesTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.fin && _finTabIndex == 4,
-                  refreshToken: _finRefreshToken,
-                  availableCategories: _finCategories,
-                  onDataMutated: _bumpFinRefresh,
-                ),
-              ],
-            ),
-            IndexedStack(
-              index: _docTabIndex,
-              children: [
-                DocFeedTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.doc && _docTabIndex == 0,
-                  refreshToken: _docRefreshToken,
-                  selectedCategory: _docSelectedCategory,
-                  selectedTag: _docSelectedTag,
-                  onCategoryChanged: (cat) => setState(() {
-                    _docSelectedCategory = cat;
-                  }),
-                  onClearTag: () => setState(() => _docSelectedTag = ''),
-                  onNewPost: () => setState(() {
-                    _docEditingPost = null;
-                    _docTabIndex = 2;
-                  }),
-                  onEditPost: _openDocEditor,
-                  onDataMutated: _bumpDocRefresh,
-                  onCategoriesUpdated: _handleDocCategoriesUpdated,
-                  onCategoriesManaged: _handleDocCategoriesManaged,
-                ),
-                DocExploreTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.doc && _docTabIndex == 1,
-                  refreshToken: _docRefreshToken,
-                  onSelectCategory: (cat) => setState(() {
-                    _docSelectedCategory = cat;
-                    _docSelectedTag = '';
-                    _docTabIndex = 0;
-                  }),
-                  onSelectTag: (tag) => setState(() {
-                    _docSelectedTag = tag;
-                    _docSelectedCategory = '전체';
-                    _docTabIndex = 0;
-                  }),
-                  onDataMutated: _bumpDocRefresh,
-                  onCategoriesUpdated: _handleDocCategoriesUpdated,
-                  onCategoriesManaged: _handleDocCategoriesManaged,
-                ),
-                DocEditorTab(
-                  api: widget.api,
-                  editingPost: _docEditingPost,
-                  incomingShare: _pendingDocShare,
-                  availableCategories: _docCategories,
-                  onCategoriesManaged: _handleDocCategoriesManaged,
-                  onShareConsumed: () =>
-                      setState(() => _pendingDocShare = null),
-                  onSaved: () => setState(() {
-                    _docEditingPost = null;
-                    _pendingDocShare = null;
-                    _docRefreshToken += 1;
-                    _docTabIndex = 0;
-                  }),
-                  onCancelEdit: () => setState(() => _docEditingPost = null),
-                ),
-                DocVaultTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.doc && _docTabIndex == 3,
-                  refreshToken: _docRefreshToken,
-                  onEditPost: _openDocEditor,
-                  onDataMutated: _bumpDocRefresh,
-                ),
-              ],
-            ),
-            IndexedStack(
-              index: _workTabIndex,
-              children: [
-                WorkHomeTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.work && _workTabIndex == 0,
-                  onSelectWorkTab: (idx) => setState(() => _workTabIndex = idx),
-                ),
-                WorkCalendarTodoTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.work && _workTabIndex == 1,
-                  onOpenLocationInMaps: (loc) => setState(() {
-                    _workMapsPrefillDestination = loc;
-                    _workTabIndex = 5;
-                  }),
-                ),
-                WorkGmailTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.work && _workTabIndex == 2,
-                ),
-                WorkDriveTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.work && _workTabIndex == 3,
-                ),
-                WorkYouTubeTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.work && _workTabIndex == 4,
-                ),
-                WorkMapsTab(
-                  api: widget.api,
-                  isActive: _service == ChoaService.work && _workTabIndex == 5,
-                  prefillDestination: _workMapsPrefillDestination,
-                  onPrefillConsumed: () =>
-                      setState(() => _workMapsPrefillDestination = null),
-                ),
-              ],
-            ),
-            MeHomeTab(
-              api: widget.api,
-              isActive: _service == ChoaService.me,
-            ),
+                    },
+                    viewMode: _finTransactionsViewMode,
+                    onViewModeChanged: (mode) =>
+                        setState(() => _finTransactionsViewMode = mode),
+                    onMonthChanged: (m) =>
+                        setState(() => _finSelectedMonth = m),
+                    onClearExternalFilters: () => setState(() {
+                      _finFilterCategory = null;
+                      _finFilterMethod = null;
+                    }),
+                    onDataMutated: _bumpFinRefresh,
+                  ),
+                  FinFixedTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.fin && _finTabIndex == 2,
+                    selectedMonth: _finSelectedMonth ?? _finDefaultMonth,
+                    refreshToken: _finRefreshToken,
+                    onMonthChanged: (m) =>
+                        setState(() => _finSelectedMonth = m),
+                    onDataMutated: _bumpFinRefresh,
+                  ),
+                  FinAssetsTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.fin && _finTabIndex == 3,
+                    refreshToken: _finRefreshToken,
+                    onOpenUpload: () => setState(() => _finTabIndex = 4),
+                    onDataMutated: _bumpFinRefresh,
+                  ),
+                  FinUploadRulesTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.fin && _finTabIndex == 4,
+                    refreshToken: _finRefreshToken,
+                    availableCategories: _finCategories,
+                    onDataMutated: _bumpFinRefresh,
+                  ),
+                ],
+              )
+            else
+              const SizedBox.shrink(),
+            if (_visitedServices.contains(ChoaService.doc))
+              IndexedStack(
+                index: _docTabIndex,
+                children: [
+                  DocFeedTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.doc && _docTabIndex == 0,
+                    refreshToken: _docRefreshToken,
+                    selectedCategory: _docSelectedCategory,
+                    selectedTag: _docSelectedTag,
+                    onCategoryChanged: (cat) => setState(() {
+                      _docSelectedCategory = cat;
+                    }),
+                    onClearTag: () => setState(() => _docSelectedTag = ''),
+                    onNewPost: () => setState(() {
+                      _docEditingPost = null;
+                      _docTabIndex = 2;
+                    }),
+                    onEditPost: _openDocEditor,
+                    onDataMutated: _bumpDocRefresh,
+                    onCategoriesUpdated: _handleDocCategoriesUpdated,
+                    onCategoriesManaged: _handleDocCategoriesManaged,
+                  ),
+                  DocExploreTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.doc && _docTabIndex == 1,
+                    refreshToken: _docRefreshToken,
+                    onSelectCategory: (cat) => setState(() {
+                      _docSelectedCategory = cat;
+                      _docSelectedTag = '';
+                      _docTabIndex = 0;
+                    }),
+                    onSelectTag: (tag) => setState(() {
+                      _docSelectedTag = tag;
+                      _docSelectedCategory = '전체';
+                      _docTabIndex = 0;
+                    }),
+                    onDataMutated: _bumpDocRefresh,
+                    onCategoriesUpdated: _handleDocCategoriesUpdated,
+                    onCategoriesManaged: _handleDocCategoriesManaged,
+                  ),
+                  DocEditorTab(
+                    api: widget.api,
+                    editingPost: _docEditingPost,
+                    incomingShare: _pendingDocShare,
+                    availableCategories: _docCategories,
+                    onCategoriesManaged: _handleDocCategoriesManaged,
+                    onShareConsumed: () =>
+                        setState(() => _pendingDocShare = null),
+                    onSaved: () => setState(() {
+                      _docEditingPost = null;
+                      _pendingDocShare = null;
+                      _docRefreshToken += 1;
+                      _docTabIndex = 0;
+                    }),
+                    onCancelEdit: () => setState(() => _docEditingPost = null),
+                  ),
+                  DocVaultTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.doc && _docTabIndex == 3,
+                    refreshToken: _docRefreshToken,
+                    onEditPost: _openDocEditor,
+                    onDataMutated: _bumpDocRefresh,
+                  ),
+                ],
+              )
+            else
+              const SizedBox.shrink(),
+            if (_visitedServices.contains(ChoaService.work))
+              IndexedStack(
+                index: _workTabIndex,
+                children: [
+                  WorkHomeTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.work && _workTabIndex == 0,
+                    onSelectWorkTab: (idx) =>
+                        setState(() => _workTabIndex = idx),
+                  ),
+                  WorkCalendarTodoTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.work && _workTabIndex == 1,
+                    onOpenLocationInMaps: (loc) => setState(() {
+                      _workMapsPrefillDestination = loc;
+                      _workTabIndex = 5;
+                    }),
+                  ),
+                  WorkGmailTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.work && _workTabIndex == 2,
+                  ),
+                  WorkDriveTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.work && _workTabIndex == 3,
+                  ),
+                  WorkYouTubeTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.work && _workTabIndex == 4,
+                  ),
+                  WorkMapsTab(
+                    api: widget.api,
+                    isActive: _service == ChoaService.work && _workTabIndex == 5,
+                    prefillDestination: _workMapsPrefillDestination,
+                    onPrefillConsumed: () =>
+                        setState(() => _workMapsPrefillDestination = null),
+                  ),
+                ],
+              )
+            else
+              const SizedBox.shrink(),
+            if (_visitedServices.contains(ChoaService.me))
+              MeHomeTab(
+                api: widget.api,
+                isActive: _service == ChoaService.me,
+              )
+            else
+              const SizedBox.shrink(),
           ],
         ),
         bottomNavigationBar: DecoratedBox(

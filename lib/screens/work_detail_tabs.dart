@@ -75,22 +75,25 @@ class _WorkCalendarTodoTabState extends State<WorkCalendarTodoTab> {
   String _ymString(DateTime dt) =>
       '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
 
-  Future<void> _refreshAll() async {
+  Future<void> _refreshAll({bool forceRefresh = false}) async {
     _loadedOnce = true;
     await Future.wait([
-      _loadCalendar(),
+      _loadCalendar(forceRefresh: forceRefresh),
       _loadTasks(),
     ]);
   }
 
-  Future<void> _loadCalendar() async {
+  Future<void> _loadCalendar({bool forceRefresh = false}) async {
     if (_calLoading) return;
     setState(() {
       _calLoading = true;
       _calError = null;
     });
     try {
-      final data = await widget.api.getWorkCalendar(month: _ymString(_calMonth));
+      final data = await widget.api.getWorkCalendar(
+        month: _ymString(_calMonth),
+        forceRefresh: forceRefresh,
+      );
       if (!mounted) return;
       if (data['ok'] == true) {
         final raw = (data['events'] as List<dynamic>?) ?? const [];
@@ -214,7 +217,7 @@ class _WorkCalendarTodoTabState extends State<WorkCalendarTodoTab> {
 
     return RefreshIndicator(
       color: _kWorkAccent,
-      onRefresh: _refreshAll,
+      onRefresh: () => _refreshAll(forceRefresh: true),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: ChoaLayout.pagePadding,

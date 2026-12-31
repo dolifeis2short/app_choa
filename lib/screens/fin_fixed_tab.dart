@@ -55,14 +55,17 @@ class _FinFixedTabState extends State<FinFixedTab> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final res = await widget.api.getFinDashboard(month: widget.selectedMonth);
+      final res = await widget.api.getFinDashboard(
+        month: widget.selectedMonth,
+        forceRefresh: forceRefresh,
+      );
       if (!mounted) return;
       setState(() {
         _dash = res;
@@ -399,7 +402,7 @@ class _FinFixedTabState extends State<FinFixedTab> {
     final dash = _dash;
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [

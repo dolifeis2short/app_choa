@@ -5,6 +5,8 @@ import 'package:app_choa/config/app_config.dart';
 import 'package:app_choa/main.dart';
 import 'package:app_choa/models/choa_models.dart';
 import 'package:app_choa/screens/chart_tab.dart';
+import 'package:app_choa/screens/doc_explore_tab.dart';
+import 'package:app_choa/screens/doc_vault_tab.dart';
 import 'package:app_choa/screens/etf_tab.dart';
 import 'package:app_choa/screens/fin_assets_tab.dart';
 import 'package:app_choa/screens/fin_fixed_tab.dart';
@@ -897,9 +899,15 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '로그인'));
     await tester.pumpAndSettle();
 
-    // Verify central auth & agent status went to choa.info
+    // Verify central auth & agent status went to choa.info and cold-start HTTP storm is eliminated
     expect(seenHosts['/api/login'], 'choa.info');
     expect(seenHosts['/api/agent/status'], 'choa.info');
+    expect(seenHosts.containsKey('/api/main/profile'), isFalse);
+    expect(seenHosts.containsKey('/api/main/portfolio'), isFalse);
+    expect(seenHosts.containsKey('/api/main/watchlist'), isFalse);
+    expect(seenHosts.containsKey('/api/main/stocks/etfs'), isFalse);
+    expect(seenHosts.containsKey('/api/fin/dashboard'), isFalse);
+    expect(seenHosts.containsKey('/api/doc/posts'), isFalse);
 
     final topHeader = find.byKey(const ValueKey<String>('choa_top_header'));
     final bottomNav = find.byKey(const ValueKey<String>('choa_bottom_nav'));
@@ -1270,7 +1278,9 @@ void main() {
     expect(seenHosts['/chart:last'], '1m:60');
     await tester.tap(find.text('일봉'));
     await tester.pumpAndSettle();
-    expect(seenHosts['/chart:last'], '1d:3y');
+    // 1d:3y was just fetched (<15s ago), so fresh _chartCache serves it without a redundant HTTP request
+    expect(seenHosts['/chart:last'], '1m:60');
+    expect(find.text('3년'), findsOneWidget);
 
     await tester.drag(find.byType(ListView).last, const Offset(0, -500));
     await tester.pumpAndSettle();
@@ -3929,6 +3939,367 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('AI 공부 모음'), findsOneWidget);
       expect(find.text('동영상 12개'), findsOneWidget);
+    },
+  );
+
+  test(
+    'ChoaApiClient caches & deduplicates shared reads, reuses full watchlist, and fixes work/me auth & fallback',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+      });
+      final counts = <String, int>{};
+      final hitPaths = <String>[];
+      var unauthorizedTriggered = 0;
+
+      final client = ChoaApiClient(
+        httpClient: MockClient((http.Request req) async {
+          final key = '${req.method} ${req.url.host}${req.url.path}';
+          counts[key] = (counts[key] ?? 0) + 1;
+          hitPaths.add('${req.url.host}${req.url.path}?${req.url.query}');
+
+          // Verify blanket no-cache headers are removed on regular JSON requests.
+          expect(req.headers.containsKey('Cache-Control'), isFalse);
+          expect(req.headers.containsKey('Pragma'), isFalse);
+
+          if (req.url.path == '/api/main/watchlist' && req.method == 'GET') {
+            return http.Response(
+              jsonEncode({
+                'updatedAt': '2026-12-31T06:00:00Z',
+                'groups': [
+                  {'id': 1, 'name': '기본', 'sortOrder': 0, 'count': 1},
+                ],
+                'items': [
+                  {
+                    'symbol': 'AAPL',
+                    'name': '애플',
+                    'market': 'NASDAQ',
+                    'currency': 'USD',
+                    'lastPrice': '250.00',
+                    'groupId': 1,
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          if (req.url.path == '/api/main/watchlist' && req.method == 'POST') {
+            return http.Response('{}', 200);
+          }
+
+          if (req.url.path == '/api/fin/dashboard') {
+            return http.Response(
+              jsonEncode({
+                'month': '2026-12',
+                'months': [
+                  {'month': '2026-12', 'count': 5},
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          if (req.url.path == '/api/work/google/youtube') {
+            return http.Response(
+              jsonEncode({'message': 'YouTube quota exceeded'}),
+              503,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          if (req.url.path == '/api/work/google/calendar') {
+            return http.Response(
+              jsonEncode({'error': 'UNAUTHORIZED', 'message': '만료됨'}),
+              401,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+
+          return http.Response('{}', 200);
+        }),
+      );
+      client.onUnauthorized = () => unauthorizedTriggered++;
+
+      // 1. Concurrent full watchlist calls deduplicate AND subsequent includeQuotes=false reuses full cache.
+      final parallel = await Future.wait([
+        client.getWatchlist(includeQuotes: true),
+        client.getWatchlist(includeQuotes: true),
+      ]);
+      expect(parallel[0].items.first.symbol, 'AAPL');
+      expect(parallel[1].items.first.symbol, 'AAPL');
+      final light = await client.getWatchlist(includeQuotes: false);
+      expect(light.items.first.symbol, 'AAPL');
+      expect(counts['GET stock.choa.info/api/main/watchlist'], 1);
+
+      // Mutation invalidates watchlist cache so next read fetches again.
+      await client.addToWatchlist(symbol: 'NVDA', name: '엔비디아');
+      await client.getWatchlist(includeQuotes: true);
+      expect(counts['GET stock.choa.info/api/main/watchlist'], 2);
+
+      // forceRefresh bypasses cache.
+      await client.getWatchlist(includeQuotes: true, forceRefresh: true);
+      expect(counts['GET stock.choa.info/api/main/watchlist'], 3);
+
+      // 2. FinDashboard default month null mirrors resolved '2026-12' for FinFixedTab reuse.
+      await client.getFinDashboard();
+      await client.getFinDashboard(month: '2026-12');
+      expect(counts['GET fin.choa.info/api/fin/dashboard'], 1);
+
+      // 3. getWorkYouTube must NOT fallback to broken /api/agent/google/youtube.
+      await expectLater(
+        client.getWorkYouTube(),
+        throwsA(isA<ChoaApiException>()),
+      );
+      expect(
+        hitPaths.any((p) => p.contains('/api/agent/google/youtube')),
+        isFalse,
+      );
+
+      // 4. work.choa.info 401 must NOT fallback to choa.info AND must trigger onUnauthorized.
+      await expectLater(
+        client.getWorkCalendar(month: '2026-12'),
+        throwsA(
+          isA<ChoaApiException>().having((e) => e.isUnauthorized, '401', true),
+        ),
+      );
+      expect(
+        hitPaths.any((p) => p.contains('/api/agent/google/calendar')),
+        isFalse,
+      );
+      expect(unauthorizedTriggered, 1);
+    },
+  );
+
+  testWidgets(
+    'ChoaApp renders MainShellScreen immediately from cached session and redirects on background 401',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'cached_token_abc',
+        'choa_cached_session_user': jsonEncode({
+          'authenticated': true,
+          'username': 'choadev',
+          'displayName': '초아',
+          'tokenPreview': 'cached...abc',
+        }),
+      });
+
+      final meCompleter = Completer<http.Response>();
+      final api = ChoaApiClient(
+        httpClient: MockClient((http.Request req) async {
+          if (req.url.path == '/api/me') {
+            return meCompleter.future;
+          }
+          if (req.url.path == '/api/agent/status') {
+            return http.Response(
+              jsonEncode({'configured': true, 'models': const []}),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+
+      await tester.pumpWidget(ChoaApp(api: api));
+      await tester.pump();
+      await tester.pump();
+
+      // MainShellScreen rendered optimistically while /api/me is still pending (no splash wait!).
+      expect(find.byKey(const ValueKey<String>('choa_bottom_nav')), findsOneWidget);
+      expect(find.text('로그인 상태를 확인하고 있습니다...'), findsNothing);
+
+      // Background /api/me returns 401 -> redirects to LoginScreen.
+      meCompleter.complete(
+        http.Response(
+          jsonEncode({'error': 'UNAUTHORIZED', 'message': '만료됨'}),
+          401,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'DocExploreTab & DocVaultTab send summary=1 and DocReaderScreen fetches full post body on open',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+      });
+      final summaryParams = <String?>[];
+      var singlePostFetched = false;
+
+      final api = ChoaApiClient(
+        httpClient: MockClient((http.Request req) async {
+          if (req.url.path == '/api/doc/posts') {
+            summaryParams.add(req.url.queryParameters['summary']);
+            return http.Response(
+              jsonEncode({
+                'totalAll': 1,
+                'categoryCounts': {'투자 · 주식': 1},
+                'defaultCategories': ['투자 · 주식', '미분류'],
+                'tagCounts': [
+                  {'tag': '미국주식', 'count': 1},
+                ],
+                'items': [
+                  {
+                    'id': 501,
+                    'slug': 'summary-post',
+                    'title': '요약 조회 글',
+                    'category': '투자 · 주식',
+                    'tags': ['미국주식'],
+                    'status': 'published',
+                    'visibility': 'private',
+                    'is_pinned': true,
+                    'created_at': '2026-12-31T01:00:00Z',
+                    'updated_at': '2026-12-31T02:00:00Z',
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (req.url.path == '/api/doc/posts/501') {
+            singlePostFetched = true;
+            return http.Response(
+              jsonEncode({
+                'post': {
+                  'id': 501,
+                  'slug': 'summary-post',
+                  'title': '요약 조회 글',
+                  'category': '투자 · 주식',
+                  'tags': ['미국주식'],
+                  'body': '전체 본문이 정상 로드되었습니다.',
+                  'status': 'published',
+                  'visibility': 'private',
+                  'is_pinned': true,
+                  'created_at': '2026-12-31T01:00:00Z',
+                  'updated_at': '2026-12-31T02:00:00Z',
+                },
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DocExploreTab(
+              api: api,
+              isActive: true,
+              refreshToken: 0,
+              onSelectCategory: (_) {},
+              onSelectTag: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(summaryParams, contains('1'));
+      expect(find.text('#미국주식 (1)'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DocVaultTab(
+              api: api,
+              isActive: true,
+              refreshToken: 0,
+              onEditPost: (_) {},
+              onDataMutated: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('요약 조회 글'), findsOneWidget);
+      await tester.tap(find.text('열기'));
+      await tester.pumpAndSettle();
+      expect(singlePostFetched, isTrue);
+      expect(find.text('전체 본문이 정상 로드되었습니다.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'MeHomeTab period switch skips redundant getMeServiceStatus and reuses cached health summary',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+      });
+      var statusCalls = 0;
+      final summaryCallsByDays = <String, int>{};
+
+      final api = ChoaApiClient(
+        httpClient: MockClient((http.Request req) async {
+          if (req.url.path == '/api/me/status') {
+            statusCalls++;
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'today': '2026-12-31',
+                'garminApiConfigured': true,
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (req.url.path == '/api/me/health/summary') {
+            final d = req.url.queryParameters['days'] ?? '7';
+            summaryCallsByDays[d] = (summaryCallsByDays[d] ?? 0) + 1;
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'today': '2026-12-31',
+                'garminApiConfigured': true,
+                'targets': const <String, Object?>{},
+                'dailyMetrics': [
+                  {
+                    'metric_date': '2026-12-31',
+                    'steps': 9500,
+                    'sleep_minutes': 430,
+                    'resting_hr': 56,
+                  },
+                ],
+                'workouts': const <Object?>[],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MeHomeTab(api: api, isActive: true),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(statusCalls, 1);
+      expect(summaryCallsByDays['7'], 1);
+
+      // Switch 1주일 -> 2주일 -> 1주일: statusCalls must stay 1, and returning to 1주일 reuses 30s cache!
+      await tester.tap(find.text('2주일'));
+      await tester.pumpAndSettle();
+      expect(statusCalls, 1);
+      expect(summaryCallsByDays['14'], 1);
+
+      await tester.tap(find.text('1주일'));
+      await tester.pumpAndSettle();
+      expect(statusCalls, 1);
+      expect(summaryCallsByDays['7'], 1);
     },
   );
 }

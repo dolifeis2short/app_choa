@@ -29,49 +29,78 @@ class PortfolioTab extends StatefulWidget {
 
 class _PortfolioTabState extends State<PortfolioTab>
     with WidgetsBindingObserver {
+  static const Duration _revisitFreshTtl = Duration(seconds: 15);
+
   PortfolioData? _portfolio;
-  bool _loading = true;
+  bool _loading = false;
   bool _refreshing = false;
   bool _autoRefresh = true;
+  bool _hasLoadedOnce = false;
+  DateTime? _lastFetchedAt;
   String? _errorMessage;
   Timer? _pollTimer;
   bool _appResumed = true;
+
+  bool _isFresh() {
+    final last = _lastFetchedAt;
+    if (last == null) return false;
+    return DateTime.now().difference(last) < _revisitFreshTtl;
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _loadPortfolio();
+    if (widget.isActive) {
+      _hasLoadedOnce = true;
+      _loadPortfolio();
+    }
     _restartTimer();
   }
 
   @override
   void didUpdateWidget(covariant PortfolioTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive) {
+      _restartTimer();
+    }
     if (!oldWidget.isActive && widget.isActive) {
-      _loadPortfolio(silent: _portfolio != null);
+      if (!_hasLoadedOnce) {
+        _hasLoadedOnce = true;
+        _loadPortfolio();
+      } else if (!_isFresh()) {
+        _loadPortfolio(silent: _portfolio != null);
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appResumed = state == AppLifecycleState.resumed;
-    if (_appResumed && widget.isActive && _autoRefresh) {
-      _loadPortfolio(silent: true);
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    _restartTimer();
+    if (_appResumed && widget.isActive && _autoRefresh && !_isFresh()) {
+      _loadPortfolio(silent: _portfolio != null);
     }
   }
 
   void _restartTimer() {
     _pollTimer?.cancel();
-    if (!_autoRefresh) return;
+    _pollTimer = null;
+    if (!_autoRefresh || !widget.isActive || !_appResumed) return;
     _pollTimer = Timer.periodic(AppConfig.portfolioPollInterval, (_) {
       if (mounted && widget.isActive && _appResumed && !_refreshing) {
-        _loadPortfolio(silent: true);
+        _loadPortfolio(silent: true, forceRefresh: true);
       }
     });
   }
 
-  Future<void> _loadPortfolio({bool silent = false, bool force = false}) async {
+  Future<void> _loadPortfolio({
+    bool silent = false,
+    bool force = false,
+    bool forceRefresh = false,
+  }) async {
     if (silent) {
       if (mounted) setState(() => _refreshing = true);
     } else {
@@ -80,8 +109,12 @@ class _PortfolioTabState extends State<PortfolioTab>
     if (mounted) setState(() => _errorMessage = null);
 
     try {
-      final data = await widget.api.getPortfolio(refresh: force);
+      final data = await widget.api.getPortfolio(
+        refresh: force,
+        forceRefresh: force || forceRefresh,
+      );
       if (!mounted) return;
+      _lastFetchedAt = DateTime.now();
       setState(() => _portfolio = data);
     } on ChoaApiException catch (ex) {
       if (!mounted || ex.isUnauthorized) return;

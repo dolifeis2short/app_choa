@@ -33,11 +33,32 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
   late DocPostItem _post;
   bool _busy = false;
   bool _unfurling = false;
+  bool _loadingFullPost = false;
 
   @override
   void initState() {
     super.initState();
     _post = widget.initialPost;
+    if (_post.isSummary) {
+      _loadFullPost();
+    }
+  }
+
+  Future<void> _loadFullPost() async {
+    setState(() => _loadingFullPost = true);
+    try {
+      final full = await widget.api.getDocPost(_post.id);
+      if (!mounted) return;
+      setState(() {
+        _post = full;
+      });
+    } catch (_) {
+      // Keep initial summary post visible if offline or single-post fetch fails.
+    } finally {
+      if (mounted) {
+        setState(() => _loadingFullPost = false);
+      }
+    }
   }
 
   Future<void> _unfurlAndSavePost(String linkUrl) async {
@@ -200,7 +221,7 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
           ),
           IconButton(
             tooltip: '수정',
-            onPressed: _busy
+            onPressed: (_busy || _loadingFullPost)
                 ? null
                 : () {
                     Navigator.of(context).pop();
@@ -298,7 +319,7 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
             children: [
               FilledButton.icon(
                 key: const ValueKey<String>('doc_reader_edit_btn'),
-                onPressed: _busy
+                onPressed: (_busy || _loadingFullPost)
                     ? null
                     : () {
                         Navigator.of(context).pop();
@@ -417,10 +438,16 @@ class _DocReaderScreenState extends State<DocReaderScreen> {
           const SizedBox(height: 14),
           Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.6)),
           const SizedBox(height: 14),
-          DocMarkdownView(
-            markdown: _post.body,
-            api: widget.api,
-          ),
+          if (_loadingFullPost && _post.body.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 48),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else
+            DocMarkdownView(
+              markdown: _post.body,
+              api: widget.api,
+            ),
         ],
       ),
     );

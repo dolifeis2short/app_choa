@@ -513,7 +513,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
     _load(targetPage: 1);
   }
 
-  Future<void> _load({int? targetPage}) async {
+  Future<void> _load({int? targetPage, bool forceRefresh = false}) async {
     if (_loading) return;
     final targetToken = widget.refreshToken;
     final reqPage = targetPage ?? _page;
@@ -534,6 +534,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
         sort: 'latest',
         page: reqPage,
         limit: _pageSize,
+        forceRefresh: forceRefresh,
       );
       if (!mounted) return;
       setState(() {
@@ -1301,7 +1302,7 @@ class _DocFeedTabState extends State<DocFeedTab> {
           ),
         Expanded(
           child: RefreshIndicator(
-            onRefresh: () => _load(),
+            onRefresh: () => _load(forceRefresh: true),
             child: _loading && data == null
                 ? const Center(child: CircularProgressIndicator())
                 : items.isEmpty

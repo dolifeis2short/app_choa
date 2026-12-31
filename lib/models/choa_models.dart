@@ -25,6 +25,14 @@ class UserSessionInfo {
       expiresAt: json['expiresAt']?.toString(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'authenticated': authenticated,
+        'username': username,
+        'displayName': displayName,
+        if (tokenPreview != null) 'tokenPreview': tokenPreview,
+        if (expiresAt != null) 'expiresAt': expiresAt,
+      };
 }
 
 class UserProfile {

@@ -30,6 +30,7 @@ class DocPostItem {
     required this.isPinned,
     required this.createdAt,
     required this.updatedAt,
+    this.isSummary = false,
   });
 
   final int id;
@@ -43,6 +44,7 @@ class DocPostItem {
   final bool isPinned;
   final String createdAt;
   final String updatedAt;
+  final bool isSummary;
 
   bool get isDraft => status == 'draft';
   bool get isPublic => visibility == 'public' && status == 'published';
@@ -63,7 +65,10 @@ class DocPostItem {
 
   String get formattedUpdatedAt => formatDocDateTime(updatedAt);
 
-  factory DocPostItem.fromJson(Map<String, dynamic> json) {
+  factory DocPostItem.fromJson(
+    Map<String, dynamic> json, {
+    bool summaryOnly = false,
+  }) {
     final rawTags = json['tags'];
     final tags = rawTags is List
         ? rawTags
@@ -72,6 +77,11 @@ class DocPostItem {
             .toList()
         : const <String>[];
     final rawCategory = (json['category'] ?? '').toString().trim();
+    final hasBodyField = json.containsKey('body') && json['body'] != null;
+    final isSummary = summaryOnly ||
+        json['summaryOnly'] == true ||
+        json['bodyTruncated'] == true ||
+        !hasBodyField;
 
     return DocPostItem(
       id: _docToInt(json['id']),
@@ -85,6 +95,7 @@ class DocPostItem {
       isPinned: json['is_pinned'] == true || json['isPinned'] == true,
       createdAt: (json['created_at'] ?? json['createdAt'] ?? '').toString(),
       updatedAt: (json['updated_at'] ?? json['updatedAt'] ?? '').toString(),
+      isSummary: isSummary,
     );
   }
 }
@@ -234,7 +245,10 @@ class DocPostsResponse {
     return out;
   }
 
-  factory DocPostsResponse.fromJson(Map<String, dynamic> json) {
+  factory DocPostsResponse.fromJson(
+    Map<String, dynamic> json, {
+    bool summaryOnly = false,
+  }) {
     final rawCatCounts = json['categoryCounts'];
     final catCounts = <String, int>{};
     if (rawCatCounts is Map) {
@@ -253,7 +267,7 @@ class DocPostsResponse {
     final rawMonths = (json['months'] as List<dynamic>?) ?? const [];
     final parsedItems = rawItems
         .whereType<Map<String, dynamic>>()
-        .map(DocPostItem.fromJson)
+        .map((item) => DocPostItem.fromJson(item, summaryOnly: summaryOnly))
         .toList();
     final parsedLimit = _docToInt(json['limit'], 10);
     final parsedTotal =

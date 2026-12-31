@@ -58,7 +58,7 @@ class _DocExploreTabState extends State<DocExploreTab> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     if (_loading) return;
     final targetToken = widget.refreshToken;
     setState(() {
@@ -66,7 +66,10 @@ class _DocExploreTabState extends State<DocExploreTab> {
       _error = null;
     });
     try {
-      final res = await widget.api.getDocPosts();
+      final res = await widget.api.getDocPosts(
+        summary: true,
+        forceRefresh: forceRefresh,
+      );
       if (!mounted) return;
       setState(() {
         _data = res;
@@ -92,7 +95,7 @@ class _DocExploreTabState extends State<DocExploreTab> {
       widget.onCategoriesManaged!(result);
     } else {
       widget.onDataMutated?.call();
-      await _load();
+      await _load(forceRefresh: true);
     }
   }
 
@@ -105,7 +108,7 @@ class _DocExploreTabState extends State<DocExploreTab> {
     final data = _data;
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [
