@@ -12,6 +12,7 @@ import 'package:app_choa/screens/fin_summary_tab.dart';
 import 'package:app_choa/screens/fin_transactions_tab.dart';
 import 'package:app_choa/screens/me_home_tab.dart';
 import 'package:app_choa/screens/watchlist_tab.dart';
+import 'package:app_choa/screens/work_detail_tabs.dart';
 import 'package:app_choa/services/choa_api_client.dart';
 import 'package:app_choa/services/doc_share_bridge.dart';
 import 'package:app_choa/theme/app_theme.dart';
@@ -3662,6 +3663,272 @@ void main() {
 
       expect(find.widgetWithText(ChoiceChip, 'AI (0)'), findsNothing);
       expect(find.text('애플'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'WorkDriveTab loads My Drive root folders only by default and toggles search/folder cleanly on S24',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final seenQueries = <Map<String, String>>[];
+      final client = MockClient((http.Request req) async {
+        if (req.url.path == '/api/work/google/drive') {
+          seenQueries.add(Map<String, String>.from(req.url.queryParameters));
+          final q = req.url.queryParameters['q'] ?? '';
+          if (q.isNotEmpty) {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'count': 1,
+                'files': [
+                  {
+                    'id': 'f-report',
+                    'name': '2026 연간 리포트.pdf',
+                    'mimeType': 'application/pdf',
+                    'owner': 'A Cho',
+                    'modifiedTime': '2026-12-28T08:06:00Z',
+                    'webViewLink': 'https://drive.google.com/file/d/f-report/view',
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'count': 2,
+              'files': [
+                {
+                  'id': 'd-1',
+                  'name': '.agents',
+                  'mimeType': 'application/vnd.google-apps.folder',
+                  'owner': 'A Cho',
+                  'modifiedTime': '2026-12-28T08:06:00Z',
+                  'webViewLink': 'https://drive.google.com/drive/folders/d-1',
+                },
+                {
+                  'id': 'd-2',
+                  'name': '00. Personal',
+                  'mimeType': 'application/vnd.google-apps.folder',
+                  'owner': 'A Cho',
+                  'modifiedTime': '2026-12-10T13:04:00Z',
+                  'webViewLink': 'https://drive.google.com/drive/folders/d-2',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = ChoaApiClient(httpClient: client);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(body: WorkDriveTab(api: api, isActive: true)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default call uses type=folder & rootOnly=1 & limit=100 (matching Web)
+      expect(seenQueries.length, 1);
+      expect(seenQueries.first['type'], 'folder');
+      expect(seenQueries.first['rootOnly'], '1');
+      expect(seenQueries.first['limit'], '100');
+      expect(find.text('Google Drive · 폴더 2개'), findsOneWidget);
+      expect(find.text('.agents'), findsOneWidget);
+      expect(find.text('00. Personal'), findsOneWidget);
+      // Old filter chips are removed
+      expect(find.widgetWithText(ChoiceChip, '전체'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, '문서'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, '시트'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, 'PDF'), findsNothing);
+
+      // Search omits type/rootOnly and returns matching files
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('work_drive_search_input')),
+        '리포트',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey<String>('work_drive_search_btn')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(seenQueries.length, 2);
+      expect(seenQueries.last['q'], '리포트');
+      expect(seenQueries.last.containsKey('rootOnly'), isFalse);
+      expect(seenQueries.last.containsKey('type'), isFalse);
+      expect(find.text('Google Drive · 검색 결과 1건'), findsOneWidget);
+      expect(find.text('2026 연간 리포트.pdf'), findsOneWidget);
+
+      // Tapping [폴더] clears search and returns to My Drive root folders
+      await tester.tap(
+        find.byKey(const ValueKey<String>('work_drive_folder_btn')),
+      );
+      await tester.pumpAndSettle();
+      expect(seenQueries.length, 3);
+      expect(seenQueries.last['type'], 'folder');
+      expect(seenQueries.last['rootOnly'], '1');
+      expect(find.text('00. Personal'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'WorkYouTubeTab renders 3 sub-tabs with search, Doc archive, and pagination on S24',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final seenQueries = <Map<String, String>>[];
+      var archiveCalled = false;
+      final client = MockClient((http.Request req) async {
+        if (req.url.path == '/api/work/google/youtube') {
+          final qp = Map<String, String>.from(req.url.queryParameters);
+          seenQueries.add(qp);
+          if (qp['section'] == 'videos' && qp['pageToken'] == 'tok-2') {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'videos': [
+                  {
+                    'id': 'v-2',
+                    'title': '추가 불러온 AI 영상',
+                    'channelTitle': 'AI 랩',
+                    'publishedAt': '2026-11-20T06:00:00Z',
+                    'url': 'https://www.youtube.com/watch?v=v-2',
+                  },
+                ],
+                'videosNextPageToken': null,
+                'videosTotal': 2,
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'videos': [
+                {
+                  'id': 'v-1',
+                  'title': '확 바뀐 제미나이 가이드',
+                  'channelTitle': '디꿀방',
+                  'publishedAt': '2026-11-21T07:00:00Z',
+                  'url': 'https://www.youtube.com/watch?v=v-1',
+                },
+              ],
+              'videosNextPageToken': 'tok-2',
+              'videosTotal': 2,
+              'subscriptions': [
+                {
+                  'id': 's-1',
+                  'title': '조코딩',
+                  'description': '개발과 AI 채널',
+                  'url': 'https://www.youtube.com/channel/UC1',
+                },
+                {
+                  'id': 's-2',
+                  'title': '슈카월드',
+                  'description': '경제 이야기',
+                  'url': 'https://www.youtube.com/channel/UC2',
+                },
+              ],
+              'subscriptionsTotal': 2,
+              'playlists': [
+                {
+                  'id': 'p-1',
+                  'title': 'AI 공부 모음',
+                  'itemCount': 12,
+                  'url': 'https://www.youtube.com/playlist?list=p-1',
+                },
+              ],
+              'playlistsTotal': 1,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/work/youtube/archive' &&
+            req.method == 'POST') {
+          archiveCalled = true;
+          return http.Response(
+            jsonEncode({'ok': true}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = ChoaApiClient(httpClient: client);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(body: WorkYouTubeTab(api: api, isActive: true)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initial call requests limit=50, allSubscriptions=1, allPlaylists=1
+      expect(seenQueries.first['limit'], '50');
+      expect(seenQueries.first['allSubscriptions'], '1');
+      expect(seenQueries.first['allPlaylists'], '1');
+
+      // 3 sub-tabs render; Likes tab active by default
+      expect(find.byKey(const ValueKey<String>('work_yt_tab_likes')), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('work_yt_tab_subs')), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('work_yt_tab_playlists')), findsOneWidget);
+      expect(find.text('확 바뀐 제미나이 가이드'), findsOneWidget);
+      expect(find.text('조코딩'), findsNothing);
+      expect(find.text('AI 공부 모음'), findsNothing);
+
+      // Pagination button loads page 2
+      await tester.tap(
+        find.byKey(const ValueKey<String>('work_yt_likes_more_btn')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('추가 불러온 AI 영상'), findsOneWidget);
+
+      // One-click Doc archive marks video as saved
+      await tester.tap(find.text('Doc 저장').first);
+      await tester.pumpAndSettle();
+      expect(archiveCalled, isTrue);
+      expect(find.text('저장됨'), findsOneWidget);
+
+      // Switch to Subscriptions tab and filter via search
+      await tester.tap(
+        find.byKey(const ValueKey<String>('work_yt_tab_subs')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('조코딩'), findsOneWidget);
+      expect(find.text('슈카월드'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('work_yt_search_input')),
+        '경제',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('슈카월드'), findsOneWidget);
+      expect(find.text('조코딩'), findsNothing);
+
+      // Clear search and switch to Playlists tab
+      await tester.tap(find.byTooltip('검색어 지우기'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('work_yt_tab_playlists')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('AI 공부 모음'), findsOneWidget);
+      expect(find.text('동영상 12개'), findsOneWidget);
     },
   );
 }

@@ -1990,13 +1990,15 @@ class ChoaApiClient {
   Future<Map<String, dynamic>> getWorkDrive({
     String? query,
     String? type,
-    int limit = 20,
+    bool rootOnly = false,
+    int limit = 100,
   }) async {
     final params = <String, String>{
       'limit': '$limit',
       if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
       if (type != null && type.trim().isNotEmpty && type != 'all')
         'type': type.trim(),
+      if (rootOnly) 'rootOnly': '1',
     };
     return _requestJson(
       'GET',
@@ -2008,8 +2010,24 @@ class ChoaApiClient {
     );
   }
 
-  Future<Map<String, dynamic>> getWorkYouTube({int limit = 12}) async {
-    final params = {'limit': '$limit'};
+  Future<Map<String, dynamic>> getWorkYouTube({
+    int limit = 50,
+    String? section,
+    String? pageToken,
+    bool all = false,
+    bool allSubscriptions = true,
+    bool allPlaylists = true,
+  }) async {
+    final params = <String, String>{
+      'limit': '$limit',
+      if (section != null && section.trim().isNotEmpty)
+        'section': section.trim(),
+      if (pageToken != null && pageToken.trim().isNotEmpty)
+        'pageToken': pageToken.trim(),
+      if (all) 'all': '1',
+      if (section == null && allSubscriptions) 'allSubscriptions': '1',
+      if (section == null && allPlaylists) 'allPlaylists': '1',
+    };
     try {
       return await _requestJson(
         'GET',
@@ -2017,7 +2035,7 @@ class ChoaApiClient {
         query: params,
         useWorkHost: true,
         skipAuthRedirect: true,
-        timeout: const Duration(seconds: 15),
+        timeout: const Duration(seconds: 25),
       );
     } catch (_) {
       return _requestJson(
@@ -2026,7 +2044,7 @@ class ChoaApiClient {
         query: params,
         usePortalHost: true,
         skipAuthRedirect: true,
-        timeout: const Duration(seconds: 15),
+        timeout: const Duration(seconds: 25),
       );
     }
   }
