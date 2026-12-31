@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../config/app_config.dart';
 import '../models/choa_models.dart';
 import '../services/choa_api_client.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/common_widgets.dart';
+
+const String _activeWatchlistGroupPrefKey = 'choa_watchlist_active_group_id';
 
 const List<({String label, String q})> _quickWatchlistSearches = [
   (label: '애플 (AAPL)', q: 'AAPL'),
@@ -17,8 +21,8 @@ const List<({String label, String q})> _quickWatchlistSearches = [
   (label: 'TQQQ', q: 'TQQQ'),
 ];
 
-/// Native Watchlist tab ("관심 종목") with stock search, favorite management,
-/// holdings import, 10-second live quotes, and ±5%/±10% Telegram alert controls.
+/// Native Watchlist tab ("관심 종목") with customizable sub-tabs, stock search,
+/// favorite management, holdings import, live quotes, and ±5%/±10% Telegram alert controls.
 class WatchlistTab extends StatefulWidget {
   const WatchlistTab({
     super.key,
@@ -40,11 +44,17 @@ class _WatchlistTabState extends State<WatchlistTab>
   final _searchController = TextEditingController();
 
   List<WatchlistQuoteItem> _watchlist = const [];
+  List<WatchlistGroupItem> _groups = const [];
+  int? _activeGroupId; // null => 전체
   String? _updatedAt;
   bool _loadingList = true;
   bool _refreshing = false;
   bool _autoRefresh = true;
   String? _listError;
+
+  bool _groupBusy = false;
+  String? _groupNotice;
+  String? _groupError;
 
   List<StockSearchItem> _searchResults = const [];
   bool _searching = false;
@@ -68,9 +78,43 @@ class _WatchlistTabState extends State<WatchlistTab>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _restoreSavedGroupId();
     _loadWatchlist();
     _loadAlertStatus();
     _restartTimer();
+  }
+
+  Future<void> _restoreSavedGroupId() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getInt(_activeWatchlistGroupPrefKey);
+      if (mounted && saved != null && saved > 0) {
+        setState(() => _activeGroupId = saved);
+      }
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  Future<void> _saveActiveGroupId(int? groupId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (groupId == null) {
+        await prefs.remove(_activeWatchlistGroupPrefKey);
+      } else {
+        await prefs.setInt(_activeWatchlistGroupPrefKey, groupId);
+      }
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  void _selectGroup(int? groupId) {
+    setState(() {
+      _activeGroupId = groupId;
+      _groupError = null;
+    });
+    _saveActiveGroupId(groupId);
   }
 
   @override
@@ -100,6 +144,43 @@ class _WatchlistTabState extends State<WatchlistTab>
     });
   }
 
+  WatchlistGroupItem? get _activeGroup {
+    final targetId = _activeGroupId;
+    if (targetId == null) return null;
+    for (final g in _groups) {
+      if (g.id == targetId) return g;
+    }
+    return null;
+  }
+
+  WatchlistGroupItem? get _targetAddGroup =>
+      _activeGroup ?? (_groups.isNotEmpty ? _groups.first : null);
+
+  List<WatchlistQuoteItem> get _visibleWatchlist {
+    final group = _activeGroup;
+    if (group == null) return _watchlist;
+    final fallbackId = _groups.isNotEmpty ? _groups.first.id : null;
+    return _watchlist
+        .where((item) => (item.groupId ?? fallbackId) == group.id)
+        .toList();
+  }
+
+  Map<int, int> get _groupCountMap {
+    final counts = <int, int>{};
+    final fallbackId = _groups.isNotEmpty ? _groups.first.id : null;
+    for (final item in _watchlist) {
+      final gid = item.groupId ?? fallbackId;
+      if (gid != null) {
+        counts[gid] = (counts[gid] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  Map<String, WatchlistQuoteItem> get _favoriteMap => {
+        for (final item in _watchlist) item.symbol: item,
+      };
+
   Future<void> _loadWatchlist({bool silent = false}) async {
     if (silent) {
       if (mounted) setState(() => _refreshing = true);
@@ -111,8 +192,16 @@ class _WatchlistTabState extends State<WatchlistTab>
     try {
       final data = await widget.api.getWatchlist();
       if (!mounted) return;
+      final nextGroups = data.groups;
+      int? nextActive = _activeGroupId;
+      if (nextActive != null && !nextGroups.any((g) => g.id == nextActive)) {
+        nextActive = null;
+        _saveActiveGroupId(null);
+      }
       setState(() {
         _watchlist = data.items;
+        _groups = nextGroups;
+        _activeGroupId = nextActive;
         _updatedAt = data.updatedAt ?? DateTime.now().toIso8601String();
       });
     } on ChoaApiException catch (ex) {
@@ -134,6 +223,205 @@ class _WatchlistTabState extends State<WatchlistTab>
       if (mounted) setState(() => _alertStatus = status);
     } catch (_) {
       // ignore transient errors
+    }
+  }
+
+  Future<void> _openCreateGroupDialog() async {
+    final createdName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => const _WatchlistGroupNameDialog(
+        title: '새 관심종목 탭 추가',
+        hintText: '예: 반도체, AI, 배당주, ETF',
+        confirmLabel: '생성',
+      ),
+    );
+    if (createdName == null || createdName.isEmpty || !mounted) return;
+    await _createGroup(createdName);
+  }
+
+  Future<void> _createGroup(String name) async {
+    if (_groupBusy) return;
+    setState(() {
+      _groupBusy = true;
+      _groupError = null;
+      _groupNotice = null;
+    });
+    try {
+      final res = await widget.api.createWatchlistGroup(name);
+      if (!mounted) return;
+      setState(() {
+        if (res.groups.isNotEmpty) _groups = res.groups;
+        if (res.group != null) {
+          _activeGroupId = res.group!.id;
+          _saveActiveGroupId(res.group!.id);
+        }
+        _groupNotice = "'${res.group?.name ?? name}' 탭을 만들었습니다.";
+      });
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _groupError = ex.message);
+    } finally {
+      if (mounted) setState(() => _groupBusy = false);
+    }
+  }
+
+  Future<void> _openRenameGroupDialog(WatchlistGroupItem group) async {
+    final nextName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _WatchlistGroupNameDialog(
+        title: '관심종목 탭 이름 수정',
+        hintText: '새 탭 이름 입력',
+        confirmLabel: '저장',
+        initialValue: group.name,
+      ),
+    );
+    if (nextName == null ||
+        nextName.isEmpty ||
+        nextName == group.name ||
+        !mounted) {
+      return;
+    }
+    await _renameGroup(group.id, nextName);
+  }
+
+  Future<void> _renameGroup(int groupId, String name) async {
+    if (_groupBusy) return;
+    setState(() {
+      _groupBusy = true;
+      _groupError = null;
+      _groupNotice = null;
+    });
+    try {
+      final res = await widget.api.renameWatchlistGroup(
+        groupId: groupId,
+        name: name,
+      );
+      if (!mounted) return;
+      final resolvedName = res.group?.name ?? name;
+      setState(() {
+        if (res.groups.isNotEmpty) _groups = res.groups;
+        _watchlist = _watchlist
+            .map(
+              (item) => item.groupId == groupId
+                  ? item.copyWith(groupName: resolvedName)
+                  : item,
+            )
+            .toList();
+        _groupNotice = "탭 이름을 '$resolvedName'(으)로 변경했습니다.";
+      });
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _groupError = ex.message);
+    } finally {
+      if (mounted) setState(() => _groupBusy = false);
+    }
+  }
+
+  Future<void> _confirmDeleteGroup(WatchlistGroupItem group) async {
+    final fallback = _groups.where((g) => g.id != group.id).firstOrNull;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text("'${group.name}' 탭을 삭제할까요?"),
+        content: Text(
+          fallback != null
+              ? "이 탭에 들어있는 종목은 삭제되지 않고 '${fallback.name}' 탭으로 이동됩니다."
+              : '이 탭을 삭제합니다.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('삭제'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _deleteGroup(group.id);
+  }
+
+  Future<void> _deleteGroup(int groupId) async {
+    if (_groupBusy) return;
+    setState(() {
+      _groupBusy = true;
+      _groupError = null;
+      _groupNotice = null;
+    });
+    try {
+      final result = await widget.api.deleteWatchlistGroup(groupId);
+      if (!mounted) return;
+      final nextGroups = result.groups;
+      final fallbackId =
+          result.fallbackGroupId ?? (nextGroups.isNotEmpty ? nextGroups.first.id : null);
+      final fallbackName = nextGroups
+              .where((g) => g.id == fallbackId)
+              .firstOrNull
+              ?.name ??
+          '기본';
+      setState(() {
+        _groups = nextGroups;
+        _watchlist = _watchlist
+            .map(
+              (item) => item.groupId == groupId
+                  ? item.copyWith(groupId: fallbackId, groupName: fallbackName)
+                  : item,
+            )
+            .toList();
+        _activeGroupId = fallbackId;
+        _groupNotice = result.movedCount > 0
+            ? "탭을 삭제하고 종목 ${result.movedCount}개를 '$fallbackName' 탭으로 이동했습니다."
+            : '탭을 삭제했습니다.';
+      });
+      _saveActiveGroupId(fallbackId);
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _groupError = ex.message);
+    } finally {
+      if (mounted) setState(() => _groupBusy = false);
+    }
+  }
+
+  Future<void> _moveItemToGroup(String symbol, int targetGroupId) async {
+    if (_busySymbols.contains(symbol)) return;
+    setState(() {
+      _busySymbols.add(symbol);
+      _groupError = null;
+    });
+    try {
+      final nextGroups = await widget.api.moveWatchlistItemGroup(
+        symbol: symbol,
+        groupId: targetGroupId,
+      );
+      if (!mounted) return;
+      final effectiveGroups = nextGroups.isNotEmpty ? nextGroups : _groups;
+      final targetName = effectiveGroups
+              .where((g) => g.id == targetGroupId)
+              .firstOrNull
+              ?.name ??
+          '기본';
+      setState(() {
+        if (nextGroups.isNotEmpty) _groups = nextGroups;
+        _watchlist = _watchlist
+            .map(
+              (item) => item.symbol == symbol
+                  ? item.copyWith(
+                      groupId: targetGroupId,
+                      groupName: targetName,
+                    )
+                  : item,
+            )
+            .toList();
+        _groupNotice = "$symbol 종목을 '$targetName' 탭으로 이동했습니다.";
+      });
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _groupError = ex.message);
+    } finally {
+      if (mounted) setState(() => _busySymbols.remove(symbol));
     }
   }
 
@@ -184,20 +472,22 @@ class _WatchlistTabState extends State<WatchlistTab>
     }
   }
 
-  Set<String> get _favoriteSymbols => _watchlist.map((e) => e.symbol).toSet();
-
   Future<void> _toggleFavorite({
     required String symbol,
     required String name,
     required String market,
     required String currency,
+    int? forceGroupId,
   }) async {
     if (_busySymbols.contains(symbol)) return;
-    final isFav = _favoriteSymbols.contains(symbol);
+    final existing = _favoriteMap[symbol];
+    final isFav = existing != null;
+    final shouldMoveOnly =
+        isFav && forceGroupId != null && existing.groupId != forceGroupId;
 
     setState(() => _busySymbols.add(symbol));
     try {
-      if (isFav) {
+      if (isFav && !shouldMoveOnly) {
         await widget.api.removeFromWatchlist(symbol);
         if (!mounted) return;
         setState(() {
@@ -209,19 +499,31 @@ class _WatchlistTabState extends State<WatchlistTab>
               .toList();
         });
       } else {
+        final targetId = forceGroupId ?? _targetAddGroup?.id;
         await widget.api.addToWatchlist(
           symbol: symbol,
           name: name,
           market: market,
           currency: currency,
+          groupId: targetId,
         );
         if (!mounted) return;
+        final targetLabel = _groups
+                .where((g) => g.id == targetId)
+                .firstOrNull
+                ?.name ??
+            _targetAddGroup?.name;
         setState(() {
           _searchResults = _searchResults
               .map(
                 (e) => e.symbol == symbol ? e.copyWith(isFavorite: true) : e,
               )
               .toList();
+          if (targetLabel != null) {
+            _groupNotice = shouldMoveOnly
+                ? "$symbol 종목을 '$targetLabel' 탭으로 이동했습니다."
+                : "$symbol 종목을 '$targetLabel' 탭에 추가했습니다.";
+          }
         });
         await _loadWatchlist(silent: true);
       }
@@ -243,10 +545,14 @@ class _WatchlistTabState extends State<WatchlistTab>
       _importNotice = null;
     });
     try {
-      final result = await widget.api.importHoldingsToWatchlist();
+      final targetGroup = _targetAddGroup;
+      final result = await widget.api.importHoldingsToWatchlist(
+        groupId: targetGroup?.id,
+      );
       if (!mounted) return;
+      final tabSuffix = targetGroup != null ? " ('${targetGroup.name}' 탭)" : '';
       final notice = result.addedCount > 0
-          ? '토스 미국 보유 종목 ${result.addedCount}개를 관심 종목에 추가했습니다.'
+          ? '토스 미국 보유 종목 ${result.addedCount}개를 관심 종목$tabSuffix에 추가했습니다.'
           : result.totalHoldings > 0
               ? '미국 보유 종목(${result.totalHoldings}개)이 이미 모두 등록되어 있습니다.'
               : '가져올 미국 보유 종목이 없습니다.';
@@ -339,7 +645,11 @@ class _WatchlistTabState extends State<WatchlistTab>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final favSet = _favoriteSymbols;
+    final favMap = _favoriteMap;
+    final activeGroup = _activeGroup;
+    final targetAddGroup = _targetAddGroup;
+    final visibleItems = _visibleWatchlist;
+    final countMap = _groupCountMap;
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -379,6 +689,32 @@ class _WatchlistTabState extends State<WatchlistTab>
                           : null,
                     ),
                   ),
+                  if (targetAddGroup != null) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.folder_outlined,
+                          size: 14,
+                          color: cs.primary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '별(★) 추가 시 저장 탭: ',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        Text(
+                          targetAddGroup.name,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (_searchController.text.trim().isEmpty) ...[
                     const SizedBox(height: 10),
                     SingleChildScrollView(
@@ -441,30 +777,71 @@ class _WatchlistTabState extends State<WatchlistTab>
                     const SizedBox(height: 10),
                     const Divider(height: 1),
                     for (final item in _searchResults)
-                      ListTile(
-                        dense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                        ),
-                        title: Text(
-                          item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text('${item.symbol} · ${item.market}'),
-                        onTap: () => widget.onSelectSymbol(item.symbol),
-                        trailing: StarFavoriteButton(
-                          isFavorite:
-                              favSet.contains(item.symbol) || item.isFavorite,
-                          busy: _busySymbols.contains(item.symbol),
-                          onPressed: () => _toggleFavorite(
-                            symbol: item.symbol,
-                            name: item.name,
-                            market: item.market,
-                            currency: item.currency,
-                          ),
-                        ),
+                      Builder(
+                        builder: (context) {
+                          final existing = favMap[item.symbol];
+                          final isFav = existing != null || item.isFavorite;
+                          final inOtherTab = isFav &&
+                              activeGroup != null &&
+                              existing != null &&
+                              existing.groupId != activeGroup.id;
+                          return ListTile(
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                            ),
+                            title: Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              existing?.groupName != null
+                                  ? '${item.symbol} · ${item.market} · [${existing!.groupName}]'
+                                  : '${item.symbol} · ${item.market}',
+                            ),
+                            onTap: () => widget.onSelectSymbol(item.symbol),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (inOtherTab)
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    onPressed: _busySymbols.contains(item.symbol)
+                                        ? null
+                                        : () => _toggleFavorite(
+                                              symbol: item.symbol,
+                                              name: item.name,
+                                              market: item.market,
+                                              currency: item.currency,
+                                              forceGroupId: activeGroup.id,
+                                            ),
+                                    child: Text(
+                                      '이동',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                StarFavoriteButton(
+                                  isFavorite: isFav,
+                                  busy: _busySymbols.contains(item.symbol),
+                                  onPressed: () => _toggleFavorite(
+                                    symbol: item.symbol,
+                                    name: item.name,
+                                    market: item.market,
+                                    currency: item.currency,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                   ],
                 ],
@@ -573,7 +950,9 @@ class _WatchlistTabState extends State<WatchlistTab>
                   children: [
                     Flexible(
                       child: Text(
-                        '내 관심 종목 (${_watchlist.length})',
+                        activeGroup != null
+                            ? '${activeGroup.name} (${visibleItems.length})'
+                            : '내 관심 종목 (${_watchlist.length})',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleMedium?.copyWith(
@@ -642,6 +1021,97 @@ class _WatchlistTabState extends State<WatchlistTab>
               ),
             ],
           ),
+
+          // Watchlist sub-tabs bar (전체 + custom tabs + add tab)
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text('전체 (${_watchlist.length})'),
+                    selected: _activeGroupId == null,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => _selectGroup(null),
+                  ),
+                ),
+                for (final g in _groups)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text('${g.name} (${countMap[g.id] ?? g.count})'),
+                      selected: _activeGroupId == g.id,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => _selectGroup(g.id),
+                    ),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.add_rounded, size: 16),
+                  label: const Text('탭 추가'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _groupBusy ? null : _openCreateGroupDialog,
+                ),
+              ],
+            ),
+          ),
+
+          // Selected tab management controls (rename / delete)
+          if (activeGroup != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '선택 탭: ${activeGroup.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: _groupBusy
+                      ? null
+                      : () => _openRenameGroupDialog(activeGroup),
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  label: const Text('이름 수정', style: TextStyle(fontSize: 12)),
+                ),
+                if (_groups.length > 1)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: cs.error,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: _groupBusy
+                        ? null
+                        : () => _confirmDeleteGroup(activeGroup),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                    label: const Text('삭제', style: TextStyle(fontSize: 12)),
+                  ),
+              ],
+            ),
+          ],
+
+          if (_groupError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: StatusBanner(message: _groupError!, isError: true),
+            ),
+          if (_groupNotice != null && _groupError == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: StatusBanner(message: _groupNotice!),
+            ),
+
           const SizedBox(height: 6),
           Align(
             alignment: Alignment.centerLeft,
@@ -680,7 +1150,7 @@ class _WatchlistTabState extends State<WatchlistTab>
               padding: EdgeInsets.symmetric(vertical: 60),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_watchlist.isEmpty)
+          else if (visibleItems.isEmpty)
             Card(
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -688,7 +1158,9 @@ class _WatchlistTabState extends State<WatchlistTab>
                   horizontal: 16,
                 ),
                 child: Text(
-                  '아직 등록된 관심 종목이 없습니다.\n위 검색창에서 종목을 찾아 별(★)을 눌러 추가해 보세요.',
+                  activeGroup != null
+                      ? "'${activeGroup.name}' 탭에 등록된 종목이 없습니다.\n위 검색창에서 종목을 찾아 별(★)을 누르면 이 탭에 추가됩니다."
+                      : '아직 등록된 관심 종목이 없습니다.\n위 검색창에서 종목을 찾아 별(★)을 눌러 추가해 보세요.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: cs.onSurfaceVariant,
@@ -702,7 +1174,7 @@ class _WatchlistTabState extends State<WatchlistTab>
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
-                  for (int i = 0; i < _watchlist.length; i++) ...[
+                  for (int i = 0; i < visibleItems.length; i++) ...[
                     if (i > 0)
                       Divider(
                         height: 1,
@@ -711,22 +1183,25 @@ class _WatchlistTabState extends State<WatchlistTab>
                         color: cs.outlineVariant.withValues(alpha: 0.5),
                       ),
                     _WatchlistQuoteRow(
-                      item: _watchlist[i],
-                      busy: _busySymbols.contains(_watchlist[i].symbol),
-                      onTap: () => widget.onSelectSymbol(_watchlist[i].symbol),
+                      item: visibleItems[i],
+                      groups: _groups,
+                      busy: _busySymbols.contains(visibleItems[i].symbol),
+                      onTap: () => widget.onSelectSymbol(visibleItems[i].symbol),
                       onToggleFavorite: () => _toggleFavorite(
-                        symbol: _watchlist[i].symbol,
-                        name: _watchlist[i].name,
-                        market: _watchlist[i].market,
-                        currency: _watchlist[i].currency,
+                        symbol: visibleItems[i].symbol,
+                        name: visibleItems[i].name,
+                        market: visibleItems[i].market,
+                        currency: visibleItems[i].currency,
                       ),
+                      onMoveGroup: (groupId) =>
+                          _moveItemToGroup(visibleItems[i].symbol, groupId),
                     ),
                   ],
                 ],
               ),
             ),
 
-          if (_updatedAt != null && _watchlist.isNotEmpty)
+          if (_updatedAt != null && visibleItems.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Text(
@@ -745,15 +1220,19 @@ class _WatchlistTabState extends State<WatchlistTab>
 class _WatchlistQuoteRow extends StatelessWidget {
   const _WatchlistQuoteRow({
     required this.item,
+    required this.groups,
     required this.busy,
     required this.onTap,
     required this.onToggleFavorite,
+    required this.onMoveGroup,
   });
 
   final WatchlistQuoteItem item;
+  final List<WatchlistGroupItem> groups;
   final bool busy;
   final VoidCallback onTap;
   final VoidCallback onToggleFavorite;
+  final ValueChanged<int> onMoveGroup;
 
   @override
   Widget build(BuildContext context) {
@@ -763,11 +1242,15 @@ class _WatchlistQuoteRow extends StatelessWidget {
       item.changeAmount,
       theme.brightness,
     );
+    final currentGroupId =
+        item.groupId ?? (groups.isNotEmpty ? groups.first.id : null);
+    final currentGroupName = item.groupName ??
+        groups.where((g) => g.id == currentGroupId).firstOrNull?.name;
 
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 12, 16, 12),
+        padding: const EdgeInsets.fromLTRB(6, 12, 12, 12),
         child: Row(
           children: [
             StarFavoriteButton(
@@ -788,18 +1271,90 @@ class _WatchlistQuoteRow extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    item.market.isNotEmpty
-                        ? '${item.symbol} · ${item.market}'
-                        : item.symbol,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          item.market.isNotEmpty
+                              ? '${item.symbol} · ${item.market}'
+                              : item.symbol,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      if (groups.isNotEmpty && currentGroupName != null) ...[
+                        const SizedBox(width: 6),
+                        PopupMenuButton<int>(
+                          enabled: !busy,
+                          tooltip: '관심종목 탭 이동',
+                          padding: EdgeInsets.zero,
+                          onSelected: (nextId) {
+                            if (nextId != currentGroupId) {
+                              onMoveGroup(nextId);
+                            }
+                          },
+                          itemBuilder: (ctx) => [
+                            for (final g in groups)
+                              PopupMenuItem<int>(
+                                value: g.id,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      g.id == currentGroupId
+                                          ? Icons.check_rounded
+                                          : Icons.folder_outlined,
+                                      size: 16,
+                                      color: g.id == currentGroupId
+                                          ? cs.primary
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(g.name),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.surfaceContainerHighest
+                                  .withValues(alpha: 0.7),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  currentGroupName,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontSize: 11,
+                                    color: cs.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (groups.length > 1)
+                                  Icon(
+                                    Icons.arrow_drop_down_rounded,
+                                    size: 14,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -833,6 +1388,65 @@ class _WatchlistQuoteRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _WatchlistGroupNameDialog extends StatefulWidget {
+  const _WatchlistGroupNameDialog({
+    required this.title,
+    required this.hintText,
+    required this.confirmLabel,
+    this.initialValue = '',
+  });
+
+  final String title;
+  final String hintText;
+  final String confirmLabel;
+  final String initialValue;
+
+  @override
+  State<_WatchlistGroupNameDialog> createState() =>
+      _WatchlistGroupNameDialogState();
+}
+
+class _WatchlistGroupNameDialogState extends State<_WatchlistGroupNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 40,
+        textInputAction: TextInputAction.done,
+        decoration: InputDecoration(hintText: widget.hintText),
+        onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('취소'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }

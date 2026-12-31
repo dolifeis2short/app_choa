@@ -164,6 +164,56 @@ class PortfolioData {
   }
 }
 
+class WatchlistGroupItem {
+  const WatchlistGroupItem({
+    required this.id,
+    required this.name,
+    this.sortOrder = 0,
+    this.count = 0,
+  });
+
+  final int id;
+  final String name;
+  final int sortOrder;
+  final int count;
+
+  factory WatchlistGroupItem.fromJson(Map<String, dynamic> json) {
+    return WatchlistGroupItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: (json['name'] ?? '').toString(),
+      sortOrder: (json['sortOrder'] as num?)?.toInt() ?? 0,
+      count: (json['count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class DeleteWatchlistGroupResult {
+  const DeleteWatchlistGroupResult({
+    required this.deletedId,
+    this.fallbackGroupId,
+    required this.movedCount,
+    this.groups = const [],
+  });
+
+  final int deletedId;
+  final int? fallbackGroupId;
+  final int movedCount;
+  final List<WatchlistGroupItem> groups;
+
+  factory DeleteWatchlistGroupResult.fromJson(Map<String, dynamic> json) {
+    final rawGroups = (json['groups'] as List<dynamic>?) ?? const [];
+    return DeleteWatchlistGroupResult(
+      deletedId: (json['deletedId'] as num?)?.toInt() ?? 0,
+      fallbackGroupId: (json['fallbackGroupId'] as num?)?.toInt(),
+      movedCount: (json['movedCount'] as num?)?.toInt() ?? 0,
+      groups: rawGroups
+          .whereType<Map<String, dynamic>>()
+          .map(WatchlistGroupItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
 class WatchlistQuoteItem {
   const WatchlistQuoteItem({
     required this.symbol,
@@ -177,6 +227,8 @@ class WatchlistQuoteItem {
     this.changePercent,
     this.priceTimestamp,
     this.addedAt,
+    this.groupId,
+    this.groupName,
   });
 
   final String symbol;
@@ -190,6 +242,29 @@ class WatchlistQuoteItem {
   final double? changePercent;
   final String? priceTimestamp;
   final String? addedAt;
+  final int? groupId;
+  final String? groupName;
+
+  WatchlistQuoteItem copyWith({
+    int? groupId,
+    String? groupName,
+  }) {
+    return WatchlistQuoteItem(
+      symbol: symbol,
+      name: name,
+      englishName: englishName,
+      market: market,
+      currency: currency,
+      lastPrice: lastPrice,
+      previousClose: previousClose,
+      changeAmount: changeAmount,
+      changePercent: changePercent,
+      priceTimestamp: priceTimestamp,
+      addedAt: addedAt,
+      groupId: groupId ?? this.groupId,
+      groupName: groupName ?? this.groupName,
+    );
+  }
 
   factory WatchlistQuoteItem.fromJson(Map<String, dynamic> json) {
     final sym = (json['symbol'] ?? '').toString();
@@ -205,22 +280,34 @@ class WatchlistQuoteItem {
       changePercent: toDoubleOrNull(json['changePercent']),
       priceTimestamp: json['priceTimestamp']?.toString(),
       addedAt: json['addedAt']?.toString(),
+      groupId: (json['groupId'] as num?)?.toInt(),
+      groupName: json['groupName']?.toString(),
     );
   }
 }
 
 class WatchlistResponseData {
-  const WatchlistResponseData({required this.items, this.updatedAt});
+  const WatchlistResponseData({
+    required this.items,
+    this.groups = const [],
+    this.updatedAt,
+  });
 
   final List<WatchlistQuoteItem> items;
+  final List<WatchlistGroupItem> groups;
   final String? updatedAt;
 
   factory WatchlistResponseData.fromJson(Map<String, dynamic> json) {
     final raw = (json['items'] as List<dynamic>?) ?? const [];
+    final rawGroups = (json['groups'] as List<dynamic>?) ?? const [];
     return WatchlistResponseData(
       items: raw
           .whereType<Map<String, dynamic>>()
           .map(WatchlistQuoteItem.fromJson)
+          .toList(),
+      groups: rawGroups
+          .whereType<Map<String, dynamic>>()
+          .map(WatchlistGroupItem.fromJson)
           .toList(),
       updatedAt: json['updatedAt']?.toString(),
     );

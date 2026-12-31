@@ -366,11 +366,18 @@ class ChoaApiClient {
 
   // --- Watchlist & Stock Search ---
 
-  Future<WatchlistResponseData> getWatchlist({bool includeQuotes = true}) async {
+  Future<WatchlistResponseData> getWatchlist({
+    bool includeQuotes = true,
+    int? groupId,
+  }) async {
+    final query = <String, String>{
+      if (!includeQuotes) 'includeQuotes': 'false',
+      if (groupId != null) 'groupId': '$groupId',
+    };
     final json = await _requestJson(
       'GET',
       '/api/main/watchlist',
-      query: includeQuotes ? null : const {'includeQuotes': 'false'},
+      query: query.isEmpty ? null : query,
     );
     return WatchlistResponseData.fromJson(json);
   }
@@ -380,6 +387,7 @@ class ChoaApiClient {
     required String name,
     String market = '',
     String currency = 'USD',
+    int? groupId,
   }) async {
     await _requestJson(
       'POST',
@@ -389,8 +397,25 @@ class ChoaApiClient {
         'name': name,
         'market': market,
         'currency': currency,
+        'groupId': ?groupId,
       },
     );
+  }
+
+  Future<List<WatchlistGroupItem>> moveWatchlistItemGroup({
+    required String symbol,
+    required int groupId,
+  }) async {
+    final json = await _requestJson(
+      'PATCH',
+      '/api/main/watchlist/${Uri.encodeComponent(symbol)}',
+      body: {'groupId': groupId},
+    );
+    final raw = (json['groups'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(WatchlistGroupItem.fromJson)
+        .toList();
   }
 
   Future<void> removeFromWatchlist(String symbol) async {
@@ -400,12 +425,64 @@ class ChoaApiClient {
     );
   }
 
-  Future<ImportHoldingsResult> importHoldingsToWatchlist() async {
+  Future<ImportHoldingsResult> importHoldingsToWatchlist({int? groupId}) async {
     final json = await _requestJson(
       'POST',
       '/api/main/watchlist/import-holdings',
+      body: groupId != null ? {'groupId': groupId} : null,
     );
     return ImportHoldingsResult.fromJson(json);
+  }
+
+  Future<({WatchlistGroupItem? group, List<WatchlistGroupItem> groups})>
+      createWatchlistGroup(String name) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/main/watchlist/groups',
+      body: {'name': name.trim()},
+    );
+    final rawGroup = json['group'];
+    final rawGroups = (json['groups'] as List<dynamic>?) ?? const [];
+    return (
+      group: rawGroup is Map<String, dynamic>
+          ? WatchlistGroupItem.fromJson(rawGroup)
+          : null,
+      groups: rawGroups
+          .whereType<Map<String, dynamic>>()
+          .map(WatchlistGroupItem.fromJson)
+          .toList(),
+    );
+  }
+
+  Future<({WatchlistGroupItem? group, List<WatchlistGroupItem> groups})>
+      renameWatchlistGroup({
+    required int groupId,
+    required String name,
+  }) async {
+    final json = await _requestJson(
+      'PATCH',
+      '/api/main/watchlist/groups/$groupId',
+      body: {'name': name.trim()},
+    );
+    final rawGroup = json['group'];
+    final rawGroups = (json['groups'] as List<dynamic>?) ?? const [];
+    return (
+      group: rawGroup is Map<String, dynamic>
+          ? WatchlistGroupItem.fromJson(rawGroup)
+          : null,
+      groups: rawGroups
+          .whereType<Map<String, dynamic>>()
+          .map(WatchlistGroupItem.fromJson)
+          .toList(),
+    );
+  }
+
+  Future<DeleteWatchlistGroupResult> deleteWatchlistGroup(int groupId) async {
+    final json = await _requestJson(
+      'DELETE',
+      '/api/main/watchlist/groups/$groupId',
+    );
+    return DeleteWatchlistGroupResult.fromJson(json);
   }
 
   Future<List<StockSearchItem>> searchStocks(

@@ -11,6 +11,7 @@ import 'package:app_choa/screens/fin_fixed_tab.dart';
 import 'package:app_choa/screens/fin_summary_tab.dart';
 import 'package:app_choa/screens/fin_transactions_tab.dart';
 import 'package:app_choa/screens/me_home_tab.dart';
+import 'package:app_choa/screens/watchlist_tab.dart';
 import 'package:app_choa/services/choa_api_client.dart';
 import 'package:app_choa/services/doc_share_bridge.dart';
 import 'package:app_choa/theme/app_theme.dart';
@@ -3460,6 +3461,156 @@ void main() {
       expect(savedDailyBody!['steps'], 11500);
       expect(savedDailyBody!['weightKg'], 70.5);
       expect(find.text('직접 수정'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'WatchlistTab supports custom sub-tabs (create, filter, rename, delete)',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'choa_session_token': 'mock_token_123',
+      });
+      final groups = <Map<String, dynamic>>[
+        {'id': 1, 'name': '기본', 'sortOrder': 0, 'count': 1},
+      ];
+      final items = <Map<String, dynamic>>[
+        {
+          'symbol': 'AAPL',
+          'name': '애플',
+          'market': 'NASDAQ',
+          'currency': 'USD',
+          'lastPrice': '245.50',
+          'changeAmount': '3.20',
+          'changePercent': '1.32',
+          'groupId': 1,
+          'groupName': '기본',
+        },
+      ];
+
+      final client = MockClient((http.Request req) async {
+        final path = req.url.path;
+        if (path == '/api/main/watchlist' && req.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'updatedAt': '2026-12-31T01:00:00Z',
+              'items': items,
+              'groups': groups,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/main/alerts/watchlist') {
+          return http.Response(
+            jsonEncode({
+              'enabled': false,
+              'botConfigured': true,
+              'chatIdConnected': true,
+              'trackedCount': items.length,
+              'tradingDate': '2026-12-31',
+              'todaySentAlerts': const <String>[],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/main/watchlist/groups' && req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final created = {
+            'id': 2,
+            'name': body['name'],
+            'sortOrder': 1,
+            'count': 0,
+          };
+          groups.add(created);
+          return http.Response(
+            jsonEncode({'group': created, 'groups': groups}),
+            201,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/main/watchlist/groups/2' && req.method == 'PATCH') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          groups[1]['name'] = body['name'];
+          return http.Response(
+            jsonEncode({'group': groups[1], 'groups': groups}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/main/watchlist/groups/2' && req.method == 'DELETE') {
+          groups.removeWhere((g) => g['id'] == 2);
+          return http.Response(
+            jsonEncode({
+              'deletedId': 2,
+              'fallbackGroupId': 1,
+              'movedCount': 0,
+              'groups': groups,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = ChoaApiClient(httpClient: client);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: WatchlistTab(
+              api: api,
+              isActive: true,
+              onSelectSymbol: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default tabs render
+      expect(find.text('전체 (1)'), findsOneWidget);
+      expect(find.text('기본 (1)'), findsOneWidget);
+      expect(find.text('탭 추가'), findsOneWidget);
+      expect(find.text('애플'), findsOneWidget);
+
+      // Create a new tab '반도체'
+      final addTabChip = find.widgetWithText(ActionChip, '탭 추가');
+      await tester.ensureVisible(addTabChip);
+      await tester.pumpAndSettle();
+      await tester.tap(addTabChip);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '반도체');
+      await tester.tap(find.text('생성'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ChoiceChip, '반도체 (0)'), findsOneWidget);
+      expect(find.text('선택 탭: 반도체'), findsOneWidget);
+      expect(find.text('애플'), findsNothing);
+
+      // Rename '반도체' -> 'AI'
+      await tester.ensureVisible(find.text('이름 수정'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('이름 수정'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'AI');
+      await tester.tap(find.text('저장'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ChoiceChip, 'AI (0)'), findsOneWidget);
+      expect(find.text('선택 탭: AI'), findsOneWidget);
+
+      // Delete 'AI' tab -> falls back to '기본'
+      await tester.ensureVisible(find.text('삭제'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('삭제'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ChoiceChip, 'AI (0)'), findsNothing);
+      expect(find.text('애플'), findsOneWidget);
     },
   );
 }
