@@ -1877,6 +1877,38 @@ class ChoaApiClient {
     }
   }
 
+  Future<Map<String, dynamic>> searchWorkMapsNearby({
+    required double lat,
+    required double lng,
+    int radius = 90,
+    int limit = 5,
+  }) async {
+    return _requestJson(
+      'GET',
+      '/api/work/google/maps/nearby',
+      query: {
+        'lat': lat.toStringAsFixed(6),
+        'lng': lng.toStringAsFixed(6),
+        'radius': '$radius',
+        'limit': '$limit',
+      },
+      useWorkHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 12),
+    );
+  }
+
+  Future<Map<String, dynamic>> getWorkMapsPlaceDetail(String placeId) async {
+    return _requestJson(
+      'GET',
+      '/api/work/google/maps/place-detail',
+      query: {'placeId': placeId.trim()},
+      useWorkHost: true,
+      skipAuthRedirect: true,
+      timeout: const Duration(seconds: 12),
+    );
+  }
+
   Future<Map<String, dynamic>> computeWorkMapsRoute({
     required String destination,
     String? origin,

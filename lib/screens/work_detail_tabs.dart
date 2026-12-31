@@ -1491,6 +1491,10 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
   int _selectedPlaceIdx = -1;
   Map<String, dynamic>? _selectedPlace;
   Map<String, dynamic>? _routeResult;
+  bool _detailLoading = false;
+  String? _detailError;
+  int _detailReqSeq = 0;
+  List<Map<String, dynamic>> _nearbyCandidates = const [];
 
   @override
   void initState() {
@@ -1692,7 +1696,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
           icon: L.divIcon({ className: '', html: '<div class="pin custom"><span>핀</span></div>', iconSize: [30,30], iconAnchor: [15,30], popupAnchor: [0,-30] }),
           zIndexOffset: 750
         }).addTo(map);
-        customMarker.bindPopup('<div class="pop-title">📌 지도 선택 지점</div><div class="pop-sub">' + cp.lat.toFixed(5) + ', ' + cp.lng.toFixed(5) + '</div><button class="pop-btn" onclick="window.choaRouteCustom()">🚇 이동시간 계산</button>');
+        customMarker.bindPopup('<div class="pop-title">📍 ' + esc(cp.name || '지도 선택 지점') + '</div><div class="pop-sub">' + esc(cp.address || (cp.lat.toFixed(5) + ', ' + cp.lng.toFixed(5))) + '</div><button class="pop-btn" onclick="window.choaRouteCustom()">🚇 이동시간 계산</button>');
         if (st.openPopup) customMarker.openPopup();
         bounds.push([cp.lat, cp.lng]);
       }
@@ -1778,28 +1782,172 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
         final lat = (decoded['lat'] as num?)?.toDouble();
         final lng = (decoded['lng'] as num?)?.toDouble();
         if (lat != null && lng != null) {
-          final customPlace = <String, dynamic>{
-            'id': 'custom-${lat.toStringAsFixed(5)}-${lng.toStringAsFixed(5)}',
-            'name': '지도 선택 지점',
-            'address': '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
-            'category': '직접 선택',
-            'lat': lat,
-            'lng': lng,
-            'isCustom': true,
-          };
-          setState(() {
-            _selectedPlaceIdx = -1;
-            _selectedPlace = customPlace;
-            _routeResult = null;
-            _focusLat = lat;
-            _focusLng = lng;
-            _locationLabel =
-                '선택 지점 (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})';
-          });
-          _pushStateToMap(fit: false, openPopup: true);
+          _lookupNearbyPlace(lat, lng);
         }
       }
     } catch (_) {}
+  }
+
+  Future<void> _lookupNearbyPlace(double lat, double lng) async {
+    final seq = ++_detailReqSeq;
+    final customPlace = <String, dynamic>{
+      'id': 'custom-${lat.toStringAsFixed(5)}-${lng.toStringAsFixed(5)}',
+      'name': '지도 선택 지점',
+      'address': '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+      'category': '주변 장소 확인 중...',
+      'lat': lat,
+      'lng': lng,
+      'isCustom': true,
+    };
+    setState(() {
+      _selectedPlaceIdx = -1;
+      _selectedPlace = customPlace;
+      _nearbyCandidates = const [];
+      _detailLoading = true;
+      _detailError = null;
+      _routeResult = null;
+      _focusLat = lat;
+      _focusLng = lng;
+      _locationLabel =
+          '주변 장소 확인 중 (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})';
+    });
+    _pushStateToMap(fit: false, openPopup: true);
+
+    try {
+      final data = await widget.api.searchWorkMapsNearby(
+        lat: lat,
+        lng: lng,
+        radius: 90,
+        limit: 5,
+      );
+      if (!mounted || seq != _detailReqSeq) return;
+      final rawPlace = data['place'];
+      final rawCandidates = (data['candidates'] as List<dynamic>?) ?? const [];
+      if (data['ok'] == true &&
+          data['found'] == true &&
+          rawPlace is Map<String, dynamic>) {
+        final matched = Map<String, dynamic>.from(rawPlace)
+          ..['isCustom'] = false;
+        final candidates = rawCandidates
+            .whereType<Map<String, dynamic>>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        final mLat = (matched['lat'] as num?)?.toDouble();
+        final mLng = (matched['lng'] as num?)?.toDouble();
+        setState(() {
+          _selectedPlace = matched;
+          _nearbyCandidates = candidates.isNotEmpty ? candidates : [matched];
+          _detailLoading = false;
+          _detailError = null;
+          if (mLat != null && mLng != null) {
+            _focusLat = mLat;
+            _focusLng = mLng;
+          }
+          _locationLabel = (matched['name'] as String?) ?? _locationLabel;
+        });
+        _pushStateToMap(fit: false, openPopup: true);
+      } else {
+        setState(() {
+          customPlace['category'] = '직접 선택';
+          _detailLoading = false;
+          _detailError = (data['note'] as String?) ??
+              (data['message'] as String?) ??
+              '이 지점 주변에 등록된 Google 장소 정보가 없습니다.';
+          _locationLabel =
+              '선택 지점 (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})';
+        });
+      }
+    } catch (_) {
+      if (!mounted || seq != _detailReqSeq) return;
+      setState(() {
+        customPlace['category'] = '직접 선택';
+        _detailLoading = false;
+        _detailError = '주변 장소 정보를 불러오지 못했습니다.';
+        _locationLabel =
+            '선택 지점 (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})';
+      });
+    }
+  }
+
+  Future<void> _loadPlaceDetail(
+    Map<String, dynamic> place, {
+    int listIdx = -1,
+  }) async {
+    final placeId = (place['id'] as String?)?.trim() ?? '';
+    if (placeId.isEmpty ||
+        place['isCustom'] == true ||
+        place['reviewsLoaded'] == true) {
+      return;
+    }
+    final seq = ++_detailReqSeq;
+    setState(() {
+      _detailLoading = true;
+      _detailError = null;
+    });
+    try {
+      final data = await widget.api.getWorkMapsPlaceDetail(placeId);
+      if (!mounted || seq != _detailReqSeq) return;
+      final rawPlace = data['place'];
+      if (data['ok'] == true && rawPlace is Map<String, dynamic>) {
+        final merged = <String, dynamic>{
+          ...place,
+          ...rawPlace,
+          'reviewsLoaded': true,
+          'isCustom': false,
+        };
+        setState(() {
+          _selectedPlace = merged;
+          if (listIdx >= 0 &&
+              listIdx < _places.length &&
+              _places[listIdx]['id'] == placeId) {
+            final nextPlaces = List<Map<String, dynamic>>.from(_places);
+            nextPlaces[listIdx] = merged;
+            _places = nextPlaces;
+          }
+          _detailLoading = false;
+          _detailError = null;
+        });
+        if (_selectedPlaceIdx < 0) {
+          _pushStateToMap(fit: false, openPopup: true);
+        }
+      } else {
+        setState(() {
+          _detailLoading = false;
+          _detailError =
+              (data['message'] as String?) ?? (data['note'] as String?);
+        });
+      }
+    } catch (_) {
+      if (!mounted || seq != _detailReqSeq) return;
+      setState(() {
+        _detailLoading = false;
+        _detailError = '상세·리뷰 정보를 불러오지 못했습니다.';
+      });
+    }
+  }
+
+  void _selectNearbyCandidate(Map<String, dynamic> candidate) {
+    final lat = (candidate['lat'] as num?)?.toDouble();
+    final lng = (candidate['lng'] as num?)?.toDouble();
+    setState(() {
+      _selectedPlaceIdx = -1;
+      _selectedPlace = candidate;
+      _routeResult = null;
+      _detailError = null;
+      if (lat != null && lng != null) {
+        _focusLat = lat;
+        _focusLng = lng;
+      }
+      _locationLabel = (candidate['name'] as String?) ?? _locationLabel;
+    });
+    _pushStateToMap(
+      flyTo: lat != null && lng != null,
+      flyLat: lat,
+      flyLng: lng,
+      zoom: 16,
+      openPopup: true,
+    );
+    _loadPlaceDetail(candidate);
   }
 
   void _pushStateToMap({
@@ -1813,6 +1961,10 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
     if (_webController == null || !_mapPageReady) return;
     final destLat = (_selectedPlace?['lat'] as num?)?.toDouble();
     final destLng = (_selectedPlace?['lng'] as num?)?.toDouble();
+    final showCustomMarker = _selectedPlace != null &&
+        _selectedPlaceIdx < 0 &&
+        destLat != null &&
+        destLng != null;
     final payload = <String, dynamic>{
       'mapType': _mapType,
       'myLat': _myLat,
@@ -1829,10 +1981,12 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
           )
           .toList(),
       'selectedIdx': _selectedPlaceIdx,
-      'customPlace': _selectedPlace?['isCustom'] == true
+      'customPlace': showCustomMarker
           ? {
               'lat': destLat,
               'lng': destLng,
+              'name': _selectedPlace?['name'] ?? '지도 선택 지점',
+              'address': _selectedPlace?['address'] ?? '',
             }
           : null,
       'route': _routeResult != null && _routeResult!['found'] == true
@@ -1976,6 +2130,8 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
     setState(() {
       _selectedPlaceIdx = idx;
       _selectedPlace = p;
+      _nearbyCandidates = const [];
+      _detailError = null;
       if (changed) _routeResult = null;
       if (lat != null && lng != null) {
         _focusLat = lat;
@@ -1990,6 +2146,7 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
       zoom: 16,
       openPopup: openPopup,
     );
+    _loadPlaceDetail(p, listIdx: idx);
     if (autoRoute) {
       _computeOneTapRoute(p, mode: _routeMode);
     }
@@ -2107,9 +2264,14 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
           };
           _locationLabel = query;
         }
+        _nearbyCandidates = const [];
+        _detailError = null;
         _searching = false;
       });
       _pushStateToMap(fit: true, openPopup: true);
+      if (places.isNotEmpty) {
+        _loadPlaceDetail(places.first, listIdx: 0);
+      }
       if (autoRouteFirst && _selectedPlace != null) {
         await _computeOneTapRoute(_selectedPlace!, mode: _routeMode);
       }
@@ -2128,9 +2290,20 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
     final category = (place['category'] as String?) ?? '';
     final phone = (place['phone'] as String?) ?? '';
     final website = (place['website'] as String?) ?? '';
+    final mapsUrl = (place['mapsUrl'] as String?) ?? '';
+    final reviewsUrl = (place['reviewsUrl'] as String?) ?? mapsUrl;
+    final editorialSummary = (place['editorialSummary'] as String?) ?? '';
     final openNow = place['openNow'] as bool?;
     final rating = place['rating'];
     final ratingCount = place['ratingCount'];
+    final isCustom = place['isCustom'] == true;
+    final openingHours = ((place['openingHours'] as List<dynamic>?) ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final reviews = ((place['reviews'] as List<dynamic>?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
     final dLat = (place['lat'] as num?)?.toDouble();
     final dLng = (place['lng'] as num?)?.toDouble();
     final straightDist = _formatMeters(
@@ -2229,6 +2402,9 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                   setState(() {
                     _selectedPlace = null;
                     _selectedPlaceIdx = -1;
+                    _nearbyCandidates = const [];
+                    _detailLoading = false;
+                    _detailError = null;
                     _routeResult = null;
                   });
                   _pushStateToMap(fit: false);
@@ -2236,6 +2412,14 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
               ),
             ],
           ),
+          if (editorialSummary.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                editorialSummary,
+                style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
+              ),
+            ),
           if (address.isNotEmpty)
             Text(
               address,
@@ -2243,7 +2427,10 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                 color: cs.onSurfaceVariant,
               ),
             ),
-          if (straightDist.isNotEmpty || phone.isNotEmpty || website.isNotEmpty)
+          if (straightDist.isNotEmpty ||
+              phone.isNotEmpty ||
+              website.isNotEmpty ||
+              mapsUrl.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Wrap(
@@ -2279,9 +2466,233 @@ class _WorkMapsTabState extends State<WorkMapsTab> {
                         ),
                       ),
                     ),
+                  if (mapsUrl.isNotEmpty)
+                    InkWell(
+                      onTap: () => _openExternalUrl(mapsUrl),
+                      child: Text(
+                        '🗺️ Google 지도 ↗',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: _kWorkAccent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
+          if (_nearbyCandidates.length > 1) ...[
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    '주변 장소: ',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  for (final c in _nearbyCandidates)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          '${c['name'] ?? '장소'}${c['rating'] != null ? ' ★${c['rating']}' : ''}',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        selected: c['id'] != null && c['id'] == place['id'],
+                        onSelected: (sel) {
+                          if (sel && c['id'] != place['id']) {
+                            _selectNearbyCandidate(c);
+                          }
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (openingHours.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              decoration: BoxDecoration(
+                color: cs.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.55),
+                ),
+              ),
+              child: Theme(
+                data: theme.copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  dense: true,
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+                  childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                  title: Text(
+                    '🕒 영업시간 (${openingHours.length}일 안내)',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  children: [
+                    for (final line in openingHours)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            line,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (_detailLoading) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '장소 상세 정보 및 방문자 리뷰 불러오는 중...',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ] else if (_detailError != null && isCustom) ...[
+            const SizedBox(height: 8),
+            Text(
+              _detailError!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ] else if (!isCustom) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: cs.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.55),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '💬 방문자 리뷰${reviews.isNotEmpty ? ' (${reviews.length}건)' : ''}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      if (reviewsUrl.isNotEmpty)
+                        InkWell(
+                          onTap: () => _openExternalUrl(reviewsUrl),
+                          child: Text(
+                            '전체 리뷰 ↗',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: _kWorkAccent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (reviews.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        _detailError ?? '표시할 방문자 리뷰가 없습니다.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  else
+                    for (final rev in reviews) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    (rev['authorName'] as String?) ?? 'Google 사용자',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (rev['rating'] != null)
+                                  Text(
+                                    '★ ${(rev['rating'] as num).toStringAsFixed(1)}',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: ChoaColors.starActive,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                if ((rev['relativeTime'] as String?)
+                                        ?.isNotEmpty ==
+                                    true) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    rev['relativeTime'] as String,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            if ((rev['text'] as String?)?.isNotEmpty == true)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  rev['text'] as String,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 6,
