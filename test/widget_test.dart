@@ -1238,40 +1238,37 @@ void main() {
     await tester.ensureVisible(stockChartTab);
     await tester.tap(stockChartTab);
     await tester.pumpAndSettle();
-    expect(seenHosts['/chart:last'], '1m:today');
+    expect(seenHosts['/chart:last'], '1d:90d');
     expect(find.byType(CandlestickChart), findsOneWidget);
     expect(find.text('오늘 06:00 기준 · \$242.30'), findsOneWidget);
-    expect(find.text('오늘'), findsAtLeastNWidgets(1));
-    expect(find.text('60'), findsOneWidget);
-    expect(find.text('120'), findsOneWidget);
-    expect(find.text('200'), findsOneWidget);
-    expect(find.text('즐겨찾기 (1)'), findsAtLeastNWidgets(1));
-    expect(find.text('애플 (AAPL)'), findsAtLeastNWidgets(1));
-    expect(find.text('마이크로소프트 (MSFT)'), findsNothing);
-
-    // Tap 60 on 분봉 -> stays 1m with count=60 while preserving today baseline
-    await tester.tap(find.text('60'));
-    await tester.pumpAndSettle();
-    expect(seenHosts['/chart:last'], '1m:60');
-    expect(find.text('오늘 06:00 기준 · \$242.30'), findsOneWidget);
-
-    // Tap 일봉 -> switches to 1d with 30일/90일/1년/3년 presets (default 90d), then tap 3년 -> 1d:3y, then 분봉 -> restores 1m
-    await tester.tap(find.text('일봉'));
-    await tester.pumpAndSettle();
-    expect(seenHosts['/chart:last'], '1d:90d');
     expect(find.text('30일'), findsOneWidget);
     expect(find.text('90일'), findsOneWidget);
     expect(find.text('1년'), findsOneWidget);
     expect(find.text('3년'), findsOneWidget);
+    expect(find.text('즐겨찾기 (1)'), findsAtLeastNWidgets(1));
+    expect(find.text('애플 (AAPL)'), findsAtLeastNWidgets(1));
+    expect(find.text('마이크로소프트 (MSFT)'), findsNothing);
+
+    // Tap 3년 on 일봉 -> stays 1d with range=3y
     await tester.tap(find.text('3년'));
     await tester.pumpAndSettle();
     expect(seenHosts['/chart:last'], '1d:3y');
+    expect(find.text('오늘 06:00 기준 · \$242.30'), findsOneWidget);
+
+    // Tap 분봉 -> switches to 1m with 오늘/60/120/200 presets (default today), then tap 60 -> 1m:60, then 일봉 -> restores 1d:3y
     await tester.tap(find.text('분봉'));
     await tester.pumpAndSettle();
-    expect(seenHosts['/chart:last'], '1m:60');
-    await tester.tap(find.text('오늘').first);
-    await tester.pumpAndSettle();
     expect(seenHosts['/chart:last'], '1m:today');
+    expect(find.text('오늘'), findsAtLeastNWidgets(1));
+    expect(find.text('60'), findsOneWidget);
+    expect(find.text('120'), findsOneWidget);
+    expect(find.text('200'), findsOneWidget);
+    await tester.tap(find.text('60'));
+    await tester.pumpAndSettle();
+    expect(seenHosts['/chart:last'], '1m:60');
+    await tester.tap(find.text('일봉'));
+    await tester.pumpAndSettle();
+    expect(seenHosts['/chart:last'], '1d:3y');
 
     await tester.drag(find.byType(ListView).last, const Offset(0, -500));
     await tester.pumpAndSettle();

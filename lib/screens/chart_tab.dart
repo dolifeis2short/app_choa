@@ -83,8 +83,8 @@ class _ChartTabState extends State<ChartTab> {
 
   static const String _maPrefsKey = 'choa_stock_ma_configs_v1';
 
-  String _interval = '1m';
-  String _range = 'today';
+  String _interval = '1d';
+  String _range = '90d';
   String _lastDailyRange = '90d';
   String _lastMinuteRange = 'today';
   bool _loading = true;
