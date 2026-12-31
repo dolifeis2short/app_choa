@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/choa_models.dart';
 import '../services/choa_api_client.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/common_widgets.dart';
+
+const String _orderbookActiveGroupPrefKey = 'choa_watchlist_active_group_id';
 
 /// Native Real-Time Orderbook tab ("호가") driven by Toss Open API WebSocket
 /// relayed via SSE (`snapshot`, `orderbook`, `trade`, `status`).
@@ -44,6 +47,8 @@ class _OrderbookTabState extends State<OrderbookTab>
   bool _hasSearched = false;
 
   List<WatchlistQuoteItem> _favoriteItems = const [];
+  List<WatchlistGroupItem> _favoriteGroups = const [];
+  int? _activeGroupId;
   Set<String> _favoriteSymbols = {};
   bool _favoritesLoaded = false;
   bool _favBusy = false;
@@ -65,11 +70,75 @@ class _OrderbookTabState extends State<OrderbookTab>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _restoreSavedGroupId();
     _loadFavorites();
     if (widget.isActive) {
       _connectStream();
       _startOneSecondRefreshTimer();
     }
+  }
+
+  Future<void> _restoreSavedGroupId() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getInt(_orderbookActiveGroupPrefKey);
+      if (mounted && saved != null && saved > 0) {
+        setState(() => _activeGroupId = saved);
+      }
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  Future<void> _saveActiveGroupId(int? groupId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (groupId == null) {
+        await prefs.remove(_orderbookActiveGroupPrefKey);
+      } else {
+        await prefs.setInt(_orderbookActiveGroupPrefKey, groupId);
+      }
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  void _selectGroup(int? groupId) {
+    setState(() => _activeGroupId = groupId);
+    _saveActiveGroupId(groupId);
+  }
+
+  WatchlistGroupItem? get _activeGroup {
+    final targetId = _activeGroupId;
+    if (targetId == null) return null;
+    for (final g in _favoriteGroups) {
+      if (g.id == targetId) return g;
+    }
+    return null;
+  }
+
+  WatchlistGroupItem? get _targetAddGroup =>
+      _activeGroup ?? (_favoriteGroups.isNotEmpty ? _favoriteGroups.first : null);
+
+  Map<int, int> get _groupCountMap {
+    final counts = <int, int>{};
+    final fallbackId = _favoriteGroups.isNotEmpty ? _favoriteGroups.first.id : null;
+    for (final item in _favoriteItems) {
+      final gid = item.groupId ?? fallbackId;
+      if (gid != null) {
+        counts[gid] = (counts[gid] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  List<WatchlistQuoteItem> get _visibleFavorites {
+    final group = _activeGroup;
+    if (group == null) return _favoriteItems;
+    final fallbackId = _favoriteGroups.isNotEmpty ? _favoriteGroups.first.id : null;
+    return _favoriteItems
+        .where((item) => (item.groupId ?? fallbackId) == group.id)
+        .toList();
   }
 
   @override
@@ -324,8 +393,16 @@ class _OrderbookTabState extends State<OrderbookTab>
     try {
       final res = await widget.api.getWatchlist(includeQuotes: false);
       if (mounted) {
+        final nextGroups = res.groups;
+        int? nextActive = _activeGroupId;
+        if (nextActive != null && !nextGroups.any((g) => g.id == nextActive)) {
+          nextActive = null;
+          _saveActiveGroupId(null);
+        }
         setState(() {
           _favoriteItems = res.items;
+          _favoriteGroups = nextGroups;
+          _activeGroupId = nextActive;
           _favoriteSymbols = res.items.map((e) => e.symbol.toUpperCase()).toSet();
           _favoritesLoaded = true;
         });
@@ -400,11 +477,13 @@ class _OrderbookTabState extends State<OrderbookTab>
         final name = _snapshot?.name ?? sym;
         final market = _snapshot?.market ?? '';
         final currency = _snapshot?.currency ?? 'USD';
+        final targetGroup = _targetAddGroup;
         await widget.api.addToWatchlist(
           symbol: sym,
           name: name,
           market: market,
           currency: currency,
+          groupId: targetGroup?.id,
         );
         if (mounted) {
           setState(() {
@@ -417,6 +496,8 @@ class _OrderbookTabState extends State<OrderbookTab>
                   name: name,
                   market: market,
                   currency: currency,
+                  groupId: targetGroup?.id,
+                  groupName: targetGroup?.name,
                 ),
               ];
             }
@@ -456,6 +537,9 @@ class _OrderbookTabState extends State<OrderbookTab>
       theme.brightness,
     );
     final isFav = _favoriteSymbols.contains(widget.symbol.toUpperCase());
+    final activeGroup = _activeGroup;
+    final countMap = _groupCountMap;
+    final visibleFavorites = _visibleFavorites;
 
     return RefreshIndicator(
       onRefresh: _manualRefresh,
@@ -507,7 +591,9 @@ class _OrderbookTabState extends State<OrderbookTab>
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          '즐겨찾기 (${_favoriteItems.length})',
+                          activeGroup != null
+                              ? '즐겨찾기 · ${activeGroup.name} (${visibleFavorites.length})'
+                              : '즐겨찾기 (${_favoriteItems.length})',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: cs.onSurfaceVariant,
                             fontWeight: FontWeight.w700,
@@ -515,13 +601,50 @@ class _OrderbookTabState extends State<OrderbookTab>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    if (_favoriteItems.isNotEmpty)
+                    if (_favoriteGroups.isNotEmpty) ...[
+                      const SizedBox(height: 6),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            for (final item in _favoriteItems)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: FilterChip(
+                                label: Text(
+                                  '전체 (${_favoriteItems.length})',
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                selected: _activeGroupId == null,
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) => _selectGroup(null),
+                              ),
+                            ),
+                            for (final g in _favoriteGroups)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: FilterChip(
+                                  label: Text(
+                                    '${g.name} (${countMap[g.id] ?? g.count})',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  selected: _activeGroupId == g.id,
+                                  showCheckmark: false,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) => _selectGroup(g.id),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    if (visibleFavorites.isNotEmpty)
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final item in visibleFavorites)
                               Padding(
                                 padding: const EdgeInsets.only(right: 6),
                                 child: ChoiceChip(
@@ -544,7 +667,9 @@ class _OrderbookTabState extends State<OrderbookTab>
                       )
                     else if (_favoritesLoaded)
                       Text(
-                        '등록된 즐겨찾기가 없습니다. 종목을 검색하거나 ★ 버튼으로 추가해 보세요.',
+                        activeGroup != null
+                            ? "'${activeGroup.name}' 탭에 등록된 즐겨찾기가 없습니다."
+                            : '등록된 즐겨찾기가 없습니다. 종목을 검색하거나 ★ 버튼으로 추가해 보세요.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
