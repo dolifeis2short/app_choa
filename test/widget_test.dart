@@ -3295,9 +3295,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Default 14-day period and today selected
-      expect(requestedDays.first, '14');
-      expect(find.text('기간 요약 (최근 14일)'), findsOneWidget);
+      // Default 7-day (1주일) period and today selected
+      expect(requestedDays.first, '7');
+      expect(find.text('기간 요약 (최근 1주일)'), findsOneWidget);
       expect(find.text('날짜별 상세'), findsOneWidget);
       expect(find.text('9,420보'), findsOneWidget);
       expect(find.text('Garmin 실시간'), findsWidgets);
@@ -3308,11 +3308,21 @@ void main() {
       expect(find.text('10,200보'), findsOneWidget);
       expect(find.text('Garmin DB'), findsWidgets);
 
-      // Switch period to 30일
-      await tester.tap(find.text('30일'));
+      // Switch period to 1달 (30), 3달 (90), 1년 (365)
+      await tester.tap(find.text('1달'));
       await tester.pumpAndSettle();
       expect(requestedDays, contains('30'));
-      expect(find.text('기간 요약 (최근 30일)'), findsOneWidget);
+      expect(find.text('기간 요약 (최근 1달)'), findsOneWidget);
+
+      await tester.tap(find.text('3달'));
+      await tester.pumpAndSettle();
+      expect(requestedDays, contains('90'));
+      expect(find.text('기간 요약 (최근 3달)'), findsOneWidget);
+
+      await tester.tap(find.text('1년'));
+      await tester.pumpAndSettle();
+      expect(requestedDays, contains('365'));
+      expect(find.text('기간 요약 (최근 1년)'), findsOneWidget);
 
       // Trigger Garmin sync button
       await tester.tap(find.text('Garmin 동기화'));

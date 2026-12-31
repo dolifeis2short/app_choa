@@ -267,7 +267,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
   bool _loadedOnce = false;
   bool _loading = false;
   bool _syncingGarmin = false;
-  int _selectedDays = 14;
+  int _selectedDays = 7;
   String? _selectedDate;
   _TrendMetric _selectedMetric = _TrendMetric.bodyBattery;
   Map<String, double> _targets = {};
@@ -874,10 +874,11 @@ class _MeHomeTabState extends State<MeHomeTab> {
                 children: [
                   Wrap(
                     spacing: 6,
-                    children: [7, 14, 30].map((d) {
+                    runSpacing: 6,
+                    children: const [7, 14, 30, 90, 365].map((d) {
                       final active = _selectedDays == d;
                       return ChoiceChip(
-                        label: Text('$d일'),
+                        label: Text(_mePeriodLabel(d)),
                         selected: active,
                         visualDensity: VisualDensity.compact,
                         onSelected: (_) => _changePeriod(d),
@@ -1107,7 +1108,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
             runSpacing: 2,
             children: [
               Text(
-                '기간 요약 (최근 $_selectedDays일)',
+                '기간 요약 (최근 ${_mePeriodLabel(_selectedDays)})',
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -2014,7 +2015,7 @@ class _MeHomeTabState extends State<MeHomeTab> {
             runSpacing: 2,
             children: [
               Text(
-                '추세 분석 (최근 $_selectedDays일)',
+                '추세 분석 (최근 ${_mePeriodLabel(_selectedDays)})',
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -3041,8 +3042,8 @@ class _StepsBarPainter extends CustomPainter {
 
     final n = values.length;
     final slotW = plotW / n;
-    final barW = (slotW * 0.6).clamp(6.0, 22.0);
-    final stride = n <= 8 ? 1 : (n <= 16 ? 2 : 4);
+    final barW = (slotW * 0.64).clamp(1.5, 22.0);
+    final stride = _meChartStride(n);
 
     for (var i = 0; i < n; i++) {
       final cx = leftPad + slotW * i + slotW / 2;
@@ -3053,7 +3054,7 @@ class _StepsBarPainter extends CustomPainter {
 
       final rect = RRect.fromRectAndRadius(
         Rect.fromLTWH(cx - barW / 2, yTop, barW, h),
-        const Radius.circular(3.5),
+        Radius.circular(barW >= 5.0 ? 3.5 : 1.0),
       );
       canvas.drawRRect(
         rect,
@@ -3190,8 +3191,8 @@ class _SleepStackedPainter extends CustomPainter {
 
     final n = totals.length;
     final slotW = plotW / n;
-    final barW = (slotW * 0.6).clamp(6.0, 22.0);
-    final stride = n <= 8 ? 1 : (n <= 16 ? 2 : 4);
+    final barW = (slotW * 0.64).clamp(1.5, 22.0);
+    final stride = _meChartStride(n);
     final baseY = topPad + plotH;
 
     for (var i = 0; i < n; i++) {
@@ -3228,8 +3229,8 @@ class _SleepStackedPainter extends CustomPainter {
           canvas.drawRRect(
             RRect.fromRectAndCorners(
               Rect.fromLTWH(x, yRem, barW, rH),
-              topLeft: const Radius.circular(3),
-              topRight: const Radius.circular(3),
+              topLeft: Radius.circular(barW >= 5.0 ? 3 : 1),
+              topRight: Radius.circular(barW >= 5.0 ? 3 : 1),
             ),
             Paint()..color = const Color(0xFFAB47BC).withValues(alpha: alpha),
           );
@@ -3238,7 +3239,7 @@ class _SleepStackedPainter extends CustomPainter {
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(x, topY, barW, baseY - topY),
-            const Radius.circular(3.5),
+            Radius.circular(barW >= 5.0 ? 3.5 : 1.0),
           ),
           Paint()..color = const Color(0xFF42A5F5).withValues(alpha: alpha),
         );
@@ -3248,7 +3249,7 @@ class _SleepStackedPainter extends CustomPainter {
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(x, topY, barW, baseY - topY),
-            const Radius.circular(3.5),
+            Radius.circular(barW >= 5.0 ? 3.5 : 1.0),
           ),
           Paint()
             ..style = PaintingStyle.stroke
@@ -3432,7 +3433,7 @@ class _RecoveryLinePainter extends CustomPainter {
       if (showRangeBars) {
         final rangePaint = Paint()
           ..color = lineColor.withValues(alpha: 0.28)
-          ..strokeWidth = 6
+          ..strokeWidth = n > 45 ? 2.5 : 6
           ..strokeCap = StrokeCap.round;
         for (var i = 0; i < n; i++) {
           final lo = lows[i];
@@ -3491,12 +3492,16 @@ class _RecoveryLinePainter extends CustomPainter {
       for (var i = 0; i < n; i++) {
         final hi = highs[i];
         if (hi != null) {
-          canvas.drawCircle(Offset(xFor(i), yFor(hi)), 2.5, dotPaint);
+          canvas.drawCircle(
+            Offset(xFor(i), yFor(hi)),
+            n > 45 ? 1.5 : 2.5,
+            dotPaint,
+          );
         }
       }
     }
 
-    final stride = n <= 8 ? 1 : (n <= 16 ? 2 : 4);
+    final stride = _meChartStride(n);
     for (var i = 0; i < n; i++) {
       final cx = xFor(i);
       final selected = i == selectedIndex;
@@ -4008,7 +4013,7 @@ class _MeTargetsSheetState extends State<_MeTargetsSheet> {
                                     ),
                                     Text(
                                       avgStr != null
-                                          ? '최근 ${widget.selectedDays}일 평균 $avgStr${def.unit}'
+                                          ? '최근 ${_mePeriodLabel(widget.selectedDays)} 평균 $avgStr${def.unit}'
                                           : '최근 기간 평균 없음',
                                       style:
                                           theme.textTheme.bodySmall?.copyWith(
@@ -4123,4 +4128,29 @@ class _MeTargetsSheetState extends State<_MeTargetsSheet> {
       ),
     );
   }
+}
+
+String _mePeriodLabel(int days) {
+  switch (days) {
+    case 7:
+      return '1주일';
+    case 14:
+      return '2주일';
+    case 30:
+      return '1달';
+    case 90:
+      return '3달';
+    case 365:
+      return '1년';
+    default:
+      return '$days일';
+  }
+}
+
+int _meChartStride(int count) {
+  if (count <= 8) return 1;
+  if (count <= 16) return 2;
+  if (count <= 35) return 5;
+  if (count <= 100) return (count / 7).ceil();
+  return (count / 6).ceil();
 }

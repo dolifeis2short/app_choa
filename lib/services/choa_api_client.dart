@@ -2064,7 +2064,7 @@ class ChoaApiClient {
   }
 
   Future<Map<String, dynamic>> getMeHealthSummary({
-    int days = 14,
+    int days = 7,
     bool forceToday = false,
   }) async {
     return _requestJson(
