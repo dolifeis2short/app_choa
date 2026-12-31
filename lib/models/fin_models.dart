@@ -657,6 +657,7 @@ class FinAssetEntry {
     required this.principal,
     required this.balance,
     this.interestRate,
+    this.sortOrder,
     this.serverMonthlyInterest,
     this.serverAnnualInterest,
   });
@@ -669,6 +670,7 @@ class FinAssetEntry {
   final int principal;
   final int balance;
   final double? interestRate;
+  final int? sortOrder;
   final int? serverMonthlyInterest;
   final int? serverAnnualInterest;
 
@@ -691,6 +693,7 @@ class FinAssetEntry {
   }
 
   factory FinAssetEntry.fromJson(Map<String, dynamic> json) {
+    final rawSort = json['sortOrder'] ?? json['sort_order'];
     return FinAssetEntry(
       id: _toInt(json['id']),
       section: (json['section'] ?? '').toString(),
@@ -700,6 +703,7 @@ class FinAssetEntry {
       principal: _toInt(json['principal']),
       balance: _toInt(json['balance']),
       interestRate: _toDouble(json['interestRate'] ?? json['interest_rate']),
+      sortOrder: rawSort != null ? _toInt(rawSort) : null,
       serverMonthlyInterest: json['monthlyInterest'] != null
           ? _toInt(json['monthlyInterest'])
           : null,

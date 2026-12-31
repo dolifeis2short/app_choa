@@ -31,6 +31,7 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
   FinAssetsData? _data;
   bool _loading = false;
   bool _loadedOnce = false;
+  bool _reordering = false;
   String? _error;
 
   @override
@@ -71,6 +72,186 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  List<FinAssetEntry> _sortedCombinedAssets(FinAssetsData data) {
+    final list = <FinAssetEntry>[
+      ...data.assets,
+      ...data.investments,
+    ].where((a) => a.balance != 0).toList();
+    list.sort((a, b) {
+      final sa = a.sortOrder ?? (1 << 30);
+      final sb = b.sortOrder ?? (1 << 30);
+      if (sa != sb) return sa.compareTo(sb);
+      final balDiff = b.balance.compareTo(a.balance);
+      if (balDiff != 0) return balDiff;
+      return a.id.compareTo(b.id);
+    });
+    return list;
+  }
+
+  Future<void> _handleReorder(
+    List<FinAssetEntry> currentList,
+    int idx,
+    int delta, {
+    required bool isLoanGroup,
+  }) async {
+    final targetIdx = idx + delta;
+    final data = _data;
+    if (_reordering ||
+        data == null ||
+        idx < 0 ||
+        idx >= currentList.length ||
+        targetIdx < 0 ||
+        targetIdx >= currentList.length) {
+      return;
+    }
+
+    final prevData = data;
+    final nextList = List<FinAssetEntry>.of(currentList);
+    final moved = nextList.removeAt(idx);
+    nextList.insert(targetIdx, moved);
+
+    final stamped = <FinAssetEntry>[
+      for (int i = 0; i < nextList.length; i++)
+        FinAssetEntry(
+          id: nextList[i].id,
+          section: nextList[i].section,
+          category: nextList[i].category,
+          institution: nextList[i].institution,
+          productName: nextList[i].productName,
+          principal: nextList[i].principal,
+          balance: nextList[i].balance,
+          interestRate: nextList[i].interestRate,
+          sortOrder: (i + 1) * 10,
+          serverMonthlyInterest: nextList[i].serverMonthlyInterest,
+          serverAnnualInterest: nextList[i].serverAnnualInterest,
+        ),
+    ];
+
+    final optimistic = isLoanGroup
+        ? FinAssetsData(
+            snapshotDate: data.snapshotDate,
+            assetsTotal: data.assetsTotal,
+            investmentsTotal: data.investmentsTotal,
+            debtsTotal: data.debtsTotal,
+            netWorth: data.netWorth,
+            assets: data.assets,
+            investments: data.investments,
+            debts: data.loans.isNotEmpty ? data.debts : stamped,
+            loans: data.loans.isNotEmpty ? stamped : data.loans,
+            monthlyInterestTotal: data.monthlyInterestTotal,
+            annualInterestTotal: data.annualInterestTotal,
+            weightedInterestRate: data.weightedInterestRate,
+          )
+        : FinAssetsData(
+            snapshotDate: data.snapshotDate,
+            assetsTotal: data.assetsTotal,
+            investmentsTotal: data.investmentsTotal,
+            debtsTotal: data.debtsTotal,
+            netWorth: data.netWorth,
+            assets: stamped.where((e) => e.section == 'asset').toList(),
+            investments:
+                stamped.where((e) => e.section == 'investment').toList(),
+            debts: data.debts,
+            loans: data.loans,
+            monthlyInterestTotal: data.monthlyInterestTotal,
+            annualInterestTotal: data.annualInterestTotal,
+            weightedInterestRate: data.weightedInterestRate,
+          );
+
+    setState(() {
+      _reordering = true;
+      _data = optimistic;
+    });
+
+    try {
+      final orderedIds = stamped.map((e) => e.id).where((id) => id > 0).toList();
+      final updated = await widget.api.reorderFinAssets(orderedIds);
+      if (!mounted) return;
+      setState(() => _data = updated);
+      widget.onDataMutated?.call();
+    } on ChoaApiException catch (ex) {
+      if (!mounted || ex.isUnauthorized) return;
+      setState(() => _data = prevData);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ex.message)),
+      );
+    } finally {
+      if (mounted) setState(() => _reordering = false);
+    }
+  }
+
+  Widget _buildOrderButtons({
+    required ColorScheme cs,
+    required int idx,
+    required int length,
+    required int itemId,
+    required String groupTag,
+    required VoidCallback onMoveUp,
+    required VoidCallback onMoveDown,
+  }) {
+    final canUp = idx > 0 && !_reordering;
+    final canDown = idx < length - 1 && !_reordering;
+
+    Widget arrowBtn({
+      required Key key,
+      required IconData icon,
+      required String tooltip,
+      required bool enabled,
+      required VoidCallback onTap,
+    }) {
+      return Tooltip(
+        message: tooltip,
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(5),
+          onTap: enabled ? onTap : null,
+          child: Container(
+            width: 24,
+            height: 20,
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(
+                  alpha: enabled ? 0.85 : 0.35,
+                ),
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              icon,
+              size: 15,
+              color: enabled
+                  ? cs.onSurfaceVariant
+                  : cs.onSurfaceVariant.withValues(alpha: 0.28),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        arrowBtn(
+          key: ValueKey<String>('fin_${groupTag}_up_$itemId'),
+          icon: Icons.keyboard_arrow_up_rounded,
+          tooltip: '위로 이동',
+          enabled: canUp,
+          onTap: onMoveUp,
+        ),
+        const SizedBox(height: 3),
+        arrowBtn(
+          key: ValueKey<String>('fin_${groupTag}_down_$itemId'),
+          icon: Icons.keyboard_arrow_down_rounded,
+          tooltip: '아래로 이동',
+          enabled: canDown,
+          onTap: onMoveDown,
+        ),
+      ],
+    );
   }
 
   String _resolveLoanWriteSection({FinAssetEntry? existing}) {
@@ -488,10 +669,7 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
     ThemeData theme,
     ColorScheme cs,
   ) {
-    final combined = [
-      ...data.assets,
-      ...data.investments,
-    ].where((a) => a.balance != 0).toList();
+    final combined = _sortedCombinedAssets(data);
     final totalAssets = data.assetsTotal + data.investmentsTotal;
 
     return Card(
@@ -553,73 +731,118 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
                 ),
               )
             else
-              for (final a in combined)
-                InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => _openAssetEditorSheet(existing: a),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 8,
-                      horizontal: 2,
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: a.section == 'investment'
-                                ? const Color(0xFF2563EB)
-                                : const Color(0xFF16A34A),
-                            shape: BoxShape.circle,
+              for (int idx = 0; idx < combined.length; idx++) ...[
+                Builder(
+                  builder: (_) {
+                    final a = combined[idx];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          _buildOrderButtons(
+                            cs: cs,
+                            idx: idx,
+                            length: combined.length,
+                            itemId: a.id,
+                            groupTag: 'asset',
+                            onMoveUp: () => _handleReorder(
+                              combined,
+                              idx,
+                              -1,
+                              isLoanGroup: false,
+                            ),
+                            onMoveDown: () => _handleReorder(
+                              combined,
+                              idx,
+                              1,
+                              isLoanGroup: false,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                a.productName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => _openAssetEditorSheet(existing: a),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                  horizontal: 2,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: a.section == 'investment'
+                                            ? const Color(0xFF2563EB)
+                                            : const Color(0xFF16A34A),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            a.productName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            [
+                                              if (a.institution.isNotEmpty)
+                                                a.institution,
+                                              if (a.category.isNotEmpty)
+                                                a.category,
+                                              a.section == 'investment'
+                                                  ? '투자'
+                                                  : '현금·예금',
+                                            ].join(' · '),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      formatKrw(a.balance),
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ],
                                 ),
                               ),
-                              Text(
-                                [
-                                  if (a.institution.isNotEmpty) a.institution,
-                                  if (a.category.isNotEmpty) a.category,
-                                  a.section == 'investment' ? '투자' : '현금·예금',
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          formatKrw(a.balance),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
-                  ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
+              ],
           ],
         ),
       ),
@@ -694,92 +917,139 @@ class _FinAssetsTabState extends State<FinAssetsTab> {
                 ),
               )
             else
-              for (final loan in items)
-                InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => _openAssetEditorSheet(existing: loan),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 8,
-                      horizontal: 2,
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFDC2626),
-                            shape: BoxShape.circle,
+              for (int idx = 0; idx < items.length; idx++) ...[
+                Builder(
+                  builder: (_) {
+                    final loan = items[idx];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          _buildOrderButtons(
+                            cs: cs,
+                            idx: idx,
+                            length: items.length,
+                            itemId: loan.id,
+                            groupTag: 'loan',
+                            onMoveUp: () => _handleReorder(
+                              items,
+                              idx,
+                              -1,
+                              isLoanGroup: true,
+                            ),
+                            onMoveDown: () => _handleReorder(
+                              items,
+                              idx,
+                              1,
+                              isLoanGroup: true,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                loan.productName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () =>
+                                  _openAssetEditorSheet(existing: loan),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                  horizontal: 2,
                                 ),
-                              ),
-                              Text(
-                                [
-                                  if (loan.institution.isNotEmpty)
-                                    loan.institution,
-                                  if (loan.principal > 0)
-                                    '원금 ${formatCompactKrw(loan.principal)}',
-                                  if (loan.interestRate != null)
-                                    '금리 ${loan.interestRate!.toStringAsFixed(2)}%',
-                                ].join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                              if (loan.monthlyInterest > 0 ||
-                                  loan.annualInterest > 0)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: Text(
-                                    '예상 이자 월 ${formatKrw(loan.monthlyInterest)} · 연 ${formatKrw(loan.annualInterest)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: const Color(0xFFD97706),
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFFDC2626),
+                                        shape: BoxShape.circle,
+                                      ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            loan.productName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            [
+                                              if (loan.institution.isNotEmpty)
+                                                loan.institution,
+                                              if (loan.principal > 0)
+                                                '원금 ${formatCompactKrw(loan.principal)}',
+                                              if (loan.interestRate != null)
+                                                '금리 ${loan.interestRate!.toStringAsFixed(2)}%',
+                                            ].join(' · '),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                          if (loan.monthlyInterest > 0 ||
+                                              loan.annualInterest > 0)
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 2),
+                                              child: Text(
+                                                '예상 이자 월 ${formatKrw(loan.monthlyInterest)} · 연 ${formatKrw(loan.annualInterest)}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: theme
+                                                    .textTheme.labelSmall
+                                                    ?.copyWith(
+                                                  color:
+                                                      const Color(0xFFD97706),
+                                                  fontWeight: FontWeight.w700,
+                                                  fontFeatures: const [
+                                                    FontFeature
+                                                        .tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      formatKrw(loan.balance),
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                        color: const Color(0xFFDC2626),
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ],
                                 ),
-                            ],
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          formatKrw(loan.balance),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: const Color(0xFFDC2626),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
-                  ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
+              ],
             if (items.isNotEmpty && data.annualInterestTotal > 0) ...[
               const SizedBox(height: 8),
               Container(

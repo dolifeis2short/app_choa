@@ -1493,6 +1493,16 @@ class ChoaApiClient {
     );
   }
 
+  Future<FinAssetsData> reorderFinAssets(List<int> orderedIds) async {
+    final json = await _requestJson(
+      'PUT',
+      '/api/fin/assets/reorder',
+      body: {'orderedIds': orderedIds},
+      useFinHost: true,
+    );
+    return FinAssetsData.fromJson(json);
+  }
+
   Future<FinNotificationTokenInfo> issueFinNotificationToken({
     String label = 'Galaxy S24',
   }) async {

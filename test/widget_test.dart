@@ -1668,29 +1668,59 @@ void main() {
     ];
     Map<String, dynamic>? lastAssetPost;
     Map<String, dynamic>? lastLoanPatch;
+    List<int>? lastReorderedIds;
     int? deletedAssetId;
+
+    Map<String, Object?> buildAssetsPayload() {
+      final assetSum = assets.fold<int>(0, (s, e) => s + (e['balance'] as int));
+      final loanSum = loans.fold<int>(0, (s, e) => s + (e['balance'] as int));
+      return {
+        'snapshotDate': '2026-12-15',
+        'totals': {
+          'assets': assetSum,
+          'investments': 0,
+          'totalAssets': assetSum,
+          'debts': loanSum,
+          'loans': loanSum,
+          'netWorth': assetSum - loanSum,
+        },
+        'assets': assets,
+        'investments': const [],
+        'debts': const [],
+        'loans': loans,
+      };
+    }
 
     final mockClient = MockClient((http.Request req) async {
       final path = req.url.path;
       if (path == '/api/fin/assets' && req.method == 'GET') {
-        final assetSum = assets.fold<int>(0, (s, e) => s + (e['balance'] as int));
-        final loanSum = loans.fold<int>(0, (s, e) => s + (e['balance'] as int));
         return http.Response(
-          jsonEncode({
-            'snapshotDate': '2026-12-15',
-            'totals': {
-              'assets': assetSum,
-              'investments': 0,
-              'totalAssets': assetSum,
-              'debts': loanSum,
-              'loans': loanSum,
-              'netWorth': assetSum - loanSum,
-            },
-            'assets': assets,
-            'investments': const [],
-            'debts': const [],
-            'loans': loans,
-          }),
+          jsonEncode(buildAssetsPayload()),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path == '/api/fin/assets/reorder' && req.method == 'PUT') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        lastReorderedIds = ((body['orderedIds'] as List<dynamic>?) ?? const [])
+            .map((e) => (e as num).toInt())
+            .toList();
+        final byId = {for (final a in assets) a['id'] as int: a};
+        final reordered = <Map<String, Object?>>[];
+        for (int i = 0; i < lastReorderedIds!.length; i++) {
+          final item = byId[lastReorderedIds![i]];
+          if (item != null) {
+            item['sortOrder'] = (i + 1) * 10;
+            reordered.add(item);
+          }
+        }
+        if (reordered.isNotEmpty) {
+          assets
+            ..clear()
+            ..addAll(reordered);
+        }
+        return http.Response(
+          jsonEncode(buildAssetsPayload()),
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
@@ -1776,6 +1806,17 @@ void main() {
     expect(lastAssetPost?['productName'], '토스뱅크 비상금');
     expect(lastAssetPost?['balance'], 5000000);
     expect(find.text('토스뱅크 비상금'), findsOneWidget);
+
+    // 1b. Move newly added asset (id 9) up above KB국민ONE통장 (id 1) via up arrow icon
+    final kbYBefore = tester.getTopLeft(find.text('KB국민ONE통장')).dy;
+    final tossYBefore = tester.getTopLeft(find.text('토스뱅크 비상금')).dy;
+    expect(tossYBefore, greaterThan(kbYBefore));
+    await tester.tap(find.byKey(const ValueKey<String>('fin_asset_up_9')));
+    await tester.pumpAndSettle();
+    expect(lastReorderedIds, [9, 1]);
+    final kbYAfter = tester.getTopLeft(find.text('KB국민ONE통장')).dy;
+    final tossYAfter = tester.getTopLeft(find.text('토스뱅크 비상금')).dy;
+    expect(tossYAfter, lessThan(kbYAfter));
 
     // 2. Edit existing loan (신한 주택담보대출)
     await tester.tap(find.text('신한 주택담보대출'));
