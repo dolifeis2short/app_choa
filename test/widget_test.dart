@@ -884,8 +884,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('choa.info'), findsOneWidget);
-    expect(find.text(AppConfig.appVersionLabel), findsOneWidget);
+    expect(find.text('choa.info'), findsNothing);
+    expect(find.textContaining('통합 계정'), findsNothing);
+    expect(find.text('아이디'), findsOneWidget);
+    expect(find.text('비밀번호'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '로그인'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).at(0), 'choadev');
